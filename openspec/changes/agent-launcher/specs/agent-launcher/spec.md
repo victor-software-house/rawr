@@ -37,7 +37,7 @@
 #### Scenario: An agent starts another with no shell between
 
 - **WHEN** that Claude Code starts another `claude` directly as its child, whose hook runs `rawr record`
-- **THEN** the walk stops at the outer `claude`, and the launch record keeps its first session
+- **THEN** the walk matches the outer `claude`, whose launch record holds a session from another process, so the launch record keeps its first session and the new session is recorded as nested
 
 ### Requirement: A resume brings back the launch flags
 
