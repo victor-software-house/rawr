@@ -57,7 +57,7 @@ A wrapper that `rawr <agent>` reaches through `PATH`, a shell script or a progra
 Each session in a launch record keeps its agent process's ID and start time.
 A match on an ancestor, not the agent process itself, makes the session nested instead in any of three cases, so an agent started by another agent, with or without a shell between them, never joins its parent's launch:
 
-1. The ancestor runs the same executable file as the agent process, which a wrapper never does, whatever it is named; this holds before the parent's own session is recorded, and when its hook never runs.
+1. The ancestor runs the same program as the agent process, the same executable or, for an agent that runs under an interpreter such as `node`, the same script under that interpreter, which a wrapper does not, whatever it is named; this holds before the parent's own session is recorded, and when its hook never runs.
 2. The launch record names another agent than the one recording.
 3. The launch record holds a session whose agent process is another process that still runs with the same start time; a session from an agent that exited, such as one a wrapper restarts after a crash, does not count.
 

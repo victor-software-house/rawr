@@ -37,12 +37,12 @@
 #### Scenario: An agent starts another with no shell between
 
 - **WHEN** that Claude Code starts another `claude` directly as its child, whose hook runs `rawr record`
-- **THEN** the walk matches the outer `claude`, which runs the same executable as the new agent, so the launch record keeps its first session and the new session is recorded as nested
+- **THEN** the walk matches the outer `claude`, which runs the same program as the new agent, so the launch record keeps its first session and the new session is recorded as nested
 
 #### Scenario: The outer agent's hook has not run
 
 - **WHEN** an outer `claude` started by `rawr claude` has recorded no session yet, or its hook is turned off, and it starts another `claude` whose hook runs `rawr record`
-- **THEN** the new session is recorded as nested, because the matched ancestor runs the same executable, and the launch record holds no session from it
+- **THEN** the new session is recorded as nested, because the matched ancestor runs the same program, and the launch record holds no session from it
 
 #### Scenario: A wrapper restarts the agent
 
