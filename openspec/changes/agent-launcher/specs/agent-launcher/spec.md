@@ -29,6 +29,11 @@
 - **WHEN** a script inside that Claude Code starts another `claude`, whose hook runs `rawr record` for session `5a1e9c3b-7f20-4d6a-b8e4-2c9d0f1a3e57`
 - **THEN** the launch record keeps its first session, and the nested session gets a record of its own
 
+#### Scenario: An agent starts another with no shell between
+
+- **WHEN** that Claude Code starts another `claude` directly as its child, whose hook runs `rawr record`
+- **THEN** the walk stops at the outer `claude`, and the launch record keeps its first session
+
 ### Requirement: A resume brings back the launch flags
 
 A resume from the stand-in or the app SHALL run `rawr <agent>` with the adapter's resume arguments and the recorded flags, and SHALL drop a positional prompt and the flags that pick a session.
