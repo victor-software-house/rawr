@@ -19,10 +19,25 @@
 - **WHEN** Claude Code runs the hook as `sh -c 'rawr record; true'`, so `rawr record`'s parent is `sh`
 - **THEN** `rawr record` walks up to the `claude` process and the launch record holds the session
 
+#### Scenario: The agent runs under a wrapper
+
+- **WHEN** `claude` on `PATH` is a wrapper that keeps the launcher's process ID and starts Claude Code as its child, and Claude Code's hook runs `rawr record`
+- **THEN** `rawr record` matches the wrapper, the parent of the `claude` process, and the launch record holds the session
+
+#### Scenario: The wrapper is a shell script
+
+- **WHEN** `claude` on `PATH` is a `#!/bin/sh` script that runs Claude Code as its child, and Claude Code's hook runs `rawr record`
+- **THEN** `rawr record` checks the script's shell process, which keeps the launcher's process ID, and the launch record holds the session
+
 #### Scenario: A nested agent
 
 - **WHEN** a script inside that Claude Code starts another `claude`, whose hook runs `rawr record` for session `5a1e9c3b-7f20-4d6a-b8e4-2c9d0f1a3e57`
 - **THEN** the launch record keeps its first session, and the nested session gets a record of its own
+
+#### Scenario: An agent starts another with no shell between
+
+- **WHEN** that Claude Code starts another `claude` directly as its child, whose hook runs `rawr record`
+- **THEN** the walk matches the outer `claude`, whose launch record holds a session from another process, so the launch record keeps its first session and the new session is recorded as nested
 
 ### Requirement: A resume brings back the launch flags
 

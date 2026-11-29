@@ -9,17 +9,23 @@ rawr already restores without that: the shell line runs the stand-in once before
 
 ## Rex behaviour this design relies on
 
-Two probes against a Rex 0.1.0-preview.25 server on Linux (2026-11-27) checked each point with real executables and `program_resume_records`.
+Two probes against a Rex 0.1.0-preview.25 server on Linux (2026-11-27) checked points 1 to 6 with real executables and `program_resume_records`.
+A probe against the server that Rex.app build 2181 embeds, 0.1.0-preview.25, on macOS (2026-11-29) checked points 1 to 4 again and found points 7 to 10.
 
 1. With `resume.trust.claude` set to `false`, Rex keeps Claude Code's record untrusted (`no_rule`), and after a restart the pane is a plain shell.
 2. Rex trusts a record only when the owner process's executable is the program the command names, and no program other than a shell sits between the pane's first process and the owner.
 3. A process the shell started can own a trusted record; one under `claude`, or detached from the pane's terminal, cannot.
+   On macOS, a process orphaned into its own session got no record at all.
 4. Rex dropped a dead owner's record about 2.6 seconds after it noticed the exit, and resumed one when nothing touched the terminal before the restart.
 5. Rex has no per-terminal `env` option and no `init.lua` terminal setting; only `resume.*` settings exist.
    `rex server start --env PATH=…` and the terminal option `path_prepend` put a folder behind what the shell's startup files prepend.
 6. `require("rawr")` in `init.lua` loads `rawr.lua` from the same folder (checked with `rex config check` on macOS).
+7. Rex compares the flags a record reports with the owner's own arguments: a record that names a flag the process was not started with is `flags_differ`.
+8. Rex matches the program by the path the process was started through, so a `claude` link to a binary named after its version, as the native installer makes, is trusted.
+9. At a restart Rex runs a trusted command through the pane's login shell, so that shell's `PATH` decides which program starts.
+10. A program between the shell and the agent that starts the agent as its child, such as `time`, makes the record `wrapped`, and the agent's process ID is not that program's.
 
-Not yet checked on macOS: points 1 to 4, and a real Claude Code session.
+Not yet checked on macOS: a real Claude Code session.
 
 ## Decisions
 
@@ -45,7 +51,11 @@ ctl-core's `shell_init` runs `<bin> <subcommand>`, and `Hook::new` takes a subco
 `rawr <agent> [args]` writes the pane's launch record with its own process ID, and replaces itself with the agent through `exec`, so the agent keeps that ID.
 The launch record holds the agent, its process ID, its folder and its arguments.
 `rawr record`, run by the agent's session hook, reads the pane's index file from `REX_BLOCK` and walks up its own ancestors, through any shell that runs the hook, to the nearest agent process.
-It adds the session to the launch record whose process ID and start time match that process, so a reused process ID never matches.
+The agent process is the nearest ancestor of `rawr record` that is not a shell.
+`rawr record` checks that process, then its ancestors up to and including the nearest shell, and adds the session to the first launch record whose process ID and start time match, so a reused process ID never matches.
+A wrapper that `rawr <agent>` reaches through `PATH`, a shell script or a program such as `time`, keeps the launcher's process ID and starts the agent as its child (probe point 10), so the session still joins.
+Each session in a launch record keeps the process ID of its agent process.
+A match on an ancestor whose launch record already holds a session from another agent process makes the session nested instead, so an agent started by another agent, with or without a shell between them, never joins its parent's launch, whatever its wrapper is named.
 A nested agent started from inside it is another process: its session is recorded as nested, and the stand-in does not offer it.
 No rawr process stays: signals, the exit status and Rex's process name are the agent's own.
 
