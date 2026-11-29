@@ -51,11 +51,16 @@ ctl-core's `shell_init` runs `<bin> <subcommand>`, and `Hook::new` takes a subco
 `rawr <agent> [args]` writes the pane's launch record with its own process ID, and replaces itself with the agent through `exec`, so the agent keeps that ID.
 The launch record holds the agent, its process ID, its folder and its arguments.
 `rawr record`, run by the agent's session hook, reads the pane's index file from `REX_BLOCK` and walks up its own ancestors, through any shell that runs the hook, to the nearest agent process.
-The agent process is the nearest ancestor of `rawr record` that is not a shell.
+The agent's session hook runs `rawr record` directly or through a shell, so the agent process is the nearest ancestor of `rawr record` that is not a shell; a hook wrapped in another program, such as `env` or `timeout`, is not supported.
 `rawr record` checks that process, then its ancestors up to and including the nearest shell, and adds the session to the first launch record whose process ID and start time match, so a reused process ID never matches.
 A wrapper that `rawr <agent>` reaches through `PATH`, a shell script or a program such as `time`, keeps the launcher's process ID and starts the agent as its child (probe point 10), so the session still joins.
-Each session in a launch record keeps the process ID of its agent process.
-A match on an ancestor whose launch record already holds a session from another agent process makes the session nested instead, so an agent started by another agent, with or without a shell between them, never joins its parent's launch, whatever its wrapper is named.
+Each session in a launch record keeps its agent process's ID and start time.
+A match on an ancestor, not the agent process itself, makes the session nested instead in any of three cases, so an agent started by another agent, with or without a shell between them, never joins its parent's launch:
+
+1. The ancestor runs the same program as the agent process, the same executable or, for an agent that runs under an interpreter such as `node`, the same script under that interpreter, which a wrapper does not, whatever it is named; this holds before the parent's own session is recorded, and when its hook never runs.
+2. The launch record names another agent than the one recording.
+3. The launch record holds a session whose agent process is another process that still runs with the same start time; a session from an agent that exited, such as one a wrapper restarts after a crash, does not count.
+
 A nested agent started from inside it is another process: its session is recorded as nested, and the stand-in does not offer it.
 No rawr process stays: signals, the exit status and Rex's process name are the agent's own.
 

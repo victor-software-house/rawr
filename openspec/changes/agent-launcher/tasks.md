@@ -17,7 +17,7 @@
 
 ## 2. Launcher
 
-- [ ] 2.1 `rawr <agent>`: launch record with the process ID, `exec`, and `rawr record` joining the launch only from the hook of that process or of a child it started, walking up through the nearest shell at most, and never into a launch that holds another agent process's session.
+- [ ] 2.1 `rawr <agent>`: launch record with the process ID, `exec`, and `rawr record` joining the launch only from the hook of that process or of a child it started, walking up through the nearest shell at most, and recording the session as nested on an ancestor that runs the agent's own program (executable, or script under its interpreter), names another agent, or holds a session from another live agent process.
   Done when the launcher tests pass in CI.
 - [ ] 2.2 The Claude Code adapter.
   Done when the adapter tests pass in CI.
