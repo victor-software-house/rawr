@@ -51,8 +51,8 @@ ctl-core's `shell_init` runs `<bin> <subcommand>`, and `Hook::new` takes a subco
 `rawr <agent> [args]` writes the pane's launch record with its own process ID, and replaces itself with the agent through `exec`, so the agent keeps that ID.
 The launch record holds the agent, its process ID, its folder and its arguments.
 `rawr record`, run by the agent's session hook, reads the pane's index file from `REX_BLOCK` and walks up its own ancestors, through any shell that runs the hook, to the nearest agent process.
-It adds the session to the launch record whose process ID and start time match that process or one of its ancestors up to the nearest shell or other agent process, whichever comes first, so a reused process ID never matches.
-A wrapper that `rawr <agent>` reaches through `PATH` and that starts the agent as its child keeps the launcher's process ID (probe point 10), so the session still joins; the walk stops at a shell or at another agent process, so a nested agent never reaches its parent agent's launch, even with no shell between them.
+It adds the session to the launch record whose process ID and start time match that process or one of its ancestors, up to and including the nearest shell and stopping before any other agent process, so a reused process ID never matches.
+A wrapper that `rawr <agent>` reaches through `PATH` and that starts the agent as its child keeps the launcher's process ID (probe point 10), so the session still joins; the walk ends at a shell and never enters another agent process, so a nested agent never reaches its parent agent's launch, even with no shell between them.
 A nested agent started from inside it is another process: its session is recorded as nested, and the stand-in does not offer it.
 No rawr process stays: signals, the exit status and Rex's process name are the agent's own.
 
