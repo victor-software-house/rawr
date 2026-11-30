@@ -9,7 +9,6 @@ mod app;
 mod catalog;
 mod config;
 mod daemon;
-mod held;
 mod index;
 mod resume;
 mod rex;
@@ -70,21 +69,21 @@ enum Command {
     /// The word comes from the status Claude Code reports to Rex: Working,
     /// Needs input, Idle, Failed, or Stopped when the pane has no Claude
     /// running. The title and folder are the pane's newest session's.
-    Status(FormatArgs),
-    /// List every session that a pane index holds, newest first in each pane.
     ///
-    /// Each row names the session, the pane that recorded it by block ID, and
-    /// its transcript. It reads only rawr's state folder and calls no Rex
-    /// server, so it works while Rex is down. A tool that prunes Claude Code's
-    /// session files calls it to keep these sessions.
-    Held(FormatArgs),
+    /// With `--sessions`, it lists every session the panes recorded, running
+    /// or stopped, newest first in each pane. Each row names the session, the
+    /// pane that recorded it by block ID, and its transcript. It reads only
+    /// rawr's state folder and calls no Rex server, so it works while Rex is
+    /// down. A tool that prunes Claude Code's session files calls it to keep
+    /// these sessions.
+    Status(StatusArgs),
     /// Resume a Claude session by its ID, with no terminal: in the pane that
     /// recorded it when its shell waits at its prompt, else in a new tab.
     ///
     /// The pane gets the command only while its own shell is in the
     /// foreground; a pane that runs a program is never typed into. A new tab
     /// takes no focus unless `--show` asks for it. A session that a running
-    /// Claude holds is refused. Without a session, in a terminal, it opens
+    /// Claude has open is refused. Without a session, in a terminal, it opens
     /// this pane's stand-in, as `rawr --startup` does. With `--all`, it
     /// resumes the newest session of every pane that has one, each in its own
     /// pane, and opens no tab.
@@ -99,14 +98,24 @@ enum Command {
 }
 
 #[derive(Debug, Args)]
+struct StatusArgs {
+    /// List the sessions the panes recorded, not the panes: the session ID,
+    /// block ID and transcript path of each, from rawr's state folder alone.
+    #[arg(long)]
+    sessions: bool,
+    #[command(flatten)]
+    output: FormatArgs,
+}
+
+#[derive(Debug, Args)]
 struct ResumeArgs {
     /// The session to resume, by its ID.
     session: Option<resume::SessionId>,
     #[command(flatten)]
     placement: Placement,
     /// Resume the newest session of every pane that has one, each in its own
-    /// pane and never in a tab. A pane is skipped when a running Claude holds
-    /// its session, its folder is gone, or its shell is not at its prompt;
+    /// pane and never in a tab. A pane is skipped when a running Claude has
+    /// its session open, its folder is gone, or its shell is not at its prompt;
     /// the command fails when a resume fails.
     #[arg(long, conflicts_with_all = ["session", "pane", "tab", "exec"])]
     all: bool,
@@ -173,8 +182,10 @@ enum Outcome {
     Closed,
     /// `status` listed the panes that have a session.
     Status { panes: Vec<status::Row> },
-    /// `held` listed the sessions the pane indexes hold.
-    Held { sessions: Vec<held::Held> },
+    /// `status --sessions` listed the sessions the panes recorded.
+    Sessions {
+        sessions: Vec<status::sessions::Recorded>,
+    },
     /// `resume` resumed a session in a pane or a new tab.
     Resumed(resume::Resumed),
     /// `resume --all` went through every pane that has a session.
@@ -197,8 +208,8 @@ impl Present for Outcome {
             Self::Recorded | Self::Nothing | Self::Closed => Document::new(),
             Self::Status { panes } if panes.is_empty() => Document::new(),
             Self::Status { panes } => Document::new().table(status::table(panes)),
-            Self::Held { sessions } if sessions.is_empty() => Document::new(),
-            Self::Held { sessions } => Document::new().table(held::table(sessions)),
+            Self::Sessions { sessions } if sessions.is_empty() => Document::new(),
+            Self::Sessions { sessions } => Document::new().table(status::sessions::table(sessions)),
             Self::Resumed(resumed) => Document::new().verbatim(resumed.line()),
             Self::ResumedAll { panes } if panes.is_empty() => Document::new(),
             Self::ResumedAll { panes } => Document::new().table(resume::all::table(panes)),
@@ -230,7 +241,7 @@ impl Present for Outcome {
             Self::Recorded
             | Self::Closed
             | Self::Status { .. }
-            | Self::Held { .. }
+            | Self::Sessions { .. }
             | Self::Resumed(_)
             | Self::Setup { .. }
             | Self::RexSetup { .. }
@@ -247,9 +258,7 @@ fn main() -> ExitCode {
         // terminal, as `source <(rawr completion zsh)` needs.
         .view(|cli| match cli.command {
             Some(Command::Completion(_)) => shell::view(None),
-            Some(Command::Status(ref output) | Command::Held(ref output)) => {
-                output.view(ColorMode::Auto)
-            }
+            Some(Command::Status(ref args)) => args.output.view(ColorMode::Auto),
             Some(Command::Resume(ref args)) => args.output.view(ColorMode::Auto),
             None | Some(Command::Record | Command::Daemon | Command::Setup { .. }) => {
                 View::new(&format::PRETTY, ColorMode::Auto)
@@ -260,8 +269,8 @@ fn main() -> ExitCode {
             None => open_app(cli.view, &app::Mode::Full),
             Some(Command::Record) => record().map(|()| Outcome::Recorded),
             Some(Command::Daemon) => daemon::serve().map(|()| Outcome::Recorded),
+            Some(Command::Status(args)) if args.sessions => list_sessions(),
             Some(Command::Status(_)) => list_panes(),
-            Some(Command::Held(_)) => list_held(),
             Some(Command::Resume(args)) => resume_session(args),
             Some(Command::Setup {
                 target: Target::Claude { dry_run },
@@ -400,10 +409,10 @@ fn resume_all() -> Result<Outcome> {
     Ok(Outcome::ResumedAll { panes })
 }
 
-/// Lists every session the pane indexes hold, from the state folder alone.
-fn list_held() -> Result<Outcome> {
-    let sessions = held::list(&index::state_dir()?)?;
-    Ok(Outcome::Held { sessions })
+/// Lists every session the panes recorded, from the state folder alone.
+fn list_sessions() -> Result<Outcome> {
+    let sessions = status::sessions::recorded(&index::state_dir()?)?;
+    Ok(Outcome::Sessions { sessions })
 }
 
 /// Lists the Rex panes that have a session, each with what its Claude is
@@ -616,15 +625,29 @@ mod tests {
     }
 
     #[test]
-    fn held_parses_with_the_output_flags_and_no_arguments() {
+    fn status_sessions_parses_with_the_output_flags_and_no_arguments() {
         use clap::Parser;
-        let cli = Cli::try_parse_from(["rawr", "held", "--format", "json"])
-            .expect("held --format json parses");
-        let Some(super::Command::Held(format)) = cli.command else {
-            panic!("held is the held verb");
+        let cli = Cli::try_parse_from(["rawr", "status", "--sessions", "--format", "json"])
+            .expect("status --sessions --format json parses");
+        let Some(super::Command::Status(args)) = cli.command else {
+            panic!("status is the status verb");
         };
-        assert_eq!(format.format, Some(FormatName::JSON));
-        assert!(Cli::try_parse_from(["rawr", "held", "extra"]).is_err());
+        assert!(args.sessions);
+        assert_eq!(args.output.format, Some(FormatName::JSON));
+        assert!(Cli::try_parse_from(["rawr", "status", "--sessions", "extra"]).is_err());
+        let cli = Cli::try_parse_from(["rawr", "status"]).expect("status parses alone");
+        let Some(super::Command::Status(args)) = cli.command else {
+            panic!("status is the status verb");
+        };
+        assert!(!args.sessions);
+    }
+
+    #[test]
+    fn held_is_an_unknown_subcommand() {
+        use clap::Parser;
+        use clap::error::ErrorKind;
+        let error = Cli::try_parse_from(["rawr", "held"]).expect_err("refused");
+        assert_eq!(error.kind(), ErrorKind::InvalidSubcommand);
     }
 
     #[test]
