@@ -39,6 +39,7 @@ Without a session ID, in a terminal, it is the stand-in.
 3. A pane that runs a program is never typed into; the resume opens a new tab instead.
 4. A new tab is `session.new_window` with `focus: false` in the target pane's Rex session, else `REX_SESSION`, so the user's view does not move; `--show` brings it into view.
 5. A session that a running agent holds is refused, naming its block.
+   So is a second `rawr resume` of a session while one runs: each holds a lock on `resume/<uuid>.lock` in rawr's state folder until it returns.
 6. The result names the session, the Rex session and block it runs in, and whether it went into a pane or a tab.
 7. The command is `claude --resume <id>` in the session's folder; agent-launcher later makes it `rawr claude --resume <id>` with the recorded flags.
 

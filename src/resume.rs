@@ -6,6 +6,7 @@
 use std::collections::HashSet;
 use std::convert::Infallible;
 use std::ffi::OsString;
+use std::fs::{File, TryLockError};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -280,6 +281,8 @@ pub(crate) fn exec(session: &SessionId) -> Result<Infallible> {
 /// the agent did not take the pane rawr typed into.
 pub(crate) fn run(session: &SessionId, asked: &Asked, focus: Focus) -> Result<Resumed> {
     let state = index::state_dir()?;
+    // Held until this call returns, through the wait for the agent.
+    let _lock = lock_session(&state, session)?;
     let recorded = locate(&state, &session::claude_dir()?, session)?;
     refuse_live(session, &session::live_sessions()?, recorded.block.as_ref())?;
     ensure!(
@@ -374,6 +377,36 @@ pub(crate) fn type_into(
         client.send_input(rex_session, block, input)?;
     }
     Ok(Typed::Sent)
+}
+
+/// Takes the lock on `resume/<session>.lock` under the state folder
+/// `state`, which one `rawr resume` of a session holds until it returns,
+/// so a second one neither types into a pane nor opens a tab meanwhile.
+/// The file stays; the lock ends with the returned file.
+///
+/// # Errors
+///
+/// Fails when another `rawr resume` holds the lock, or the file cannot be
+/// opened.
+pub(crate) fn lock_session(state: &Path, session: &SessionId) -> Result<File> {
+    let dir = state.join("resume");
+    fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
+    let path = dir.join(format!("{session}.lock"));
+    let lock = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .with_context(|| format!("open {}", path.display()))?;
+    match lock.try_lock() {
+        Ok(()) => Ok(lock),
+        Err(TryLockError::WouldBlock) => {
+            bail!("a resume of session {session} is already running; rawr started nothing")
+        }
+        Err(TryLockError::Error(error)) => {
+            Err(error).with_context(|| format!("lock {}", path.display()))
+        }
+    }
 }
 
 /// Where `rawr resume --exec` in the pane `block` leaves its pid for

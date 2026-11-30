@@ -135,6 +135,22 @@ fn only_the_marked_pid_after_its_exec_counts_as_the_agent() {
 }
 
 #[test]
+fn a_second_resume_of_a_session_is_refused_while_the_first_holds_it() {
+    let state = folder("lock");
+    let first = lock_session(&state, &session()).unwrap();
+    let error = lock_session(&state, &session()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!("a resume of session {SESSION} is already running; rawr started nothing")
+    );
+    let other: SessionId = "7c2e5a10-4b8d-4f61-9a3e-2d5b8c1f6e04".parse().unwrap();
+    let _other = lock_session(&state, &other).unwrap();
+    drop(first);
+    let _again = lock_session(&state, &session()).unwrap();
+    fs::remove_dir_all(&state).unwrap();
+}
+
+#[test]
 fn the_marker_is_written_whole_and_read_back() {
     let state = folder("marker");
     let marker = marker_path(&state, &session(), &block(BLOCK));

@@ -134,11 +134,15 @@ pub(crate) fn render(command: &Command, exe: &str) -> String {
             local ok, body = pcall(rex.json.decode, r.stderr)
             if ok and type(body) == "table" and type(body.error) == "table" then
               local message = type(body.error.message) == "string" and body.error.message or r.stderr
-              for _, cause in ipairs(body.error.causes or {{}}) do
+              local causes = type(body.error.causes) == "table" and body.error.causes or {{}}
+              for _, cause in ipairs(causes) do
                 message = message .. ": " .. tostring(cause)
               end
-              for _, problem in ipairs(body.error.problems or {{}}) do
-                message = message .. "\n" .. tostring(problem.field or "") .. ": " .. tostring(problem.message)
+              local problems = type(body.error.problems) == "table" and body.error.problems or {{}}
+              for _, problem in ipairs(problems) do
+                if type(problem) == "table" then
+                  message = message .. "\n" .. tostring(problem.field or "") .. ": " .. tostring(problem.message)
+                end
               end
               error(message, 0)
             end
