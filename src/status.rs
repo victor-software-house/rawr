@@ -173,7 +173,7 @@ impl Row {
                 name(&block.label, &block.id)
             ),
             title: session::transcript_title(&newest.transcript).map_or_else(
-                || "Untitled session".to_owned(),
+                || session::UNTITLED.to_owned(),
                 |title| session::sanitize(&title),
             ),
             folder: newest.cwd.display().to_string(),
@@ -419,7 +419,7 @@ mod tests {
                 ),
                 row(
                     "work/0190f3a2",
-                    "Untitled session",
+                    session::UNTITLED,
                     Status::Stopped,
                     "0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f09"
                 ),

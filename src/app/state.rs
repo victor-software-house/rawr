@@ -17,7 +17,7 @@ use crate::app::history::Lead;
 use crate::app::layouts::Layouts;
 use crate::app::scrollbar::{self, Fade, Press, Shade, Track};
 use crate::catalog::Hit;
-use crate::session::Agent;
+use crate::session::{Agent, UNTITLED};
 use crate::status::Status;
 
 /// Where the keys go: one of the three columns, or the search over them.
@@ -2427,7 +2427,7 @@ type Listed = Vec<(usize, bool)>;
 /// A session with no title that started in a temporary folder: a scripted
 /// run, such as `claude -p`.
 pub(crate) fn is_scratch(agent: &Agent) -> bool {
-    agent.title == "Untitled session" && in_temp(&agent.cwd)
+    agent.title == UNTITLED && in_temp(&agent.cwd)
 }
 
 /// Whether `path` is in a temporary folder, which the system clears.

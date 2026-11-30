@@ -53,7 +53,7 @@ impl Pane {
     pub(crate) fn title(&self) -> &str {
         self.sessions
             .first()
-            .map_or("Untitled session", |(agent, _)| agent.title.as_str())
+            .map_or(session::UNTITLED, |(agent, _)| agent.title.as_str())
     }
 }
 
@@ -290,7 +290,7 @@ pub(crate) fn recent() -> Result<Vec<Agent>> {
         .filter_map(|(idle, session_id, transcript)| {
             let cwd = session::transcript_cwd(&transcript)?;
             let title = session::transcript_title(&transcript).map_or_else(
-                || "Untitled session".to_owned(),
+                || session::UNTITLED.to_owned(),
                 |title| session::sanitize(&title),
             );
             let agent = Agent {

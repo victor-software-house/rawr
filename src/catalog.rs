@@ -18,7 +18,7 @@ use anyhow::{Context, Result};
 use memchr::memmem;
 use serde::Deserialize;
 
-use crate::session::{Agent, sanitize, transcript_title};
+use crate::session::{Agent, UNTITLED, sanitize, transcript_title};
 
 /// The longest title drawn from a first prompt, in characters.
 const TITLE_CHARS: usize = 120;
@@ -182,7 +182,7 @@ fn title(prompt: &str) -> String {
         .find(|line| !line.is_empty())
         .map_or_default(sanitize);
     if line.is_empty() {
-        return "Untitled session".to_owned();
+        return UNTITLED.to_owned();
     }
     if line.chars().count() <= TITLE_CHARS {
         return line;
@@ -524,7 +524,7 @@ mod tests {
         let cut = title(&long);
         assert!(cut.ends_with('…'));
         assert!(cut.chars().count() <= TITLE_CHARS + 1);
-        assert_eq!(title("  \n\n"), "Untitled session");
+        assert_eq!(title("  \n\n"), UNTITLED);
         assert_eq!(title("\u{1b}[2Jhi"), "[2Jhi");
     }
 
