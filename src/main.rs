@@ -527,10 +527,10 @@ mod tests {
         use clap::Parser;
         let cli = Cli::try_parse_from(["rawr", "status", "--format", "json"])
             .expect("status --format json parses");
-        let Some(super::Command::Status(format)) = cli.command else {
+        let Some(super::Command::Status(args)) = cli.command else {
             panic!("status is the status verb");
         };
-        assert_eq!(format.format, Some(FormatName::JSON));
+        assert_eq!(args.output.format, Some(FormatName::JSON));
 
         let panes = vec![super::status::Row {
             pane: "work/shell".to_owned(),
