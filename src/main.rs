@@ -651,6 +651,42 @@ mod tests {
     }
 
     #[test]
+    fn status_sessions_prints_each_recorded_session_as_json() {
+        let state = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/state");
+        let outcome = Outcome::Sessions {
+            sessions: super::status::sessions::recorded(&state).expect("the fixture lists"),
+        };
+        let json = View::new(&format::JSON, ColorMode::Never)
+            .capture(&outcome)
+            .expect("an outcome serializes");
+        let json: serde_json::Value =
+            serde_json::from_str(json.text()).expect("the output is JSON");
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "outcome": "sessions",
+                "sessions": [
+                    {
+                        "session": "0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10",
+                        "block": "block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f01",
+                        "transcript": "/work/claude/projects/-work-shop/0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10.jsonl",
+                    },
+                    {
+                        "session": "1a4d7b20-5c9e-4f31-8b62-3e7a9d0c5f11",
+                        "block": "block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f01",
+                        "transcript": "/work/claude/projects/-work-shop/1a4d7b20-5c9e-4f31-8b62-3e7a9d0c5f11.jsonl",
+                    },
+                    {
+                        "session": "2b5e8c31-6daf-4042-9c73-4f8bae1d6022",
+                        "block": "block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f02",
+                        "transcript": "/work/claude/projects/-work-notes/2b5e8c31-6daf-4042-9c73-4f8bae1d6022.jsonl",
+                    },
+                ],
+            })
+        );
+    }
+
+    #[test]
     fn resume_all_fails_when_any_pane_failed_and_lists_each_pane_as_json() {
         use super::resume::all::{Fate, Row};
         let row = |outcome, reason: Option<&str>| Row {
