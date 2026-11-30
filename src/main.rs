@@ -9,6 +9,7 @@ mod app;
 mod catalog;
 mod config;
 mod daemon;
+mod held;
 mod index;
 mod resume;
 mod rex;
@@ -70,6 +71,13 @@ enum Command {
     /// Needs input, Idle, Failed, or Stopped when the pane has no Claude
     /// running. The title and folder are the pane's newest session's.
     Status(FormatArgs),
+    /// List every session that a pane index holds, newest first in each pane.
+    ///
+    /// Each row names the session, the pane that recorded it by block ID, and
+    /// its transcript. It reads only rawr's state folder and calls no Rex
+    /// server, so it works while Rex is down. A tool that prunes Claude Code's
+    /// session files calls it to keep these sessions.
+    Held(FormatArgs),
     /// Resume a Claude session by its ID, with no terminal: in the pane that
     /// recorded it when its shell waits at its prompt, else in a new tab.
     ///
@@ -77,7 +85,9 @@ enum Command {
     /// foreground; a pane that runs a program is never typed into. A new tab
     /// takes no focus unless `--show` asks for it. A session that a running
     /// Claude holds is refused. Without a session, in a terminal, it opens
-    /// this pane's stand-in, as `rawr --startup` does.
+    /// this pane's stand-in, as `rawr --startup` does. With `--all`, it
+    /// resumes the newest session of every pane that has one, each in its own
+    /// pane, and opens no tab.
     Resume(ResumeArgs),
     /// Add rawr's hook to another tool's settings.
     Setup {
@@ -100,8 +110,14 @@ struct ResumeArgs {
     #[arg(long, conflicts_with = "pane", requires = "session")]
     tab: bool,
     /// Bring a new tab into view.
-    #[arg(long, requires = "session")]
+    #[arg(long, requires = "session", conflicts_with = "all")]
     show: bool,
+    /// Resume the newest session of every pane that has one, each in its own
+    /// pane and never in a tab. A pane is skipped when a running Claude holds
+    /// its session, its folder is gone, or its shell is not at its prompt;
+    /// the command fails when a resume fails.
+    #[arg(long, conflicts_with_all = ["session", "pane", "tab", "exec"])]
+    all: bool,
     /// Change into the session's folder and become `claude --resume`: the
     /// line rawr types into a pane.
     #[arg(long, hide = true, requires = "session", conflicts_with_all = ["pane", "tab", "show"])]
@@ -149,8 +165,12 @@ enum Outcome {
     Closed,
     /// `status` listed the panes that have a session.
     Status { panes: Vec<status::Row> },
+    /// `held` listed the sessions the pane indexes hold.
+    Held { sessions: Vec<held::Held> },
     /// `resume` resumed a session in a pane or a new tab.
     Resumed(resume::Resumed),
+    /// `resume --all` went through every pane that has a session.
+    ResumedAll { panes: Vec<resume::all::Row> },
     /// `setup` checked or changed a settings file.
     Setup { change: Change, path: String },
     /// `setup rex` checked or wrote `rawr.lua` and its `require`.
@@ -169,7 +189,11 @@ impl Present for Outcome {
             Self::Recorded | Self::Nothing | Self::Closed => Document::new(),
             Self::Status { panes } if panes.is_empty() => Document::new(),
             Self::Status { panes } => Document::new().table(status::table(panes)),
+            Self::Held { sessions } if sessions.is_empty() => Document::new(),
+            Self::Held { sessions } => Document::new().table(held::table(sessions)),
             Self::Resumed(resumed) => Document::new().verbatim(resumed.line()),
+            Self::ResumedAll { panes } if panes.is_empty() => Document::new(),
+            Self::ResumedAll { panes } => Document::new().table(resume::all::table(panes)),
             Self::Setup { change, path } => Document::new().verbatim(match change {
                 Change::Added => format!("Added the `{}` hook to {path}", setup::RECORD),
                 Change::WouldAdd => format!("Would add the `{}` hook to {path}", setup::RECORD),
@@ -194,9 +218,11 @@ impl Present for Outcome {
 
     fn exit_code(&self) -> u8 {
         match self {
+            Self::ResumedAll { panes } => u8::from(panes.iter().any(resume::all::Row::failed)),
             Self::Recorded
             | Self::Closed
             | Self::Status { .. }
+            | Self::Held { .. }
             | Self::Resumed(_)
             | Self::Setup { .. }
             | Self::RexSetup { .. }
@@ -213,7 +239,9 @@ fn main() -> ExitCode {
         // terminal, as `source <(rawr completion zsh)` needs.
         .view(|cli| match cli.command {
             Some(Command::Completion(_)) => shell::view(None),
-            Some(Command::Status(ref output)) => output.view(ColorMode::Auto),
+            Some(Command::Status(ref output) | Command::Held(ref output)) => {
+                output.view(ColorMode::Auto)
+            }
             Some(Command::Resume(ref args)) => args.output.view(ColorMode::Auto),
             None | Some(Command::Record | Command::Daemon | Command::Setup { .. }) => {
                 View::new(&format::PRETTY, ColorMode::Auto)
@@ -225,6 +253,7 @@ fn main() -> ExitCode {
             Some(Command::Record) => record().map(|()| Outcome::Recorded),
             Some(Command::Daemon) => daemon::serve().map(|()| Outcome::Recorded),
             Some(Command::Status(_)) => list_panes(),
+            Some(Command::Held(_)) => list_held(),
             Some(Command::Resume(args)) => resume_session(args),
             Some(Command::Setup {
                 target: Target::Claude { dry_run },
@@ -320,6 +349,9 @@ fn open_app(view: Option<u64>, mode: &app::Mode) -> Result<Outcome> {
 /// Resumes the session `args` names, or opens this pane's stand-in when it
 /// names none.
 fn resume_session(args: ResumeArgs) -> Result<Outcome> {
+    if args.all {
+        return resume_all();
+    }
     let Some(session) = args.session else {
         return startup();
     };
@@ -337,6 +369,33 @@ fn resume_session(args: ResumeArgs) -> Result<Outcome> {
         resume::Focus::Keep
     };
     resume::run(&session, &asked, focus).map(Outcome::Resumed)
+}
+
+/// Resumes the newest session of every pane that has one, each in its own
+/// pane.
+fn resume_all() -> Result<Outcome> {
+    let mut client = Client::connect(&Endpoint::from_environment()?)?;
+    let exe = env::current_exe().context("find the rawr binary")?;
+    let panes = resume::all::run(
+        &mut client,
+        &index::state_dir()?,
+        &session::live_sessions()?,
+        &exe,
+        |session, block| {
+            resume::run(
+                session,
+                &resume::Asked::Pane(block.clone()),
+                resume::Focus::Keep,
+            )
+        },
+    )?;
+    Ok(Outcome::ResumedAll { panes })
+}
+
+/// Lists every session the pane indexes hold, from the state folder alone.
+fn list_held() -> Result<Outcome> {
+    let sessions = held::list(&index::state_dir()?)?;
+    Ok(Outcome::Held { sessions })
 }
 
 /// Lists the Rex panes that have a session, each with what its Claude is
@@ -523,6 +582,79 @@ mod tests {
         }
         let error = Cli::try_parse_from(["rawr", "resume", "--tab"]).expect_err("refused");
         assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument);
+    }
+
+    #[test]
+    fn resume_all_takes_no_session_pane_tab_exec_or_show() {
+        use clap::Parser;
+        use clap::error::ErrorKind;
+        let session = "0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10";
+        let block = "block:01a1d2ce-9e06-715b-a2fb-e1fcb3c7f67e";
+        let cli = Cli::try_parse_from(["rawr", "resume", "--all"]).expect("--all parses alone");
+        let Some(super::Command::Resume(args)) = cli.command else {
+            panic!("resume is the resume verb");
+        };
+        assert!(args.all && args.session.is_none());
+        for argv in [
+            &["rawr", "resume", session, "--all"][..],
+            &["rawr", "resume", "--all", "--pane", block],
+            &["rawr", "resume", "--all", "--tab"],
+            &["rawr", "resume", "--all", "--exec"],
+            &["rawr", "resume", "--all", "--show"],
+        ] {
+            let error = Cli::try_parse_from(argv).expect_err("refused");
+            assert_eq!(error.kind(), ErrorKind::ArgumentConflict, "{argv:?}");
+        }
+    }
+
+    #[test]
+    fn held_parses_with_the_output_flags_and_no_arguments() {
+        use clap::Parser;
+        let cli = Cli::try_parse_from(["rawr", "held", "--format", "json"])
+            .expect("held --format json parses");
+        let Some(super::Command::Held(format)) = cli.command else {
+            panic!("held is the held verb");
+        };
+        assert_eq!(format.format, Some(FormatName::JSON));
+        assert!(Cli::try_parse_from(["rawr", "held", "extra"]).is_err());
+    }
+
+    #[test]
+    fn resume_all_fails_when_any_pane_failed_and_lists_each_pane_as_json() {
+        use super::resume::all::{Fate, Row};
+        let row = |outcome, reason: Option<&str>| Row {
+            session: "0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10".to_owned(),
+            block: "block:01a1d2ce-9e06-715b-a2fb-e1fcb3c7f67e".to_owned(),
+            outcome,
+            reason: reason.map(str::to_owned),
+        };
+        let outcome = Outcome::ResumedAll {
+            panes: vec![
+                row(Fate::Resumed, None),
+                row(
+                    Fate::Skipped,
+                    Some("the pane's own shell is not at its prompt"),
+                ),
+            ],
+        };
+        assert_eq!(outcome.exit_code(), 0);
+        let failed = Outcome::ResumedAll {
+            panes: vec![row(Fate::Failed, Some("claude could not start"))],
+        };
+        assert_eq!(failed.exit_code(), 1);
+        let json = View::new(&format::JSON, ColorMode::Never)
+            .capture(&outcome)
+            .expect("an outcome serializes");
+        let json: serde_json::Value =
+            serde_json::from_str(json.text()).expect("the output is JSON");
+        assert_eq!(json["outcome"], "resumed_all");
+        assert_eq!(json["panes"][0]["outcome"], "resumed");
+        assert!(json["panes"][0].get("reason").is_none());
+        assert_eq!(json["panes"][1]["outcome"], "skipped");
+        assert_eq!(
+            json["panes"][1]["reason"],
+            "the pane's own shell is not at its prompt"
+        );
     }
 
     #[test]

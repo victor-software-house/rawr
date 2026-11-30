@@ -1,0 +1,127 @@
+//! `rawr held`: every session the pane indexes hold. A tool that prunes
+//! Claude Code's session files reads it to keep them.
+
+use std::path::Path;
+
+use anyhow::Result;
+use ctl_core::prelude::*;
+use serde::Serialize;
+
+use crate::index;
+
+/// One session a pane index holds.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Held {
+    pub(crate) session: String,
+    /// The pane that recorded the session, by Rex block ID.
+    pub(crate) block: String,
+    pub(crate) transcript: String,
+}
+
+/// Every session in every pane index under `state`: the panes by block ID,
+/// and each pane's sessions newest first. It reads only the files, so the
+/// Rex server need not run.
+///
+/// # Errors
+///
+/// Fails when `state` cannot be listed or an index file cannot be read.
+pub(crate) fn list(state: &Path) -> Result<Vec<Held>> {
+    let mut panes = index::panes(state)?;
+    panes.sort_by_key(|(block, _)| block.as_str().to_owned());
+    Ok(panes
+        .iter()
+        .flat_map(|(block, pane)| {
+            pane.entries().iter().map(move |entry| Held {
+                session: entry.session_id.clone(),
+                block: block.rex_id(),
+                transcript: entry.transcript.display().to_string(),
+            })
+        })
+        .collect())
+}
+
+/// The table of sessions, which `rawr held` prints.
+pub(crate) fn table(held: &[Held]) -> Table {
+    held.iter().fold(
+        Table::new(["Session", "Block", "Transcript"]),
+        |table, session| {
+            table.row([
+                Text::plain(session.session.as_str()),
+                Text::plain(session.block.as_str()),
+                Text::plain(session.transcript.as_str()),
+            ])
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::env;
+
+    use super::*;
+
+    fn held(session: &str, block: &str, folder: &str) -> Held {
+        Held {
+            session: session.to_owned(),
+            block: format!("block:{block}"),
+            transcript: format!("/work/claude/projects/{folder}/{session}.jsonl"),
+        }
+    }
+
+    fn fixture() -> Vec<Held> {
+        vec![
+            held(
+                "0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10",
+                "0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f01",
+                "-work-shop",
+            ),
+            held(
+                "1a4d7b20-5c9e-4f31-8b62-3e7a9d0c5f11",
+                "0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f01",
+                "-work-shop",
+            ),
+            held(
+                "2b5e8c31-6daf-4042-9c73-4f8bae1d6022",
+                "0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f02",
+                "-work-notes",
+            ),
+        ]
+    }
+
+    #[test]
+    fn every_session_of_every_pane_is_listed_newest_first_from_the_files_alone() {
+        let state = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/state");
+        assert_eq!(list(&state).unwrap(), fixture());
+    }
+
+    #[test]
+    fn a_missing_state_folder_holds_nothing() {
+        let state = env::temp_dir().join("rawr-held-no-such-folder");
+        assert_eq!(list(&state).unwrap(), []);
+    }
+
+    #[test]
+    fn the_sessions_print_as_a_table_and_as_json() {
+        let held = fixture();
+        let json = serde_json::to_value(&held).unwrap();
+        assert_eq!(json[2]["session"], "2b5e8c31-6daf-4042-9c73-4f8bae1d6022");
+        assert_eq!(
+            json[2]["block"],
+            "block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f02"
+        );
+        assert_eq!(
+            json[2]["transcript"],
+            "/work/claude/projects/-work-notes/2b5e8c31-6daf-4042-9c73-4f8bae1d6022.jsonl"
+        );
+        let text = Document::new()
+            .table(table(&held))
+            .render(RenderOptions::new(ColorMode::Never).width(300));
+        for session in &held {
+            assert!(
+                text.contains(&session.session),
+                "{} is missing",
+                session.session
+            );
+        }
+    }
+}

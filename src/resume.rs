@@ -232,6 +232,16 @@ pub(crate) fn own_shell(processes: &Processes) -> Option<u32> {
     first.then_some(foreground.pid)
 }
 
+/// The pid of the pane's own shell when it is in the foreground of `block`
+/// now, as [`own_shell`] reads it from what the Rex server reports.
+///
+/// # Errors
+///
+/// Fails when the Rex server refuses the call.
+pub(crate) fn shell_at(client: &mut Client, rex_session: &str, block: &str) -> Result<Option<u32>> {
+    Ok(own_shell(&client.processes(rex_session, block)?))
+}
+
 /// The line rawr pastes into a pane: the running binary's path, then
 /// `resume --exec` and the session. `None` when the path holds a character
 /// outside letters, digits and `/._+-`, which a shell could read as syntax.
@@ -362,7 +372,7 @@ pub(crate) fn type_into(
     block: &str,
     line: &str,
 ) -> Result<Typed> {
-    let Some(shell) = own_shell(&client.processes(rex_session, block)?) else {
+    let Some(shell) = shell_at(client, rex_session, block)? else {
         return Ok(Typed::Declined);
     };
     for input in [
@@ -371,7 +381,7 @@ pub(crate) fn type_into(
         Input::Paste(line),
         Input::Key(Key::Enter),
     ] {
-        if own_shell(&client.processes(rex_session, block)?) != Some(shell) {
+        if shell_at(client, rex_session, block)? != Some(shell) {
             return Ok(Typed::Declined);
         }
         client.send_input(rex_session, block, input)?;
@@ -576,5 +586,6 @@ fn tab_label(recorded: &Recorded) -> String {
     title.chars().take(128).collect()
 }
 
+pub(crate) mod all;
 #[cfg(test)]
 mod tests;
