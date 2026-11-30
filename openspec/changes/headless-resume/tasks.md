@@ -7,7 +7,7 @@
 
 ## 2. ctl-core 0.8
 
-- [ ] 2.1 Move to ctl-core 0.8.0-rc.3 with `input-document`, `input-json` and `surface-model`, and drop `ellipsis_column` from `rawr status` (RAWR-027).
+- [ ] 2.1 Move to ctl-core 0.8.0-rc.3 with `input-document` and `input-json`, and drop `ellipsis_column` from `rawr status` (RAWR-027).
   Done when CI passes and `rawr status` wraps the title at 80 columns.
 
 ## 3. Resume
@@ -17,5 +17,5 @@
 
 ## 4. Rex module
 
-- [ ] 4.1 `rawr.lua` rendered from the command Surface, and `rawr setup rex` writing it (decision 2).
+- [ ] 4.1 `rawr.lua` rendered from the Clap command tree, and `rawr setup rex` writing it (decision 2).
   Done when the scenarios of "The Rex actions match the commands" pass in CI, and `rex do rawr_resume` and `rex do rawr_status` run on a second Rex server.

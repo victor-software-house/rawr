@@ -16,7 +16,7 @@ Its `args` was `{ session = "string", fail = "boolean?", tags = "array?" }`, and
 2. `error(message, 0)` in `run` made `rex do` exit 1 with `Error: <message>`.
 3. An unknown name and a wrong type exited 2 before the action ran, naming the argument.
 4. A missing required argument still ran the action.
-5. `session.new_window` takes `focus: false`; `block.event` sends a `paste` or a `key` to a block.
+5. `session.new_window` takes `focus: false`; `block.event` sends a `paste` or a `key` to a block; `com.superlogical.terminal.process` names a terminal's foreground process and its folder.
 
 ## Decisions
 
@@ -26,7 +26,10 @@ Its `args` was `{ session = "string", fail = "boolean?", tags = "array?" }`, and
 Without a session ID, in a terminal, it is the stand-in.
 
 1. The target is the pane `--pane` names, else the pane whose index records the session, else a new tab; `--tab` always opens a new tab.
-2. A pane whose shell waits at its prompt, with no program status record and its terminal off the alternate screen, gets the command as a `paste` and Return as a `key` through `block.event`.
+2. A pane whose foreground process, as `com.superlogical.terminal.process` reports it, is a shell gets the command as a `paste` and Return as a `key` through `block.event`.
+   Right before it sends, rawr reads the foreground process again, and clears the input line with Ctrl-E and Ctrl-U, so a half-typed line is not run with it.
+   When the shell's folder is not the session's, a `cd` to it goes first, the same way.
+   Clap parses the session ID as a UUID, and the folder is single-quoted with each `'` written as `'\''`, which bash, zsh and fish read alike, so no value reaches the shell as syntax.
    The pane keeps its block ID, so its index file stays its own.
 3. A pane that runs a program is never typed into; the resume opens a new tab instead.
 4. A new tab is `session.new_window` with `focus: false` in the target pane's Rex session, else `REX_SESSION`, so the user's view does not move; `--show` brings it into view.
@@ -46,23 +49,23 @@ It lost: the new block gets a new ID, and the pane's index file would no longer 
 
 rawr's Clap command tree, which ctl-core's `App` runs, is the only declaration of what a command takes.
 A list in rawr names the commands that are also Rex actions: `resume` and `status`.
-The binary renders `rawr.lua` from `ctl_core::surface::Surface::new::<Cli>()`, so the actions cannot drift from the commands.
+The binary renders `rawr.lua` from that tree, `Cli::command()`, so the actions cannot drift from the commands.
 
 1. Each listed command becomes one `rex.action` named `rawr_` and the command path joined by `_`, titled with the command's `about`.
-2. Its `args` has one entry per argument the input document accepts: the long name, or a positional's id.
+2. Its `args` has one entry per argument the input document accepts, the long name or a positional's id, less ctl-core's output flags, which the action sets itself.
    An argument that takes no value is `boolean`, one that takes several values is `array`, any other is `string`, and one Clap does not require ends in `?`.
 3. Its `run` calls `rex.exec` on the binary with the command path, `--input -`, `--input-format json` and `--format json`, with `rex.json.encode(args)` on stdin and `REX_SESSION` and `REX_BLOCK` set from `ctx`.
 4. On success it returns the decoded stdout; on failure it raises the message of the JSON error ctl-core writes to stderr, so `rex do` exits 1 with it.
 5. Clap checks every value and every required argument, so the action and the command refuse the same input.
-   Rex checks only names and types first, because ctl-core's `SurfaceArgument` carries no value type or choices.
+   Rex checks only names and types first.
 6. The file is never committed: `rawr setup rex` writes it beside `init.lua` and adds `require("rawr")`.
-   A test renders it from the Surface and checks each action's arguments against the Clap command.
+   A test renders it and checks each action's arguments against the Clap command.
 
 Alternative: write the Lua by hand.
 It lost: every change to a command would need a second edit, and nothing would catch a missed one.
 
-Alternative: add value types and choices to ctl-core's Surface first.
-It lost for now: the input document already checks every value with Clap's own parsers, and the change would wait on a ctl-core release.
+Alternative: render from ctl-core's `Surface`.
+It lost: `SurfaceArgument` does not say whether an argument takes several values, and the Clap tree it is built from does.
 
 ## Repository rules that change
 
