@@ -243,30 +243,43 @@ enum Connection {
 
 fn connect(path: &Path, build: &Build, view: Option<u64>) -> Result<Connection> {
     let here = Here::current();
-    if let Ok(stream) = UnixStream::connect(path) {
-        match hello(stream, build, view, here.clone())? {
-            Hello::Welcome(welcomed) => return Ok(Connection::Welcomed(welcomed)),
-            Hello::Refused(stream, theirs) => match answer_refusal(stream, path, theirs)? {
-                Refusal::Stopped => {}
-                Refusal::Newer => return Ok(Connection::Outdated),
-            },
-        }
+    if let Some(connection) = join(path, build, view, here.as_ref())? {
+        return Ok(connection);
     }
     let dir = folder()?;
     fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
     let lock = File::create(dir.join("start.lock")).context("open start.lock")?;
     lock.lock().context("wait for start.lock")?;
     // Another window may have started one while this one waited.
-    if let Ok(stream) = UnixStream::connect(path)
-        && let Hello::Welcome(welcomed) = hello(stream, build, view, here.clone())?
-    {
-        return Ok(Connection::Welcomed(welcomed));
+    if let Some(connection) = join(path, build, view, here.as_ref())? {
+        return Ok(connection);
     }
     spawn()?;
     let stream = UnixStream::connect(path).context("connect to the rawr daemon")?;
     match hello(stream, build, view, here)? {
         Hello::Welcome(welcomed) => Ok(Connection::Welcomed(welcomed)),
         Hello::Refused(..) => bail!("the rawr daemon it started refused this window"),
+    }
+}
+
+/// Connects to the daemon that answers on `path`, if one does. An older
+/// daemon that refuses this window is stopped, and the answer is `None`, as
+/// it is when none answers: the caller then starts its own.
+fn join(
+    path: &Path,
+    build: &Build,
+    view: Option<u64>,
+    here: Option<&Here>,
+) -> Result<Option<Connection>> {
+    let Ok(stream) = UnixStream::connect(path) else {
+        return Ok(None);
+    };
+    match hello(stream, build, view, here.cloned())? {
+        Hello::Welcome(welcomed) => Ok(Some(Connection::Welcomed(welcomed))),
+        Hello::Refused(stream, theirs) => match answer_refusal(stream, path, theirs)? {
+            Refusal::Stopped => Ok(None),
+            Refusal::Newer => Ok(Some(Connection::Outdated)),
+        },
     }
 }
 
@@ -593,6 +606,28 @@ mod tests {
                 ]
             ),
             "{seen:?}"
+        );
+    }
+
+    /// Both attempts of `connect`, the one before `start.lock` and the one a
+    /// window makes after it waited, are this function.
+    #[test]
+    fn a_window_that_finds_a_newer_daemon_there_is_outdated_and_starts_none() {
+        let (path, daemon) = fake_daemon(
+            "race",
+            vec![vec![FromDaemon::Refused {
+                build: other_build(),
+                protocol: PROTOCOL + 1,
+            }]],
+        );
+        let build = Build::current().expect("the test binary has a build");
+        let joined = join(&path, &build, None, None).expect("an answer");
+        let seen = daemon.join().expect("the fake daemon ends");
+        fs::remove_dir_all(path.parent().expect("a folder")).expect("remove the folder");
+        assert!(matches!(joined, Some(Connection::Outdated)));
+        assert!(
+            matches!(&seen[..], [ToDaemon::Hello { .. }]),
+            "the window never asked the newer daemon to stop: {seen:?}"
         );
     }
 
