@@ -17,12 +17,12 @@ The README describes the behaviour; this file holds the rules for changing it.
 3. Bare `rawr` and `rawr --startup` draw on the terminal through stderr and write nothing to stdout.
    On a resume in their own pane they restore the terminal, then replace their own process with `claude --resume <session id>` in the session's folder.
    `rawr --startup` prints nothing and exits 0 when the pane has nothing to resume, because it runs in every new shell.
-   `rawr resume <session>` runs with no terminal and writes its result to stdout.
+   `rawr resume <session>`, `rawr resume --all` and `rawr held` run with no terminal and write their result to stdout.
 4. The binary talks to the Rex server over its control protocol instead of starting `rex`.
    It starts three programs and nothing else: its own `rawr daemon`, `claude` on a resume, and `/usr/bin/open` (`xdg-open` off macOS) for a file the user clicks.
    Nothing resumes and nothing opens without the user's choice.
    A resume asked for by session ID, from the command line or a Rex action, is the user's choice.
-   So is `rawr resume --all`, asked for from the command line or a Rex action.
+   So is `rawr resume --all`, asked for from the command line or a Rex action, which opens no tab.
    It types into a pane only while that pane's own shell is in the foreground, and it types only the path of the running binary, `resume --exec` and the checked session ID.
 5. The repository is public.
    Examples, fixtures and docs use invented session titles, folders and IDs, never ones taken from a real machine.
