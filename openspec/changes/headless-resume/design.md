@@ -59,7 +59,7 @@ It lost: the new block gets a new ID, and the pane's index file would no longer 
 rawr's Clap command tree, which ctl-core's `App` runs, is the only declaration of what a command takes.
 A list in rawr names the commands that are also Rex actions: `resume` and `status`.
 The binary renders `rawr.lua` from that tree, `Cli::command()`, so the actions cannot drift from the commands.
-The fixed Lua, the probe, `run` and the loop that registers each action, is the file `src/rex/rawr.lua`; the binary writes only `bin` and the `actions` table above it.
+The fixed Lua, the probe, `run` and the loop that registers each action, is the file `templates/rex/rawr.lua`; the binary writes only `bin` and the `actions` table above it.
 
 1. Each listed command becomes one `rex.action` named `rawr_` and the command path joined by `_`, titled with the command's `about`.
 2. Its `args` has one entry per argument the input document accepts, the long name or a positional's id, less ctl-core's output flags, which the action sets itself.

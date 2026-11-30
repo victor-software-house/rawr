@@ -108,7 +108,7 @@ fn slot(arg: &Arg) -> Slot {
 
 /// The fixed part of `rawr.lua`: the probe for the binary, the shared `run`
 /// function, and the loop that registers each entry of `actions`.
-const BODY: &str = include_str!("rawr.lua");
+const BODY: &str = include_str!("../../templates/rex/rawr.lua");
 
 /// `rawr.lua` for the binary at `exe`: `bin` and one `actions` entry for
 /// each of [`ACTIONS`] that `command` has, then [`BODY`]. The file does
