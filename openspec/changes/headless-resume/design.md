@@ -28,14 +28,16 @@ Without a session ID, in a terminal, it is the stand-in.
 1. The target is the pane `--pane` names, else the pane whose index records the session, else a new tab; `--tab` always opens a new tab.
 2. A pane whose foreground process, as `com.superlogical.terminal.process` reports it, is a shell gets the command as a `paste` and Return as a `key` through `block.event`.
    Right before it sends, rawr reads the foreground process again, and clears the input line with Ctrl-E and Ctrl-U, so a half-typed line is not run with it.
-   When the shell's folder is not the session's, a `cd` to it goes first, the same way.
-   Clap parses the session ID as a UUID, and the folder is single-quoted with each `'` written as `'\''`, which bash, zsh and fish read alike, so no value reaches the shell as syntax.
-   The pane keeps its block ID, so its index file stays its own.
+   The pasted line is `rawr resume --exec <uuid>`: fixed text and a UUID Clap already checked, so no folder or other value reaches the shell.
+   `--exec`, a hidden flag, makes that process change into the session's folder and become `claude --resume <uuid>` by `exec`, as the stand-in does.
+   Return goes as its own key, so a shell with bracketed paste runs nothing before it.
 3. A pane that runs a program is never typed into; the resume opens a new tab instead.
 4. A new tab is `session.new_window` with `focus: false` in the target pane's Rex session, else `REX_SESSION`, so the user's view does not move; `--show` brings it into view.
 5. A session that a running agent holds is refused, naming its block.
 6. The result names the session, the Rex session and block it runs in, and whether it went into a pane or a tab.
 7. The command is `claude --resume <id>` in the session's folder; agent-launcher later makes it `rawr claude --resume <id>` with the recorded flags.
+
+Known limits of the pane path: Ctrl-E and Ctrl-U are emacs-mode keys, so a half-typed line can survive vi-mode editing; a shell waiting on a continuation line, or running a builtin such as `read`, still counts as at its prompt.
 
 Each `rawr status` row also names its session ID and block ID, so a caller finds what to resume without a terminal.
 
