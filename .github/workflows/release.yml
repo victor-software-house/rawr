@@ -23,7 +23,7 @@ jobs:
       id-token: write # the called workflow's publish job requests it
     uses: victor-software-house/verctl/.github/workflows/release.yml@7db72ad530b35bda6d7217606b1308f54168b710 # v0.8.6-rc.8
     with:
-      mise-version: 2026.11.12
+      mise-version: 2026.11.15
       mise-env: ci,release
     # The App token opens the Version PR so that its CI starts; a PR opened
     # with GITHUB_TOKEN starts no workflow.
