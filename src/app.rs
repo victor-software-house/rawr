@@ -296,6 +296,10 @@ pub(crate) fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
                         app.link = Link::Stale(why);
                         Action::None
                     }
+                    Incoming::Notice(text) => {
+                        app.notice = Some(text);
+                        Action::None
+                    }
                     Incoming::Message(message) => {
                         match message {
                             FromDaemon::Panes { panes } => {

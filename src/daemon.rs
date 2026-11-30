@@ -29,10 +29,15 @@ use crate::session::Agent;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum ToDaemon {
-    /// `view` names the view a hand-off started this window for; `here` is
-    /// the Rex pane the window runs in.
+    /// `protocol` is the [`PROTOCOL`] of the sender, and 0 when the sender
+    /// predates it. `build` lets a daemon from before [`PROTOCOL`] parse the
+    /// hello. That daemon closes the connection of a hello without it. Drop it
+    /// once no such daemon can still run. `view` names the view a hand-off
+    /// started this window for; `here` is the Rex pane the window runs in.
     Hello {
         build: Build,
+        #[serde(default)]
+        protocol: u32,
         view: Option<u64>,
         here: Option<Here>,
     },
@@ -105,7 +110,6 @@ pub(crate) enum FromDaemon {
     /// `view` is the window's view ID; `carry`, when a hand-off started the
     /// window, is the view of the window it replaces.
     Welcome {
-        build: Build,
         view: u64,
         carry: Option<Carry>,
     },
@@ -125,9 +129,16 @@ pub(crate) enum FromDaemon {
     Notice {
         text: String,
     },
-    /// The client runs another binary; it should replace the daemon.
+    /// The client's protocol is not `protocol`, the daemon's, and 0 when the
+    /// daemon predates it. A client with a newer one should replace the
+    /// daemon; one with an older one must leave it running. `build` lets a
+    /// `rawr resume` from before [`PROTOCOL`] parse the refusal and open a tab;
+    /// without it, that command fails. Drop it once no such command can still
+    /// run.
     Refused {
         build: Build,
+        #[serde(default)]
+        protocol: u32,
     },
     /// Every pane, as it is now.
     Panes {
@@ -204,8 +215,18 @@ pub(crate) enum Reach {
     Stale,
 }
 
+/// The version of the messages `ToDaemon` and `FromDaemon` carry. The daemon
+/// admits a client that sends its own, whatever binary the client runs, so a
+/// release that changes no message leaves every running window and the
+/// daemon in place.
+///
+/// Bump it in the same change that alters the shape or the meaning of a
+/// message, or stops the daemon doing something a client relies on.
+pub(crate) const PROTOCOL: u32 = 1;
+
 /// Which binary a process runs: its path, size and modification time when
-/// it started. A rebuilt or upgraded binary differs in one of them.
+/// it started. The hello and the refusal still carry it for a daemon or a
+/// command from before [`PROTOCOL`], which read it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Build {
     path: PathBuf,
@@ -235,4 +256,70 @@ fn folder() -> Result<PathBuf> {
 
 fn socket() -> Result<PathBuf> {
     Ok(folder()?.join("daemon.sock"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    use serde_json::Value;
+
+    use super::*;
+
+    const HELLO: &str = include_str!("../testdata/daemon/hello.json");
+    const HELLO_BEFORE: &str = include_str!("../testdata/daemon/hello-before-protocol.json");
+    const REFUSED: &str = include_str!("../testdata/daemon/refused.json");
+    const REFUSED_BEFORE: &str = include_str!("../testdata/daemon/refused-before-protocol.json");
+
+    fn build() -> Build {
+        Build {
+            path: PathBuf::from("/opt/rawr/1.2.3/bin/rawr"),
+            size: 4096,
+            // 2025-11-30T00:00:00Z.
+            modified: Some(UNIX_EPOCH + Duration::from_hours(490_128)),
+        }
+    }
+
+    fn json(text: &str) -> Value {
+        serde_json::from_str(text).expect("the fixture is JSON")
+    }
+
+    /// A change to one of these shapes, or to what a message means, bumps
+    /// `PROTOCOL` in the same change; AGENTS.md rule 6 says so. The fixtures
+    /// and `protocol` below name version 1, so a bump alone changes neither.
+    #[test]
+    fn hello_and_refused_keep_the_shape_protocol_1_gave_them() {
+        let hello = ToDaemon::Hello {
+            build: build(),
+            protocol: 1,
+            view: Some(7),
+            here: Some(Here {
+                session: "session:0190a000-0000-7000-8000-00000000000a".to_owned(),
+                block: "block:01a1d2ce-9e06-715b-a2fb-e1fcb3c7f67e".to_owned(),
+            }),
+        };
+        assert_eq!(serde_json::to_value(&hello).expect("a hello"), json(HELLO));
+        let refused = FromDaemon::Refused {
+            build: build(),
+            protocol: 1,
+        };
+        assert_eq!(
+            serde_json::to_value(&refused).expect("a refusal"),
+            json(REFUSED)
+        );
+    }
+
+    #[test]
+    fn a_message_from_before_the_protocol_reads_as_protocol_0() {
+        let hello: ToDaemon = serde_json::from_str(HELLO_BEFORE).expect("a hello");
+        assert!(
+            matches!(hello, ToDaemon::Hello { protocol: 0, .. }),
+            "{hello:?}"
+        );
+        let refused: FromDaemon = serde_json::from_str(REFUSED_BEFORE).expect("a refusal");
+        assert!(
+            matches!(refused, FromDaemon::Refused { protocol: 0, .. }),
+            "{refused:?}"
+        );
+    }
 }

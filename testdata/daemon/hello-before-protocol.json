@@ -1,0 +1,10 @@
+{
+  "type": "hello",
+  "build": {
+    "path": "/opt/rawr/1.2.3/bin/rawr",
+    "size": 4096,
+    "modified": { "secs_since_epoch": 1764460800, "nanos_since_epoch": 0 }
+  },
+  "view": null,
+  "here": null
+}

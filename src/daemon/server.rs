@@ -17,7 +17,7 @@ use std::{process, thread};
 use anyhow::{Context, Error, Result, anyhow, bail};
 use rustix::process::setsid;
 
-use super::{Build, FromDaemon, Here, Reach, ToDaemon, actions, folder, socket};
+use super::{Build, FromDaemon, Here, PROTOCOL, Reach, ToDaemon, actions, folder, socket};
 use crate::app::facts::{self, EntryId, List, Reading, Way};
 use crate::app::feed::{self, Pane, Update};
 use crate::app::state::Carry;
@@ -327,15 +327,26 @@ fn serve(hub: &Arc<Hub>, stream: UnixStream, socket: &Path) {
     let (send, queue) = mpsc::sync_channel::<FromDaemon>(QUEUE);
     thread::spawn(move || write_all(writer, &queue));
     let mut line = String::new();
-    let Ok(ToDaemon::Hello { build, view, here }) = read(&mut lines, &mut line) else {
+    let Ok(ToDaemon::Hello {
+        protocol,
+        view,
+        here,
+        ..
+    }) = read(&mut lines, &mut line)
+    else {
         return;
     };
-    if build != hub.build {
+    if protocol != PROTOCOL {
         let _ = send.try_send(FromDaemon::Refused {
             build: hub.build.clone(),
+            protocol: PROTOCOL,
         });
-        // A refused client may still ask the daemon to stop.
-        if let Ok(ToDaemon::Shutdown) = read(&mut lines, &mut line) {
+        // A client with a newer protocol may ask the daemon to stop. One with
+        // an older protocol is the old code, and never stops the daemon the
+        // windows of the new code run on.
+        if protocol > PROTOCOL
+            && let Ok(ToDaemon::Shutdown) = read(&mut lines, &mut line)
+        {
             shut_down(socket);
         }
         return;
@@ -348,11 +359,7 @@ fn serve(hub: &Arc<Hub>, stream: UnixStream, socket: &Path) {
             .get(&view)
             .map(|handoff| handoff.carry.clone());
         let (reach, reason) = state.link.clone();
-        let _ = send.try_send(FromDaemon::Welcome {
-            build: hub.build.clone(),
-            view,
-            carry,
-        });
+        let _ = send.try_send(FromDaemon::Welcome { view, carry });
         // The panes before the link, so a window never draws a live link with
         // no panes.
         if reach == Reach::Live {
@@ -900,40 +907,125 @@ mod tests {
     }
 
     fn hub() -> Arc<Hub> {
+        hub_of(Build::current().expect("the test binary has a build"))
+    }
+
+    /// A daemon that runs the binary `build`.
+    fn hub_of(build: Build) -> Arc<Hub> {
         Arc::new(Hub {
-            build: Build::current().expect("the test binary has a build"),
+            build,
             state: Mutex::new(State::new()),
             facts: Mutex::new(HashMap::new()),
             catalog: Mutex::new(None),
         })
     }
 
-    /// A client of `hub` over a socket pair, which has sent its hello for
-    /// `here` and read the welcome.
-    fn connect(hub: &Arc<Hub>, here: Option<&str>) -> (UnixStream, BufReader<UnixStream>) {
+    /// A client of `hub` over a socket pair, which has sent `hello`.
+    fn open(hub: &Arc<Hub>, hello: &ToDaemon) -> (UnixStream, BufReader<UnixStream>) {
         let (ours, theirs) = UnixStream::pair().expect("a socket pair");
         let hub = Arc::clone(hub);
         let socket = env::temp_dir().join(format!("rawr-serve-{}.sock", process::id()));
         thread::spawn(move || serve(&hub, theirs, &socket));
         ours.set_read_timeout(Some(Duration::from_secs(5)))
             .expect("a read timeout");
-        let mut lines = BufReader::new(ours.try_clone().expect("a second handle"));
+        let lines = BufReader::new(ours.try_clone().expect("a second handle"));
         let mut writer = ours.try_clone().expect("a third handle");
-        send_request(
-            &mut writer,
-            &ToDaemon::Hello {
-                build: Build::current().expect("the test binary has a build"),
-                view: None,
-                here: here.map(|block| Here {
-                    session: REX_SESSION.to_owned(),
-                    block: block.to_owned(),
-                }),
-            },
-        );
+        send_request(&mut writer, hello);
+        (writer, lines)
+    }
+
+    fn hello(build: Build, protocol: u32, here: Option<&str>) -> ToDaemon {
+        ToDaemon::Hello {
+            build,
+            protocol,
+            view: None,
+            here: here.map(|block| Here {
+                session: REX_SESSION.to_owned(),
+                block: block.to_owned(),
+            }),
+        }
+    }
+
+    /// A client of `hub` over a socket pair, which has sent its hello for
+    /// `here` and read the welcome.
+    fn connect(hub: &Arc<Hub>, here: Option<&str>) -> (UnixStream, BufReader<UnixStream>) {
+        let build = Build::current().expect("the test binary has a build");
+        let (writer, mut lines) = open(hub, &hello(build, PROTOCOL, here));
         next_message(&mut lines, |message| {
             matches!(message, FromDaemon::Welcome { .. })
         });
         (writer, lines)
+    }
+
+    /// A build of another release: its own path, size and time.
+    fn other_build() -> Build {
+        Build {
+            path: PathBuf::from("/opt/other/bin/rawr"),
+            size: 1,
+            modified: None,
+        }
+    }
+
+    #[test]
+    fn clients_of_two_builds_and_the_daemons_protocol_are_both_admitted() {
+        let hub = hub();
+        let current = Build::current().expect("the test binary has a build");
+        let mut windows = Vec::new();
+        for build in [current, other_build()] {
+            let (client, mut lines) = open(&hub, &hello(build, PROTOCOL, None));
+            let first = next_message(&mut lines, |_| true);
+            assert!(matches!(first, FromDaemon::Welcome { .. }), "{first:?}");
+            windows.push(client);
+        }
+        assert_eq!(
+            hub.state.lock().expect("the state").clients.len(),
+            windows.len()
+        );
+    }
+
+    #[test]
+    fn a_resume_reaches_the_window_in_a_pane_though_the_daemon_runs_another_build() {
+        let hub = hub_of(other_build());
+        let (_window, mut window_lines) = connect(&hub, Some(PANE));
+        let (mut asker, mut answers) = connect(&hub, None);
+
+        send_request(&mut asker, &exec_in(PANE));
+        let answer = next_message(&mut answers, |message| {
+            matches!(message, FromDaemon::Execed { .. })
+        });
+        assert!(
+            matches!(answer, FromDaemon::Execed { sent: true }),
+            "{answer:?}"
+        );
+        let told = next_message(&mut window_lines, |message| {
+            matches!(message, FromDaemon::Exec { .. })
+        });
+        assert!(
+            matches!(&told, FromDaemon::Exec { agent: said, .. } if *said == agent()),
+            "{told:?}"
+        );
+    }
+
+    #[test]
+    fn a_client_of_another_protocol_is_refused_with_the_daemons() {
+        let hub = hub();
+        // A protocol newer than the daemon's, and 0, a client from before it.
+        for protocol in [PROTOCOL + 1, 0] {
+            let build = Build::current().expect("the test binary has a build");
+            let (_client, mut lines) = open(&hub, &hello(build, protocol, None));
+            let first = next_message(&mut lines, |_| true);
+            assert!(
+                matches!(
+                    first,
+                    FromDaemon::Refused {
+                        protocol: PROTOCOL,
+                        ..
+                    }
+                ),
+                "{first:?}"
+            );
+        }
+        assert!(hub.state.lock().expect("the state").clients.is_empty());
     }
 
     fn send_request(stream: &mut UnixStream, request: &ToDaemon) {

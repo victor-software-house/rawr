@@ -1,6 +1,8 @@
 //! A window's side: connecting to the daemon, starting it when none
-//! answers or when it runs another binary, and reconnecting when it goes.
+//! answers or when it speaks an older protocol, and reconnecting when it
+//! goes.
 
+use std::cmp::Ordering;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::Shutdown;
@@ -14,7 +16,7 @@ use std::{env, thread};
 
 use anyhow::{Context, Result, bail};
 
-use super::{Build, FromDaemon, Here, ToDaemon, folder, socket};
+use super::{Build, FromDaemon, Here, PROTOCOL, ToDaemon, folder, socket};
 use crate::app::state::Carry;
 use crate::session::Agent;
 
@@ -23,6 +25,10 @@ const READY: Duration = Duration::from_secs(5);
 
 /// The first wait before reconnecting, and the longest.
 const BACKOFF: (Duration, Duration) = (Duration::from_millis(100), Duration::from_secs(2));
+
+/// What a window shows when the daemon runs a newer protocol than its own.
+/// The daemon will not admit this window, and this window must not stop it.
+const OUTDATED: &str = "a newer rawr runs; quit this window and open rawr again";
 
 /// What the link hands the window.
 #[derive(Debug)]
@@ -35,6 +41,8 @@ pub(crate) enum Incoming {
     Message(FromDaemon),
     /// The connection went; the link is reconnecting.
     Lost(String),
+    /// One line for the window's status bar.
+    Notice(String),
 }
 
 /// Sends requests to the daemon. A request sent while the link is down is
@@ -57,12 +65,14 @@ pub(crate) fn start(
     deliver: impl Fn(Incoming) -> bool + Send + 'static,
 ) -> Result<Link> {
     let build = Build::current()?;
+    let path = socket()?;
     let (requests, outbox) = mpsc::channel::<ToDaemon>();
-    thread::spawn(move || keep(&build, view, &Mutex::new(outbox), &deliver));
+    thread::spawn(move || keep(&path, &build, view, &Mutex::new(outbox), &deliver));
     Ok(Link { requests })
 }
 
 fn keep(
+    path: &Path,
     build: &Build,
     mut view: Option<u64>,
     outbox: &Mutex<Receiver<ToDaemon>>,
@@ -70,12 +80,12 @@ fn keep(
 ) {
     let mut wait = BACKOFF.0;
     loop {
-        let why = match connect(build, view) {
-            Ok(Welcomed {
+        let why = match connect(path, build, view) {
+            Ok(Connection::Welcomed(Welcomed {
                 stream,
                 view: id,
                 carry,
-            }) => {
+            })) => {
                 wait = BACKOFF.0;
                 // A reconnect asks for the same view.
                 view = Some(id);
@@ -90,6 +100,14 @@ fn keep(
                     Some(why) => why,
                     None => return,
                 }
+            }
+            // The daemon stays and so does the backoff: the window tries
+            // again, in case that daemon goes.
+            Ok(Connection::Outdated) => {
+                if !deliver(Incoming::Notice(OUTDATED.to_owned())) {
+                    return;
+                }
+                OUTDATED.to_owned()
             }
             Err(error) => format!("{error:#}"),
         };
@@ -169,8 +187,8 @@ fn write(stream: &mut UnixStream, request: &ToDaemon) -> Result<()> {
 /// writes its pid to `marker`. Answers whether a window took the request.
 ///
 /// It starts no daemon: with none running there is no window, and it answers
-/// `false`, as it does for a daemon that runs another binary, which no window
-/// of this one is connected to.
+/// `false`, as it does for a daemon that runs another protocol, which no
+/// window of this one is connected to.
 ///
 /// # Errors
 ///
@@ -215,32 +233,23 @@ fn exec_in_at(
     bail!("the rawr daemon closed the connection before it answered")
 }
 
-/// A welcomed connection: to the running daemon, or to one this starts.
-fn connect(build: &Build, view: Option<u64>) -> Result<Welcomed> {
-    let path = socket()?;
+/// What a try at connecting came to.
+enum Connection {
+    /// A connection to the running daemon, or to one this started.
+    Welcomed(Welcomed),
+    /// The daemon runs a newer protocol than this window and keeps running.
+    Outdated,
+}
+
+fn connect(path: &Path, build: &Build, view: Option<u64>) -> Result<Connection> {
     let here = Here::current();
-    if let Ok(stream) = UnixStream::connect(&path) {
+    if let Ok(stream) = UnixStream::connect(path) {
         match hello(stream, build, view, here.clone())? {
-            Hello::Welcome(welcomed) => return Ok(welcomed),
-            Hello::Refused(mut stream, theirs) => {
-                // A daemon newer than this window stays: this window is the
-                // old code, and stopping it would only start a fight with the
-                // windows that run the new one.
-                if theirs.modified > build.modified {
-                    bail!("rawr was updated; quit and open it again");
-                }
-                // An older binary: ask it to stop, and wait for its socket
-                // to go quiet.
-                write(&mut stream, &ToDaemon::Shutdown)?;
-                drop(stream);
-                let until = Instant::now() + READY;
-                while UnixStream::connect(&path).is_ok() {
-                    if Instant::now() > until {
-                        bail!("the old rawr daemon did not stop");
-                    }
-                    thread::sleep(Duration::from_millis(50));
-                }
-            }
+            Hello::Welcome(welcomed) => return Ok(Connection::Welcomed(welcomed)),
+            Hello::Refused(stream, theirs) => match answer_refusal(stream, path, theirs)? {
+                Refusal::Stopped => {}
+                Refusal::Newer => return Ok(Connection::Outdated),
+            },
         }
     }
     let dir = folder()?;
@@ -248,16 +257,50 @@ fn connect(build: &Build, view: Option<u64>) -> Result<Welcomed> {
     let lock = File::create(dir.join("start.lock")).context("open start.lock")?;
     lock.lock().context("wait for start.lock")?;
     // Another window may have started one while this one waited.
-    if let Ok(stream) = UnixStream::connect(&path)
+    if let Ok(stream) = UnixStream::connect(path)
         && let Hello::Welcome(welcomed) = hello(stream, build, view, here.clone())?
     {
-        return Ok(welcomed);
+        return Ok(Connection::Welcomed(welcomed));
     }
     spawn()?;
-    let stream = UnixStream::connect(&path).context("connect to the rawr daemon")?;
+    let stream = UnixStream::connect(path).context("connect to the rawr daemon")?;
     match hello(stream, build, view, here)? {
-        Hello::Welcome(welcomed) => Ok(welcomed),
-        Hello::Refused(..) => bail!("the rawr daemon it started runs another binary"),
+        Hello::Welcome(welcomed) => Ok(Connection::Welcomed(welcomed)),
+        Hello::Refused(..) => bail!("the rawr daemon it started refused this window"),
+    }
+}
+
+/// What a refusal leaves this window to do.
+#[derive(Debug, PartialEq, Eq)]
+enum Refusal {
+    /// The daemon runs an older protocol, and has stopped.
+    Stopped,
+    /// The daemon runs a newer protocol, and keeps running.
+    Newer,
+}
+
+/// Answers a daemon that refused this window and runs protocol `theirs`.
+///
+/// A daemon with an older protocol is asked to stop, and this waits for its
+/// socket to go quiet. A newer one stays: this window is the old code, and
+/// stopping the daemon would only start a fight with the windows that run
+/// the new one.
+fn answer_refusal(mut stream: UnixStream, path: &Path, theirs: u32) -> Result<Refusal> {
+    match theirs.cmp(&PROTOCOL) {
+        Ordering::Greater => Ok(Refusal::Newer),
+        Ordering::Less => {
+            write(&mut stream, &ToDaemon::Shutdown)?;
+            drop(stream);
+            let until = Instant::now() + READY;
+            while UnixStream::connect(path).is_ok() {
+                if Instant::now() > until {
+                    bail!("the old rawr daemon did not stop");
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+            Ok(Refusal::Stopped)
+        }
+        Ordering::Equal => bail!("the rawr daemon refused a window of its own protocol"),
     }
 }
 
@@ -270,7 +313,8 @@ struct Welcomed {
 
 enum Hello {
     Welcome(Welcomed),
-    Refused(UnixStream, Build),
+    /// The daemon's protocol.
+    Refused(UnixStream, u32),
 }
 
 fn hello(
@@ -283,6 +327,7 @@ fn hello(
         &mut stream,
         &ToDaemon::Hello {
             build: build.clone(),
+            protocol: PROTOCOL,
             view,
             here,
         },
@@ -305,12 +350,12 @@ fn hello(
         .set_read_timeout(None)
         .context("time the handshake")?;
     match serde_json::from_slice(&line).context("parse the welcome")? {
-        FromDaemon::Welcome { view, carry, .. } => Ok(Hello::Welcome(Welcomed {
+        FromDaemon::Welcome { view, carry } => Ok(Hello::Welcome(Welcomed {
             stream,
             view,
             carry,
         })),
-        FromDaemon::Refused { build } => Ok(Hello::Refused(stream, build)),
+        FromDaemon::Refused { protocol, .. } => Ok(Hello::Refused(stream, protocol)),
         FromDaemon::Exec { .. }
         | FromDaemon::Notice { .. }
         | FromDaemon::Panes { .. }
@@ -379,7 +424,8 @@ mod tests {
     }
 
     /// A daemon on a socket in a folder of its own that answers each request
-    /// it reads with the next group of `replies`, and returns the requests.
+    /// it reads with the next group of `replies`, and returns the requests,
+    /// among them those the client sends before it closes the connection.
     fn fake_daemon(
         name: &str,
         replies: Vec<Vec<FromDaemon>>,
@@ -401,6 +447,15 @@ mod tests {
                     write_line(&mut writer, &reply);
                 }
             }
+            lines
+                .get_ref()
+                .set_read_timeout(Some(READY))
+                .expect("a read timeout");
+            let mut line = String::new();
+            while lines.read_line(&mut line).is_ok_and(|read| read > 0) {
+                seen.push(serde_json::from_str(&line).expect("a request in JSON"));
+                line.clear();
+            }
             seen
         });
         (path, handle)
@@ -416,9 +471,17 @@ mod tests {
 
     fn welcome() -> FromDaemon {
         FromDaemon::Welcome {
-            build: Build::current().expect("the test binary has a build"),
             view: 1,
             carry: None,
+        }
+    }
+
+    /// A build of another release: its own path, size and time.
+    fn other_build() -> Build {
+        Build {
+            path: PathBuf::from("/opt/other/bin/rawr"),
+            size: 1,
+            modified: None,
         }
     }
 
@@ -480,17 +543,95 @@ mod tests {
     }
 
     #[test]
-    fn a_daemon_that_runs_another_binary_has_no_window_of_this_one() {
-        let other = Build {
-            path: PathBuf::from("/opt/other/bin/rawr"),
-            size: 1,
-            modified: None,
-        };
-        let (path, daemon) = fake_daemon("other", vec![vec![FromDaemon::Refused { build: other }]]);
+    fn a_daemon_of_a_newer_protocol_has_no_window_of_this_one() {
+        let (path, daemon) = fake_daemon(
+            "newer-exec",
+            vec![vec![FromDaemon::Refused {
+                build: other_build(),
+                protocol: PROTOCOL + 1,
+            }]],
+        );
         let build = Build::current().expect("the test binary has a build");
         let sent = exec_in_at(&path, &build, PANE, &agent(), &marker()).expect("an answer");
-        daemon.join().expect("the fake daemon ends");
+        let seen = daemon.join().expect("the fake daemon ends");
         fs::remove_dir_all(path.parent().expect("a folder")).expect("remove the folder");
         assert!(!sent);
+        assert!(
+            matches!(&seen[..], [ToDaemon::Hello { .. }]),
+            "the asker only said hello: {seen:?}"
+        );
+    }
+
+    #[test]
+    fn a_client_of_a_newer_protocol_asks_an_older_daemon_to_stop() {
+        let (path, daemon) = fake_daemon(
+            "older",
+            vec![vec![FromDaemon::Refused {
+                build: other_build(),
+                protocol: PROTOCOL - 1,
+            }]],
+        );
+        let build = Build::current().expect("the test binary has a build");
+        let stream = UnixStream::connect(&path).expect("the daemon listens");
+        let Hello::Refused(stream, theirs) = hello(stream, &build, None, None).expect("an answer")
+        else {
+            panic!("the daemon refuses a client of another protocol");
+        };
+        let refusal = answer_refusal(stream, &path, theirs).expect("the daemon stops");
+        let seen = daemon.join().expect("the fake daemon ends");
+        fs::remove_dir_all(path.parent().expect("a folder")).expect("remove the folder");
+        assert_eq!(refusal, Refusal::Stopped);
+        assert!(
+            matches!(
+                &seen[..],
+                [
+                    ToDaemon::Hello {
+                        protocol: PROTOCOL,
+                        ..
+                    },
+                    ToDaemon::Shutdown
+                ]
+            ),
+            "{seen:?}"
+        );
+    }
+
+    #[test]
+    fn a_client_of_an_older_protocol_leaves_a_newer_daemon_running_and_its_window_gets_a_notice() {
+        let (path, daemon) = fake_daemon(
+            "newer",
+            vec![vec![FromDaemon::Refused {
+                build: other_build(),
+                protocol: PROTOCOL + 1,
+            }]],
+        );
+        let build = Build::current().expect("the test binary has a build");
+        let (_requests, outbox) = mpsc::channel::<ToDaemon>();
+        let delivered = Mutex::new(Vec::new());
+        // The first loss ends the link, so the test reads one round of it.
+        keep(&path, &build, None, &Mutex::new(outbox), &|incoming| {
+            let more = !matches!(incoming, Incoming::Lost(_));
+            delivered
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(incoming);
+            more
+        });
+        let seen = daemon.join().expect("the fake daemon ends");
+        fs::remove_dir_all(path.parent().expect("a folder")).expect("remove the folder");
+        let delivered = delivered
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
+        assert!(
+            matches!(
+                &delivered[..],
+                [Incoming::Notice(text), Incoming::Lost(_)] if text == OUTDATED
+            ),
+            "{delivered:?}"
+        );
+        assert!(
+            matches!(&seen[..], [ToDaemon::Hello { .. }]),
+            "the window never asked the newer daemon to stop: {seen:?}"
+        );
     }
 }
