@@ -6,8 +6,6 @@
 //! json`, its arguments as the JSON document on stdin, and returns the
 //! decoded result, or raises the message of the JSON error.
 
-use std::fmt::Write as _;
-
 use clap::{Arg, ArgAction, Command};
 use ctl_core::prelude::formatdoc;
 
@@ -156,13 +154,10 @@ fn entry(path: &[&str], command: &Command) -> String {
         format!("description = {},", lua_string(&description)),
         format!("args = {args},"),
     ];
-    let mut entry = String::new();
-    writeln!(entry, "  {{").expect("a String takes any write");
-    for field in fields {
-        writeln!(entry, "    {field}").expect("a String takes any write");
-    }
-    writeln!(entry, "  }},").expect("a String takes any write");
-    entry
+    let mut lines = vec!["  {".to_owned()];
+    lines.extend(fields.iter().map(|field| format!("    {field}")));
+    lines.extend(["  },".to_owned(), String::new()]);
+    lines.join("\n")
 }
 
 /// `key` as a Lua table key: bare when it is a name, else in brackets.
