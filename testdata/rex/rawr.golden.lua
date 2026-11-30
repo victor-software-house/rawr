@@ -15,6 +15,27 @@ local actions = {
     description = "List each Rex pane that has a Claude session, and what its Claude is doing.\n\nThe word comes from the status Claude Code reports to Rex: Working, Needs input, Idle, Failed, or Stopped when the pane has no Claude running. The title and folder are the pane's newest session's.\n\nWith `--sessions`, it lists every session the panes recorded, running or stopped, newest first in each pane. Each row names the session, the pane that recorded it by block ID, and its transcript. It reads only rawr's state folder and calls no Rex server, so it works while Rex is down. A tool that prunes Claude Code's session files calls it to keep these sessions.",
     args = { sessions = "boolean?" },
   },
+  {
+    path = { "go" },
+    name = "rawr_go",
+    title = "Show the pane that recorded a Claude session, in the Rex app",
+    description = "Show the pane that recorded a Claude session, in the Rex app.\n\nIt does what `g` does in the rawr app: it brings the pane's window into view, undoing a zoom over the pane and drawing its floating layer, and asks the Rex app to show it, which needs Remote Control turned on in the app. It needs no rawr window, and it resumes nothing. A session that no pane recorded fails. The output names the session, its Rex session and its block.",
+    args = { session = "string" },
+  },
+  {
+    path = { "search" },
+    name = "rawr_search",
+    title = "Search every Claude session, as the app's search box does",
+    description = "Search every Claude session, as the app's search box does.\n\nA session matches when its prompts, title, folder or ID have every word, in any case. With `--pane`, that pane's own sessions come first. Every other match follows, newest first, then the sessions whose transcript has every word though no prompt or title does. Each row shows the title, the folder, the line that matched and the session ID that `rawr resume`, `rawr go` and `rawr show` take. It reads only Claude Code's files and rawr's state folder, and calls no Rex server.",
+    args = { words = "array", pane = "string?" },
+  },
+  {
+    path = { "show" },
+    name = "rawr_show",
+    title = "Show what the app's session panel shows for a session",
+    description = "Show what the app's session panel shows for a session.\n\nIt prints the title, folder, model, branch, pull requests, start and last activity, prompts and replies, tokens out, sub-agents, tasks, last prompt, the files the session changed and the files it read with how often, and the transcript's path, all read from the transcript as the app reads it. `--format json` gives each as a field; `open <path>` opens a file from the lists. It reads only Claude Code's files and rawr's state folder, and calls no Rex server.",
+    args = { session = "string" },
+  },
 }
 
 -- The fixed part of rawr.lua. rawr setup rex writes `bin` and `actions`

@@ -6,6 +6,7 @@
 //! wheel reports. Those wait for a clock of frames, which runs while a
 //! report waits or something moves, and at rest the loop blocks on input.
 
+mod commands;
 pub(crate) mod facts;
 pub(crate) mod feed;
 pub(crate) mod history;
