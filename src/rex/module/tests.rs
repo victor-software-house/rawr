@@ -71,6 +71,22 @@ fn each_listed_command_declares_the_arguments_its_document_takes() {
         .map(|(key, slot)| (key, slot.rex_type()))
         .collect();
     assert_eq!(declared, [("sessions".to_owned(), "boolean?".to_owned())]);
+    for (name, expected) in [
+        ("go", &[("session", "string")][..]),
+        ("search", &[("words", "array"), ("pane", "string?")]),
+        ("show", &[("session", "string")]),
+    ] {
+        let sub = command.find_subcommand(name).unwrap();
+        let declared: Vec<(String, String)> = slots(sub)
+            .into_iter()
+            .map(|(key, slot)| (key, slot.rex_type()))
+            .collect();
+        let expected: Vec<(String, String)> = expected
+            .iter()
+            .map(|(key, kind)| ((*key).to_owned(), (*kind).to_owned()))
+            .collect();
+        assert_eq!(declared, expected, "{name}");
+    }
 }
 
 #[test]

@@ -9,11 +9,14 @@ mod app;
 mod catalog;
 mod config;
 mod daemon;
+mod go;
 mod index;
 mod resume;
 mod rex;
+mod search;
 mod session;
 mod setup;
+mod show;
 mod status;
 
 use std::collections::HashSet;
@@ -91,6 +94,35 @@ enum Command {
     /// With `--all`, it resumes the newest session of every pane that has one,
     /// each in its own pane, and opens no tab.
     Resume(ResumeArgs),
+    /// Show the pane that recorded a Claude session, in the Rex app.
+    ///
+    /// It does what `g` does in the rawr app: it brings the pane's window into
+    /// view, undoing a zoom over the pane and drawing its floating layer, and
+    /// asks the Rex app to show it, which needs Remote Control turned on in the
+    /// app. It needs no rawr window, and it resumes nothing. A session that no
+    /// pane recorded fails. The output names the session, its Rex session and
+    /// its block.
+    Go(GoArgs),
+    /// Search every Claude session, as the app's search box does.
+    ///
+    /// A session matches when its prompts, title, folder or ID have every
+    /// word, in any case. With `--pane`, that pane's own sessions come first.
+    /// Every other match follows, newest first, then the sessions whose
+    /// transcript has every word though no prompt or title does. Each row
+    /// shows the title, the folder, the line that matched and the session ID
+    /// that `rawr resume`, `rawr go` and `rawr show` take. It reads only
+    /// Claude Code's files and rawr's state folder, and calls no Rex server.
+    Search(SearchArgs),
+    /// Show what the app's session panel shows for a session.
+    ///
+    /// It prints the title, folder, model, branch, pull requests, start and
+    /// last activity, prompts and replies, tokens out, sub-agents, tasks, last
+    /// prompt, the files the session changed and the files it read with how
+    /// often, and the transcript's path, all read from the transcript as the
+    /// app reads it. `--format json` gives each as a field; `open <path>`
+    /// opens a file from the lists. It reads only Claude Code's files and
+    /// rawr's state folder, and calls no Rex server.
+    Show(ShowArgs),
     /// Add rawr's hook to another tool's settings.
     Setup {
         #[command(subcommand)]
@@ -131,6 +163,35 @@ struct ResumeArgs {
     output: FormatArgs,
 }
 
+#[derive(Debug, Args)]
+struct GoArgs {
+    /// The session whose pane to show, by its ID.
+    session: resume::SessionId,
+    #[command(flatten)]
+    output: FormatArgs,
+}
+
+#[derive(Debug, Args)]
+struct SearchArgs {
+    /// The words every found session has, in any case.
+    #[arg(required = true, value_name = "WORD")]
+    words: Vec<String>,
+    /// List this pane's sessions first, by Rex block ID, as the app does for
+    /// the selected pane.
+    #[arg(long, value_name = "BLOCK", value_parser = BlockId::try_new)]
+    pane: Option<BlockId>,
+    #[command(flatten)]
+    output: FormatArgs,
+}
+
+#[derive(Debug, Args)]
+struct ShowArgs {
+    /// The session to show, by its ID.
+    session: resume::SessionId,
+    #[command(flatten)]
+    output: FormatArgs,
+}
+
 // Where `rawr resume <session>` runs the resume. A plain comment, since a doc
 // comment on a flattened struct could replace the command's own help.
 #[derive(Debug, Args)]
@@ -165,7 +226,8 @@ enum Target {
     ///
     /// Reads `REX_CONFIG`, else `$XDG_CONFIG_HOME/rex/init.lua`, else
     /// `~/.config/rex/init.lua`. `rex do rawr_resume session=<id>` then
-    /// runs `rawr resume`, and `rex do rawr_status` runs `rawr status`.
+    /// runs `rawr resume`, and `rex do rawr_status` runs `rawr status`;
+    /// `rawr go`, `rawr search` and `rawr show` have actions too.
     /// Run it again after rawr moves or gains a flag.
     Rex {
         /// Report what would change, and change nothing.
@@ -194,6 +256,12 @@ enum Outcome {
     Resumed(resume::Resumed),
     /// `resume --all` went through every pane that has a session.
     ResumedAll { panes: Vec<resume::all::Row> },
+    /// `go` showed a session's pane in the Rex app.
+    Go(go::Went),
+    /// `search` listed the sessions that match.
+    Search { matches: Vec<search::Match> },
+    /// `show` read what the session panel shows.
+    Show(Box<show::Panel>),
     /// `setup` checked or changed a settings file.
     Setup { change: Change, path: String },
     /// `setup rex` checked or wrote `rawr.lua` and its `require`.
@@ -217,6 +285,10 @@ impl Present for Outcome {
             Self::Resumed(resumed) => Document::new().verbatim(resumed.line()),
             Self::ResumedAll { panes } if panes.is_empty() => Document::new(),
             Self::ResumedAll { panes } => Document::new().table(resume::all::table(panes)),
+            Self::Go(went) => Document::new().verbatim(went.line()),
+            Self::Search { matches } if matches.is_empty() => Document::new(),
+            Self::Search { matches } => Document::new().table(search::table(matches)),
+            Self::Show(panel) => panel.document(),
             Self::Setup { change, path } => Document::new().verbatim(match change {
                 Change::Added => format!("Added the `{}` hook to {path}", setup::RECORD),
                 Change::WouldAdd => format!("Would add the `{}` hook to {path}", setup::RECORD),
@@ -247,6 +319,9 @@ impl Present for Outcome {
             | Self::Status { .. }
             | Self::Sessions { .. }
             | Self::Resumed(_)
+            | Self::Go(_)
+            | Self::Search { .. }
+            | Self::Show(_)
             | Self::Setup { .. }
             | Self::RexSetup { .. }
             | Self::Completion(_) => 0,
@@ -264,6 +339,9 @@ fn main() -> ExitCode {
             Some(Command::Completion(_)) => shell::view(None),
             Some(Command::Status(ref args)) => args.output.view(ColorMode::Auto),
             Some(Command::Resume(ref args)) => args.output.view(ColorMode::Auto),
+            Some(Command::Go(ref args)) => args.output.view(ColorMode::Auto),
+            Some(Command::Search(ref args)) => args.output.view(ColorMode::Auto),
+            Some(Command::Show(ref args)) => args.output.view(ColorMode::Auto),
             None | Some(Command::Record | Command::Daemon | Command::Setup { .. }) => {
                 View::new(&format::PRETTY, ColorMode::Auto)
             }
@@ -276,6 +354,9 @@ fn main() -> ExitCode {
             Some(Command::Status(args)) if args.sessions => list_sessions(),
             Some(Command::Status(_)) => list_panes(),
             Some(Command::Resume(args)) => resume_session(args),
+            Some(Command::Go(args)) => go_to_pane(&args),
+            Some(Command::Search(args)) => search_sessions(&args),
+            Some(Command::Show(args)) => show_session(&args),
             Some(Command::Setup {
                 target: Target::Claude { dry_run },
             }) => setup_claude(if dry_run { Mode::DryRun } else { Mode::Write }),
@@ -412,6 +493,36 @@ fn resume_all() -> Result<Outcome> {
         },
     )?;
     Ok(Outcome::ResumedAll { panes })
+}
+
+/// Shows the pane that recorded the session `args` names, in the Rex app.
+fn go_to_pane(args: &GoArgs) -> Result<Outcome> {
+    let mut client = Client::connect(&Endpoint::from_environment()?)?;
+    go::run(
+        &mut client,
+        &index::state_dir()?,
+        &session::claude_dir()?,
+        &args.session,
+    )
+    .map(Outcome::Go)
+}
+
+/// Lists the sessions the words `args` names find, as the app's search box
+/// does.
+fn search_sessions(args: &SearchArgs) -> Result<Outcome> {
+    let matches = search::run(
+        &session::claude_dir()?,
+        &index::state_dir()?,
+        &args.words,
+        args.pane.as_ref(),
+    )?;
+    Ok(Outcome::Search { matches })
+}
+
+/// Reads what the session panel shows for the session `args` names.
+fn show_session(args: &ShowArgs) -> Result<Outcome> {
+    let panel = show::run(&index::state_dir()?, &session::claude_dir()?, &args.session)?;
+    Ok(Outcome::Show(Box::new(panel)))
 }
 
 /// Lists every session the panes recorded, from the state folder alone.

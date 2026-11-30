@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 
 use super::Here;
 use crate::app::state::Carry;
+use crate::go;
 use crate::rex::{Client, Endpoint};
 
 /// What going to a pane needs from the daemon afterwards.
@@ -33,11 +34,7 @@ pub(super) fn go_to(
     view: u64,
 ) -> Result<Went> {
     let mut client = connect()?;
-    let window_id = client
-        .view(session_id)?
-        .find(block_id)
-        .map(|(_, window, _)| window.id.clone())
-        .context("the pane is no longer in its session")?;
+    let window_id = go::window_of(&mut client, session_id, block_id)?;
     let floating = match here {
         Some(here) => client
             .view(&here.session)?
@@ -47,13 +44,12 @@ pub(super) fn go_to(
         None => None,
     };
     let (Some(bounds), Some(here)) = (floating, here) else {
-        reveal(&mut client, session_id, block_id)?;
-        client.show(
+        go::show_pane(
+            &mut client,
             here.map_or(session_id, |here| here.session.as_str()),
-            session_id,
+            (session_id, block_id),
             &window_id,
         )?;
-        shown(&mut client, session_id, block_id, &window_id)?;
         return Ok(Went::Shown);
     };
     let size = client.terminal_size(&here.session, &here.block)?;
@@ -77,7 +73,7 @@ pub(super) fn go_to(
 /// block ID.
 pub(super) fn take_over(new: &Here, target: &str, old: &Here) -> Result<()> {
     let mut client = connect()?;
-    reveal(&mut client, &new.session, target)?;
+    go::reveal(&mut client, &new.session, target)?;
     client.focus_block(&new.session, &new.block)?;
     let window_id = client
         .view(&new.session)?
@@ -85,7 +81,7 @@ pub(super) fn take_over(new: &Here, target: &str, old: &Here) -> Result<()> {
         .map(|(_, window, _)| window.id.clone())
         .context("the new window is no longer in its session")?;
     client.show(&old.session, &new.session, &window_id)?;
-    shown(&mut client, &new.session, &new.block, &window_id)?;
+    go::shown(&mut client, &new.session, &new.block, &window_id)?;
     client.close_block(&old.session, &old.block)
 }
 
@@ -95,45 +91,6 @@ pub(super) fn floats(here: &Here) -> Result<bool> {
         .view(&here.session)?
         .find(&here.block)
         .is_some_and(|(_, _, layer)| layer.floats()))
-}
-
-/// Brings `block_id` into view in its session: its window active, no other
-/// block zoomed over it, and its floating layer drawn.
-fn reveal(client: &mut Client, session_id: &str, block_id: &str) -> Result<()> {
-    let view = client.view(session_id)?;
-    let (_, window, layer) = view
-        .find(block_id)
-        .context("the pane is no longer in its session")?;
-    if window
-        .zoomed_block_id
-        .as_deref()
-        .is_some_and(|zoomed| zoomed != block_id)
-    {
-        client.unzoom(session_id, block_id)?;
-    }
-    if layer.minimized() {
-        client.restore_layer(session_id, &layer.id)?;
-    }
-    client.focus_block(session_id, block_id)
-}
-
-/// Checks that Rex now draws `block_id`: its window is the active one, no
-/// other block is zoomed over it, and its layer is not minimized.
-fn shown(client: &mut Client, session_id: &str, block_id: &str, window_id: &str) -> Result<()> {
-    let view = client.view(session_id)?;
-    let (_, window, layer) = view
-        .find(block_id)
-        .context("the pane is no longer in its session")?;
-    let active = view.active_window_id.as_deref() == Some(window_id);
-    let covered = window
-        .zoomed_block_id
-        .as_deref()
-        .is_some_and(|zoomed| zoomed != block_id);
-    anyhow::ensure!(
-        active && !covered && !layer.minimized(),
-        "the pane did not come into view, so rawr stayed where it is"
-    );
-    Ok(())
 }
 
 /// The carry a hand-off gives the copy: the old window's view, with the

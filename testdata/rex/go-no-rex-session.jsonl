@@ -1,0 +1,4 @@
+{"expect":{"type":"request","id":"2","method":"session.list"}}
+{"send":{"type":"response","id":"2","seq":0,"payload":{"sessions":[{"session_id":"session:0190a000-0000-7000-8000-00000000000a","label":"work"}]}}}
+{"expect":{"type":"request","id":"3","method":"session.list_blocks","payload":{"session_id":"session:0190a000-0000-7000-8000-00000000000a"}}}
+{"send":{"type":"response","id":"3","seq":0,"payload":{"blocks":[{"block_id":"block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f02","label":"pane 2","creator_name":"com.superlogical.terminal","flavor":"com.superlogical.terminal.shell","placement":"placed"}]}}}

@@ -491,7 +491,7 @@ fn try_pane(
 }
 
 /// The Rex session that holds `block`, if any still does.
-fn session_of(client: &mut Client, block: &BlockId) -> Result<Option<Session>> {
+pub(crate) fn session_of(client: &mut Client, block: &BlockId) -> Result<Option<Session>> {
     for session in client.sessions()? {
         let blocks = match client.blocks(&session) {
             Ok(blocks) => blocks,
