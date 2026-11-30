@@ -14,7 +14,7 @@ const HANDSHAKE: &str = include_str!("../../../testdata/rex/handshake.jsonl");
 const LISTING: &str = include_str!("../../../testdata/rex/resume-all-listing.jsonl");
 
 const REX_SESSION: &str = "session:0190a000-0000-7000-8000-00000000000a";
-const EXE: &str = "/opt/rawr/bin/rawr";
+const UNPASTEABLE: &str = "the rawr binary's path has a character a shell could read as syntax";
 
 /// Why `resume` refuses a pane that runs a program that is neither its own
 /// shell nor a rawr window.
@@ -96,31 +96,25 @@ fn every_pane_is_resumed_or_skipped_with_its_reason_and_one_failure_does_not_sto
     let server = FakeServer::start("resume-all", &[HANDSHAKE, LISTING]);
     let mut client = Client::connect(&server.endpoint).unwrap();
     let mut resumed = Vec::new();
-    let rows = run(
-        &mut client,
-        &state,
-        &live,
-        Path::new(EXE),
-        |session, block| {
-            resumed.push((session.to_string(), block.rex_id()));
-            if session.as_str() == SESSIONS[3] {
-                return Err(PaneOnlyRefused(OTHER_PROGRAM.to_owned()).into());
-            }
-            if session.as_str() == SESSIONS[4] {
-                bail!("the Rex server refused the call");
-            }
-            if session.as_str() == SESSIONS[5] {
-                bail!("claude could not start");
-            }
-            if session.as_str() == SESSIONS[6] {
-                return Err(PaneOnlyRefused(
-                    "the pane's own shell left its prompt while rawr typed".to_owned(),
-                )
-                .into());
-            }
-            Ok(pane_resumed(session, block))
-        },
-    )
+    let rows = run(&mut client, &state, &live, |session, block| {
+        resumed.push((session.to_string(), block.rex_id()));
+        if session.as_str() == SESSIONS[3] {
+            return Err(PaneOnlyRefused(OTHER_PROGRAM.to_owned()).into());
+        }
+        if session.as_str() == SESSIONS[4] {
+            bail!("the Rex server refused the call");
+        }
+        if session.as_str() == SESSIONS[5] {
+            bail!("claude could not start");
+        }
+        if session.as_str() == SESSIONS[6] {
+            return Err(PaneOnlyRefused(
+                "the pane's own shell left its prompt while rawr typed".to_owned(),
+            )
+            .into());
+        }
+        Ok(pane_resumed(session, block))
+    })
     .unwrap();
     drop(client);
     server.finish();
@@ -179,16 +173,10 @@ fn a_corrupt_index_is_a_failed_row_and_a_session_newest_in_two_panes_resumes_onc
     let server = FakeServer::start("resume-all-corrupt", &[HANDSHAKE, LISTING]);
     let mut client = Client::connect(&server.endpoint).unwrap();
     let mut resumed = Vec::new();
-    let rows = run(
-        &mut client,
-        &state,
-        &live,
-        Path::new(EXE),
-        |session, block| {
-            resumed.push((session.to_string(), block.rex_id()));
-            Ok(pane_resumed(session, block))
-        },
-    )
+    let rows = run(&mut client, &state, &live, |session, block| {
+        resumed.push((session.to_string(), block.rex_id()));
+        Ok(pane_resumed(session, block))
+    })
     .unwrap();
     drop(client);
     server.finish();
@@ -248,19 +236,13 @@ fn a_failed_resume_leaves_the_same_session_its_second_pane() {
     let server = FakeServer::start("resume-all-failed-first", &[HANDSHAKE, LISTING]);
     let mut client = Client::connect(&server.endpoint).unwrap();
     let mut tried = Vec::new();
-    let rows = run(
-        &mut client,
-        &state,
-        &live,
-        Path::new(EXE),
-        |session, target| {
-            tried.push(target.rex_id());
-            if target.rex_id() == block(6) {
-                bail!("claude could not start");
-            }
-            Ok(pane_resumed(session, target))
-        },
-    )
+    let rows = run(&mut client, &state, &live, |session, target| {
+        tried.push(target.rex_id());
+        if target.rex_id() == block(6) {
+            bail!("claude could not start");
+        }
+        Ok(pane_resumed(session, target))
+    })
     .unwrap();
     drop(client);
     server.finish();
@@ -276,32 +258,35 @@ fn a_failed_resume_leaves_the_same_session_its_second_pane() {
 }
 
 #[test]
-fn a_binary_path_rawr_cannot_paste_skips_every_pane_that_would_have_taken_it() {
+fn only_a_pane_that_needs_the_typing_is_skipped_for_a_binary_path_rawr_cannot_paste() {
     let folder = env::temp_dir();
     let state = state("exe", folder.to_str().unwrap());
     let server = FakeServer::start("resume-all-exe", &[HANDSHAKE, LISTING]);
     let mut client = Client::connect(&server.endpoint).unwrap();
-    let rows = run(
-        &mut client,
-        &state,
-        &HashSet::new(),
-        Path::new("/Users/dev/My Tools/rawr"),
-        |_, _| bail!("nothing is typed"),
-    )
+    let mut resumed = Vec::new();
+    let rows = run(&mut client, &state, &HashSet::new(), |session, block| {
+        resumed.push(block.rex_id());
+        // Pane 4 has a shell at its prompt, which needs the line typed; the
+        // other panes show a rawr window, which needs no path.
+        if session.as_str() == SESSIONS[3] {
+            return Err(PaneOnlyRefused(UNPASTEABLE.to_owned()).into());
+        }
+        Ok(pane_resumed(session, block))
+    })
     .unwrap();
     drop(client);
     server.finish();
     fs::remove_dir_all(&state).unwrap();
 
     assert_eq!(rows.len(), 8);
-    for (index, row) in rows.iter().enumerate() {
-        let reason = row.reason.as_deref().unwrap();
-        assert_eq!(row.outcome, Fate::Skipped, "{}: {reason}", row.block);
-        assert!(
-            reason.contains("/Users/dev/My Tools/rawr") != (index == 2),
-            "{index}: {reason}"
-        );
-    }
+    assert_eq!(rows[3], row(4, Fate::Skipped, Some(UNPASTEABLE)));
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row.outcome == Fate::Resumed)
+            .count(),
+        6
+    );
+    assert_eq!(resumed, [1, 2, 4, 5, 6, 7, 8].map(block));
     assert!(!rows.iter().any(Row::failed));
 }
 

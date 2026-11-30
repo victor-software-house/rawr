@@ -1,0 +1,10 @@
+{"expect":{"type":"request","id":"2","method":"session.new_window","payload":{"session_id":"session:0190a000-0000-7000-8000-00000000000a","window_label":"shop","focus":false,"layout":{"block":{"flavor":"com.superlogical.terminal.shell","label":"claude","options":{"command":["claude","--resume","0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10"],"cwd":"/work/shop"}}}}}}
+{"send":{"type":"response","id":"2","seq":0,"payload":{"window_id":"window:0190f3a2-7c41-7e10-8b2d-5d9e6a4c2a01","block_ids":["block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c2a02"]}}}
+{"expect":{"type":"request","id":"3","method":"client.list","payload":{}}}
+{"send":{"type":"response","id":"3","seq":0,"payload":{"clients":[{"client_id":"client-elsewhere","info":{"kind":"app"},"session_ids":["session:0190a000-0000-7000-8000-00000000000a"]},{"client_id":"client-near","info":{"kind":"app"},"session_ids":["session:0190a000-0000-7000-8000-00000000000b"]}]}}}
+{"expect":{"type":"request","id":"4","method":"client.perform","payload":{"client_id":"client-near","action":"session.select","args":{"session_id":"session:0190a000-0000-7000-8000-00000000000a","window_id":"window:0190f3a2-7c41-7e10-8b2d-5d9e6a4c2a01"},"origin":"api"}}}
+{"send":{"type":"response","id":"4","seq":0,"payload":{}}}
+{"expect":{"type":"request","id":"5","method":"client.list","payload":{}}}
+{"send":{"type":"response","id":"5","seq":0,"payload":{"clients":[{"client_id":"client-elsewhere","info":{"kind":"app"},"session_ids":["session:0190a000-0000-7000-8000-00000000000a"]},{"client_id":"client-near","info":{"kind":"app"},"session_ids":["session:0190a000-0000-7000-8000-00000000000b"]}]}}}
+{"expect":{"type":"request","id":"6","method":"client.perform","payload":{"client_id":"client-near","action":"session.select","args":{"session_id":"session:0190a000-0000-7000-8000-00000000000a","window_id":"window:0190f3a2-7c41-7e10-8b2d-5d9e6a4c2a01"},"origin":"api"}}}
+{"send":{"type":"response","id":"6","seq":0,"payload":{}}}

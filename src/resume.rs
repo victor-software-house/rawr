@@ -291,12 +291,22 @@ pub(crate) fn exec(session: &SessionId) -> Result<Infallible> {
 
 /// Resumes `session` where `asked` says, and reports where it went.
 ///
+/// `near` is the Rex session of the caller: a new tab opens in it when no
+/// pane of the Rex server has the session, and the app that shows the tab is
+/// the one connected to it. The command line passes its own `REX_SESSION`, and
+/// the daemon passes the session of the window that asked.
+///
 /// # Errors
 ///
 /// Fails when the session is not found or already runs, its folder is gone,
 /// the Rex server refuses a call, no Rex session can take a new tab, or
 /// the agent did not take the pane rawr typed into.
-pub(crate) fn run(session: &SessionId, asked: &Asked, focus: Focus) -> Result<Resumed> {
+pub(crate) fn run(
+    session: &SessionId,
+    asked: &Asked,
+    focus: Focus,
+    near: Option<&str>,
+) -> Result<Resumed> {
     let state = index::state_dir()?;
     // Held until this call returns, through the wait for the agent.
     let _lock = lock_session(&state, session)?;
@@ -337,11 +347,13 @@ pub(crate) fn run(session: &SessionId, asked: &Asked, focus: Focus) -> Result<Re
     }
     let rex_session = match pane {
         Some((_, home)) => home.id,
-        None => env::var("REX_SESSION").context(
-            "no pane of the Rex server has the session and REX_SESSION is not set, so rawr has no Rex session to open a tab in",
-        )?,
+        None => near
+            .context(
+                "no pane of the Rex server has the session and no Rex session is named, so rawr has no Rex session to open a tab in; REX_SESSION names one",
+            )?
+            .to_owned(),
     };
-    open_tab(&mut client, session, &recorded, &rex_session, focus)
+    open_tab(&mut client, session, &recorded, &rex_session, (focus, near))
 }
 
 /// A `Asked::PaneOnly` resume that the pane could not take, so rawr opened
@@ -688,8 +700,9 @@ fn open_tab(
     session: &SessionId,
     recorded: &Recorded,
     rex_session: &str,
-    focus: Focus,
+    show: (Focus, Option<&str>),
 ) -> Result<Resumed> {
+    let (focus, near) = show;
     let cwd = recorded
         .cwd
         .to_str()
@@ -706,8 +719,7 @@ fn open_tab(
         false,
     )?;
     if focus == Focus::Show {
-        let near = env::var("REX_SESSION").unwrap_or_else(|_| rex_session.to_owned());
-        client.show_new_tab(&near, rex_session, &tab.window_id)?;
+        client.show_new_tab(near.unwrap_or(rex_session), rex_session, &tab.window_id)?;
     }
     let block = tab.block_id.with_context(|| {
         format!(

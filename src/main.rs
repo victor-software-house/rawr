@@ -388,24 +388,25 @@ fn resume_session(args: ResumeArgs) -> Result<Outcome> {
     } else {
         resume::Focus::Keep
     };
-    resume::run(&session, &asked, focus).map(Outcome::Resumed)
+    let near = env::var("REX_SESSION").ok();
+    resume::run(&session, &asked, focus, near.as_deref()).map(Outcome::Resumed)
 }
 
 /// Resumes the newest session of every pane that has one, each in its own
 /// pane.
 fn resume_all() -> Result<Outcome> {
     let mut client = Client::connect(&Endpoint::from_environment()?)?;
-    let exe = env::current_exe().context("find the rawr binary")?;
+    let near = env::var("REX_SESSION").ok();
     let panes = resume::all::run(
         &mut client,
         &index::state_dir()?,
         &session::live_sessions()?,
-        &exe,
         |session, block| {
             resume::run(
                 session,
                 &resume::Asked::PaneOnly(block.clone()),
                 resume::Focus::Keep,
+                near.as_deref(),
             )
         },
     )?;

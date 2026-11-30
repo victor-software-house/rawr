@@ -9,7 +9,7 @@ use ctl_core::prelude::*;
 use serde::Serialize;
 
 use crate::index::{BlockId, Entry, PaneIndex};
-use crate::resume::{PaneOnlyRefused, Resumed, SessionId, command_line};
+use crate::resume::{PaneOnlyRefused, Resumed, SessionId};
 use crate::rex::{Client, session_is_gone};
 
 /// What became of one pane.
@@ -78,11 +78,12 @@ pub(crate) fn table(rows: &[Row]) -> Table {
 /// there to replace itself.
 ///
 /// A pane is skipped, and nothing is typed, when a running Claude has the
-/// session open (`live`), the session's folder is gone, or the binary at `exe`
-/// has no path rawr can paste. A pane that `resume` cannot take is skipped
-/// too, since `resume` opens no tab: one that runs a program that is neither
-/// its own shell nor a rawr window, or whose shell leaves its prompt while
-/// `resume` types. A pane whose resume fails is reported, and the others go on.
+/// session open (`live`) or the session's folder is gone. A pane that
+/// `resume` cannot take is skipped too, since `resume` opens no tab: one that
+/// runs a program that is neither its own shell nor a rawr window, one whose
+/// shell leaves its prompt while `resume` types, or one whose shell needs a
+/// binary path rawr cannot paste. A pane whose resume fails is reported, and
+/// the others go on.
 ///
 /// # Errors
 ///
@@ -92,10 +93,8 @@ pub(crate) fn run(
     client: &mut Client,
     state: &Path,
     live: &HashSet<String>,
-    exe: &Path,
     mut resume: impl FnMut(&SessionId, &BlockId) -> Result<Resumed>,
 ) -> Result<Vec<Row>> {
-    let checks = Checks { live, exe };
     let mut resumed = HashSet::new();
     let mut rows = Vec::new();
     for home in client.sessions()? {
@@ -126,11 +125,11 @@ pub(crate) fn run(
             let Some(newest) = pane.entries().first() else {
                 continue;
             };
-            let (outcome, reason) =
-                match attempt((&block, newest), &checks, &mut resumed, &mut resume) {
-                    Ok(done) => done,
-                    Err(error) => (Fate::Failed, Some(format!("{error:#}"))),
-                };
+            let (outcome, reason) = match attempt((&block, newest), live, &mut resumed, &mut resume)
+            {
+                Ok(done) => done,
+                Err(error) => (Fate::Failed, Some(format!("{error:#}"))),
+            };
             rows.push(Row {
                 session: Some(newest.session_id.clone()),
                 block: block.rex_id(),
@@ -140,15 +139,6 @@ pub(crate) fn run(
         }
     }
     Ok(rows)
-}
-
-/// What every pane is checked against before rawr types into it.
-#[derive(Debug)]
-struct Checks<'a> {
-    /// The sessions a running Claude has open.
-    live: &'a HashSet<String>,
-    /// The rawr binary, whose path goes into the pane.
-    exe: &'a Path,
 }
 
 /// What became of one pane, and why when it was not a plain resume.
@@ -163,12 +153,11 @@ fn skipped(reason: impl Into<String>) -> Done {
 /// panes resumes once.
 fn attempt(
     pane: (&BlockId, &Entry),
-    checks: &Checks<'_>,
+    live: &HashSet<String>,
     resumed: &mut HashSet<String>,
     resume: &mut impl FnMut(&SessionId, &BlockId) -> Result<Resumed>,
 ) -> Result<Done> {
     let (block, newest) = pane;
-    let Checks { live, exe } = checks;
     let session: SessionId = newest.session_id.parse()?;
     if live.contains(session.as_str()) {
         return Ok(skipped("a running Claude has the session open"));
@@ -177,12 +166,6 @@ fn attempt(
         return Ok(skipped(format!(
             "{} no longer exists",
             newest.cwd.display()
-        )));
-    }
-    if command_line(exe, &session).is_none() {
-        return Ok(skipped(format!(
-            "{} has a character a shell could read as syntax, so rawr cannot type its path",
-            exe.display()
         )));
     }
     if resumed.contains(session.as_str()) {

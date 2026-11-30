@@ -517,7 +517,7 @@ fn serve(hub: &Arc<Hub>, stream: UnixStream, socket: &Path) {
                 thread::spawn(move || {
                     let floating = here
                         .as_ref()
-                        .is_some_and(|here| actions::floats(here).unwrap_or(false));
+                        .filter(|here| actions::floats(here).unwrap_or(false));
                     if let Some(answer) = resume_answer(floating, agent, resume::run) {
                         let _ = send.try_send(answer);
                     }
@@ -550,24 +550,32 @@ fn serve(hub: &Arc<Hub>, stream: UnixStream, socket: &Path) {
 
 /// What a window hears after it asked to resume `agent`. A floating window
 /// has no pane of its own to take the session, so `run` resumes it in the
-/// pane that recorded it, else a new tab shown, and the window hears only of a
-/// failure. A tiled window becomes the agent itself.
+/// pane that recorded it, else a new tab in the window's own Rex session,
+/// which `floating` names, shown there, and the window hears only of a failure.
+/// A tiled window becomes the agent itself.
 fn resume_answer(
-    floating: bool,
+    floating: Option<&Here>,
     agent: Agent,
-    run: impl FnOnce(&SessionId, &Asked, Focus) -> Result<Resumed>,
+    run: impl FnOnce(&SessionId, &Asked, Focus, Option<&str>) -> Result<Resumed>,
 ) -> Option<FromDaemon> {
-    if !floating {
+    let Some(window) = floating else {
         return Some(FromDaemon::Exec {
             agent,
             marker: None,
         });
-    }
+    };
     agent
         .session_id
         .parse::<SessionId>()
         .map_err(Error::from)
-        .and_then(|session| run(&session, &Asked::Recorded, Focus::Show))
+        .and_then(|session| {
+            run(
+                &session,
+                &Asked::Recorded,
+                Focus::Show,
+                Some(&window.session),
+            )
+        })
         .err()
         .map(|error| FromDaemon::Notice {
             text: format!("{error:#}"),
@@ -871,6 +879,7 @@ mod tests {
 
     const SESSION: &str = "0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10";
     const REX_SESSION: &str = "session:0190a000-0000-7000-8000-00000000000a";
+    const NEAR_SESSION: &str = "session:0190a000-0000-7000-8000-00000000000b";
     const PANE: &str = "block:01a1d2ce-9e06-715b-a2fb-e1fcb3c7f67e";
     const OTHER_PANE: &str = "block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f08";
 
@@ -1013,9 +1022,18 @@ mod tests {
 
     #[test]
     fn a_floating_window_resumes_in_its_recorded_pane_and_a_tiled_one_becomes_the_agent() {
+        let window = Here {
+            session: NEAR_SESSION.to_owned(),
+            block: OTHER_PANE.to_owned(),
+        };
         let mut calls = Vec::new();
-        let answer = resume_answer(true, agent(), |session, asked, focus| {
-            calls.push((session.to_string(), asked.clone(), focus));
+        let answer = resume_answer(Some(&window), agent(), |session, asked, focus, near| {
+            calls.push((
+                session.to_string(),
+                asked.clone(),
+                focus,
+                near.map(str::to_owned),
+            ));
             Ok(Resumed {
                 session: session.to_string(),
                 rex_session: REX_SESSION.to_owned(),
@@ -1026,11 +1044,17 @@ mod tests {
         assert!(answer.is_none(), "{answer:?}");
         assert_eq!(
             calls,
-            [(SESSION.to_owned(), Asked::Recorded, Focus::Show)],
-            "the daemon runs resume::run for the recorded pane and shows a new tab"
+            [(
+                SESSION.to_owned(),
+                Asked::Recorded,
+                Focus::Show,
+                Some(NEAR_SESSION.to_owned())
+            )],
+            "the daemon runs resume::run for the recorded pane, and a fallback tab \
+             opens and shows in the window's own Rex session"
         );
 
-        let answer = resume_answer(true, agent(), |_, _, _| {
+        let answer = resume_answer(Some(&window), agent(), |_, _, _, _| {
             bail!("no Rex session can take a tab")
         });
         let Some(FromDaemon::Notice { text }) = answer else {
@@ -1039,7 +1063,7 @@ mod tests {
         assert_eq!(text, "no Rex session can take a tab");
 
         let mut run = false;
-        let answer = resume_answer(false, agent(), |_, _, _| {
+        let answer = resume_answer(None, agent(), |_, _, _, _| {
             run = true;
             bail!("a tiled window resumes in place")
         });

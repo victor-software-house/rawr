@@ -19,7 +19,8 @@ For the target pane, the recorded one or the one `--pane` names (operator, 2026-
    With `Asked::PaneOnly`, which `--all` uses, the pane is skipped with the reason.
 
 The CLI, `--all`, the Rex action and the app all call `resume::run`, so the rule has one home.
-`--all` loses its own check of the shell, since `run` now decides what a pane can take; its checks of the live session, the folder and the pasteable binary path stay.
+`--all` loses its own check of the shell, since `run` now decides what a pane can take; its checks of the live session and the folder stay.
+The binary path matters only where rawr types a line into a shell, so `run` checks it there, and a pane that shows a window resumes whatever the path (operator, 2026-11-30).
 
 Alternative: let each caller decide.
 It lost: the four callers would drift, which is how the stand-in case went unhandled.
@@ -53,6 +54,10 @@ It lost: a window that failed to start `claude` would still count as resumed.
 On `r` in a floating window, the daemon runs `resume::run` with `Asked::Recorded` and `Focus::Show`, and sends a failure to the window as a notice.
 On a tiled window the daemon answers `Exec` with no marker, and the window replaces itself.
 `actions::resume_in_tab` has no caller left and goes, and so does the `session` field of `ToDaemon::Resume`, which named the Rex session for that tab (operator, 2026-11-30).
+
+`resume::run` takes the Rex session of the caller as `near`: a fallback tab opens in it when no pane has the session, and the app connected to it shows the tab.
+The command line passes its own `REX_SESSION`, and the daemon passes the session of the window that asked.
+No path reads `REX_SESSION` from the daemon's environment, which is that of whichever window started it (operator, 2026-11-30).
 
 Alternative: keep `resume_in_tab` for the floating case.
 It lost: it always opens a tab, which is the bug.

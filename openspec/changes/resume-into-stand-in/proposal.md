@@ -32,7 +32,7 @@ None.
 
 ## Impact
 
-1. Modules: `src/resume.rs` (the placement), `src/resume/all.rs` (the pre-check on the shell goes), `src/daemon.rs`, `src/daemon/link.rs` and `src/daemon/server.rs` (the request), `src/daemon/actions.rs` (`resume_in_tab` goes), `src/app.rs` (the window writes its marker), `src/main.rs` (the help text).
+1. Modules: `src/resume.rs` (the placement), `src/resume/all.rs` (the checks of the shell and the binary path go), `src/daemon.rs`, `src/daemon/link.rs` and `src/daemon/server.rs` (the request), `src/daemon/actions.rs` (`resume_in_tab` goes), `src/app.rs` (the window writes its marker), `src/main.rs` (the help text).
 2. `testdata/rex/rawr.golden.lua`, since the action's description is the help text.
 3. `AGENTS.md` rules 1 and 4, and the README.
 
