@@ -1,0 +1,34 @@
+{
+  "foreground": {
+    "pid": 41600,
+    "user_id": 501,
+    "name": "rawr",
+    "argv0": "/opt/rawr/bin/rawr",
+    "cwd": "/work/shop",
+    "path": "/opt/rawr/bin/rawr"
+  },
+  "ancestors": [
+    {
+      "pid": 41001,
+      "user_id": 501,
+      "name": "zsh",
+      "argv0": "-zsh",
+      "path": "/bin/zsh"
+    },
+    {
+      "pid": 40990,
+      "user_id": 0,
+      "name": "login",
+      "argv0": "login",
+      "path": "/usr/bin/login"
+    }
+  ],
+  "child": {
+    "pid": 40990,
+    "user_id": 0,
+    "name": "login",
+    "argv0": "login",
+    "path": "/usr/bin/login"
+  },
+  "last_exit": null
+}

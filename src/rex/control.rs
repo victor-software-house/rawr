@@ -2,8 +2,6 @@
 //! focusing a block, asking the Rex app to show a session, moving or
 //! floating a block, and reading and typing into a terminal.
 
-use std::ffi::OsStr;
-use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
@@ -378,30 +376,13 @@ pub(crate) struct Process {
     pub(crate) pid: u32,
     /// The file name of the executable, such as `zsh`.
     pub(crate) name: String,
-    /// The first argument as the process shows it, such as `-zsh`.
-    #[serde(default)]
-    pub(crate) argv0: Option<String>,
-    /// The script an interpreter such as `node` runs.
+    /// The script an interpreter such as `node` or a shell runs.
     #[serde(default)]
     pub(crate) script: Option<String>,
-}
-
-impl Process {
-    /// What the process is, as Rex labels it: the file name of its script,
-    /// else of its first argument, else its executable's name, without the
-    /// `-` a login shell's first argument starts with.
-    pub(crate) fn label(&self) -> &str {
-        let raw = self
-            .script
-            .as_deref()
-            .or(self.argv0.as_deref())
-            .unwrap_or(&self.name);
-        Path::new(raw)
-            .file_name()
-            .and_then(OsStr::to_str)
-            .unwrap_or(raw)
-            .trim_start_matches('-')
-    }
+    /// The executable, with symlinks resolved; absent when Rex cannot read
+    /// it.
+    #[serde(default)]
+    pub(crate) path: Option<String>,
 }
 
 /// A key rawr presses in a pane.

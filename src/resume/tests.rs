@@ -119,9 +119,16 @@ fn only_the_panes_own_shell_takes_typing() {
     ] {
         assert_eq!(own_shell(&processes(name)), None, "{name}");
     }
-    let foreground = processes("claude").foreground.unwrap();
-    assert_eq!(foreground.label(), "claude");
-    assert_eq!(processes("login-shell").foreground.unwrap().label(), "zsh");
+}
+
+#[test]
+fn only_a_child_of_the_shell_that_is_no_longer_rawr_counts_as_the_agent() {
+    let rawr = Path::new("/opt/rawr/bin/rawr");
+    assert!(became_agent(&processes("agent"), 41001, rawr));
+    assert!(!became_agent(&processes("agent"), 41000, rawr));
+    assert!(!became_agent(&processes("rawr-exec"), 41001, rawr));
+    assert!(!became_agent(&processes("login-shell"), 41001, rawr));
+    assert!(!became_agent(&processes("claude"), 41001, rawr));
 }
 
 #[test]
@@ -162,7 +169,14 @@ fn a_shell_at_its_prompt_gets_the_line_and_return_and_claude_starts() {
     let server = FakeServer::start("resume-pane", &[HANDSHAKE, PANE]);
     let mut client = Client::connect(&server.endpoint).unwrap();
     let line = command_line(Path::new("/opt/rawr/bin/rawr"), &session()).unwrap();
-    let typed = type_into(&mut client, REX_SESSION, BLOCK, &line).unwrap();
+    let typed = type_into(
+        &mut client,
+        REX_SESSION,
+        BLOCK,
+        &line,
+        Path::new("/opt/rawr/bin/rawr"),
+    )
+    .unwrap();
     drop(client);
     server.finish();
     assert_eq!(typed, Typed::Resumed);
@@ -173,7 +187,14 @@ fn a_foreground_that_changes_midway_sends_nothing_more() {
     let server = FakeServer::start("resume-changed", &[HANDSHAKE, CHANGED]);
     let mut client = Client::connect(&server.endpoint).unwrap();
     let line = command_line(Path::new("/opt/rawr/bin/rawr"), &session()).unwrap();
-    let typed = type_into(&mut client, REX_SESSION, BLOCK, &line).unwrap();
+    let typed = type_into(
+        &mut client,
+        REX_SESSION,
+        BLOCK,
+        &line,
+        Path::new("/opt/rawr/bin/rawr"),
+    )
+    .unwrap();
     drop(client);
     server.finish();
     assert_eq!(typed, Typed::Declined);

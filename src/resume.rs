@@ -8,7 +8,7 @@ use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::{Duration, Instant};
-use std::{env, error, fmt, thread};
+use std::{env, error, fmt, fs, thread};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
@@ -276,8 +276,10 @@ pub(crate) fn run(session: &SessionId, asked: &Asked, focus: Focus) -> Result<Re
     };
     if let Some((block, home)) = &pane {
         let exe = env::current_exe().context("find the rawr binary")?;
+        // Rex reports executables with symlinks resolved.
+        let rawr = fs::canonicalize(&exe).with_context(|| format!("resolve {}", exe.display()))?;
         if let Some(line) = command_line(&exe, session)
-            && type_into(&mut client, &home.id, &block.rex_id(), &line)? == Typed::Resumed
+            && type_into(&mut client, &home.id, &block.rex_id(), &line, &rawr)? == Typed::Resumed
         {
             return Ok(Resumed {
                 session: session.to_string(),
@@ -325,18 +327,20 @@ pub(crate) enum Typed {
 }
 
 /// Types `line` and Return into `block` after clearing its input line,
-/// while its own shell is in the foreground, then waits for `claude` to
-/// take it.
+/// while its own shell is in the foreground, then waits for the rawr binary
+/// at `rawr` that the line starts to become the agent (see
+/// [`became_agent`]).
 ///
 /// # Errors
 ///
-/// Fails when the Rex server refuses a call, or `claude` is not in the
+/// Fails when the Rex server refuses a call, or the agent is not in the
 /// pane's foreground within [`START`] after Return.
 pub(crate) fn type_into(
     client: &mut Client,
     rex_session: &str,
     block: &str,
     line: &str,
+    rawr: &Path,
 ) -> Result<Typed> {
     let Some(shell) = own_shell(&client.processes(rex_session, block)?) else {
         return Ok(Typed::Declined);
@@ -354,21 +358,33 @@ pub(crate) fn type_into(
     }
     let until = Instant::now() + START;
     loop {
-        let started = client
-            .processes(rex_session, block)?
-            .foreground
-            .is_some_and(|process| process.label() == "claude");
-        if started {
+        if became_agent(&client.processes(rex_session, block)?, shell, rawr) {
             return Ok(Typed::Resumed);
         }
         if Instant::now() >= until {
             bail!(
-                "rawr typed the resume into pane {block}, and claude did not start there within {} seconds; input may be left in the pane",
+                "rawr typed the resume into pane {block}, and the agent did not start there within {} seconds; input may be left in the pane",
                 START.as_secs()
             );
         }
         thread::sleep(LOOK);
     }
+}
+
+/// Whether the foreground is a child of the pane's own shell `shell` whose
+/// executable is no longer the rawr binary at `rawr`: the `--exec` process
+/// has become the agent, such as `claude` or `node`. A failed exec ends
+/// that process and gives the shell back, which this never accepts.
+pub(crate) fn became_agent(processes: &Processes, shell: u32, rawr: &Path) -> bool {
+    let Some(foreground) = processes.foreground.as_ref() else {
+        return false;
+    };
+    let parent = processes.ancestors.as_deref().and_then(<[_]>::first);
+    parent.is_some_and(|parent| parent.pid == shell)
+        && foreground
+            .path
+            .as_deref()
+            .is_some_and(|path| Path::new(path) != rawr)
 }
 
 /// Opens a tab in `rex_session` that runs `claude --resume <session>` in
