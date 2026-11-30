@@ -1,5 +1,12 @@
 # Changelog
 
+## rawr 0.0.9
+
+### Breaking
+
+- `rawr go <session>` shows the pane that recorded a session in the Rex app, `rawr search <words>...` prints what the app's search box finds, and `rawr show <session>` prints what the app's session panel shows.
+  Each works with no rawr window open, prints pretty output or JSON, and is a Rex action after `rawr setup rex` ([`56823bb`](https://github.com/victor-software-house/rawr/commit/56823bba80179137afb75602f5697631cd7a1b7a)).
+
 ## rawr 0.0.8
 
 ### Breaking
