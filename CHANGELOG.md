@@ -1,5 +1,12 @@
 # Changelog
 
+## rawr 0.0.11
+
+### Breaking
+
+- `rawr status`, `rawr status --sessions` and `rawr show` make folders, transcript files, changed and read files and pull request URLs clickable in a terminal that supports hyperlinks.
+  A relative path stays plain text, and the JSON output does not change ([`1eae761`](https://github.com/victor-software-house/rawr/commit/1eae761b648e54d4396cba134ba850587b656a67)).
+
 ## rawr 0.0.10
 
 ### Breaking
