@@ -330,7 +330,7 @@ queue:
       - Every task in the go-search-show change is checked off with evidence.
     plan: openspec/changes/go-search-show/proposal.md
     notes:
-      - 2026-11-30, the command line is the headless twin of the app: an operation that reaches outside the window runs the same function from its key and from a command (operator, 2026-11-30).
+      - '2026-11-30, the command line is the headless twin of the app: an operation that reaches outside the window runs the same function from its key and from a command (operator, 2026-11-30).'
 
   - id: RAWR-042
     title: Admit daemon clients by protocol version, not by binary
