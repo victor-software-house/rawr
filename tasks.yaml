@@ -305,6 +305,19 @@ queue:
     acceptance:
       - Every task in the resume-all-and-sessions change is checked off with evidence.
     plan: openspec/changes/resume-all-and-sessions/proposal.md
+
+  - id: RAWR-040
+    title: Resume into the pane that shows rawr instead of opening a tab
+    scope: cli
+    outcome: >-
+      A resume goes into the session's own pane when its shell waits or a rawr window
+      runs there, and opens a tab only when the pane runs another program or is gone.
+    blocked_by: []
+    acceptance:
+      - Every task in the resume-into-stand-in change is checked off with evidence.
+    plan: openspec/changes/resume-into-stand-in/proposal.md
+    notes:
+      - 2026-11-30, a resume opened a new tab while the session's own pane still showed rawr (operator, 2026-11-30).
 archive:
   - id: RAWR-021
     title: Draw the picker search box at the bottom
