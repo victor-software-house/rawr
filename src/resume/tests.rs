@@ -412,6 +412,20 @@ fn a_fallback_tab_opens_in_the_given_session_and_shows_in_the_app_near_it() {
 }
 
 #[test]
+fn a_fallback_tab_opens_in_the_panes_session_else_the_callers_and_never_a_guess() {
+    assert_eq!(
+        tab_session(Some(home()), Some(NEAR_SESSION)).unwrap(),
+        REX_SESSION
+    );
+    assert_eq!(tab_session(None, Some(NEAR_SESSION)).unwrap(), NEAR_SESSION);
+    let error = tab_session(None, None).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "no pane of the Rex server has the session and no Rex session is known to open a tab in"
+    );
+}
+
+#[test]
 fn a_pane_that_runs_another_program_is_refused_when_no_window_runs_in_it() {
     let server = FakeServer::start("resume-other-program", &[HANDSHAKE, OTHER_PROGRAM]);
     let mut client = Client::connect(&server.endpoint).unwrap();

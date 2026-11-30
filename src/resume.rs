@@ -345,15 +345,24 @@ pub(crate) fn run(
     if let (Asked::PaneOnly(_), Some(reason)) = (asked, refusal) {
         return Err(PaneOnlyRefused(reason).into());
     }
-    let rex_session = match pane {
-        Some((_, home)) => home.id,
-        None => near
-            .context(
-                "no pane of the Rex server has the session and no Rex session is named, so rawr has no Rex session to open a tab in; REX_SESSION names one",
-            )?
-            .to_owned(),
-    };
+    let rex_session = tab_session(pane.map(|(_, home)| home), near)?;
     open_tab(&mut client, session, &recorded, &rex_session, (focus, near))
+}
+
+/// The Rex session a new tab opens in: the pane's own, else the caller's,
+/// `near`. Nothing else names one, and the environment is not read.
+///
+/// # Errors
+///
+/// Fails when no pane has the session and the caller names no Rex session.
+fn tab_session(home: Option<Session>, near: Option<&str>) -> Result<String> {
+    match (home, near) {
+        (Some(home), _) => Ok(home.id),
+        (None, Some(near)) => Ok(near.to_owned()),
+        (None, None) => bail!(
+            "no pane of the Rex server has the session and no Rex session is known to open a tab in"
+        ),
+    }
 }
 
 /// A `Asked::PaneOnly` resume that the pane could not take, so rawr opened

@@ -27,6 +27,8 @@ The README describes the behaviour; this file holds the rules for changing it.
    It types into a pane only while that pane's own shell is in the foreground, and it types only the path of the running binary, `resume --exec` and the checked session ID.
    A pane that shows a rawr window, such as a stand-in, gets no typing: `rawr resume` asks the running daemon, which it never starts, to tell that window to replace itself with `claude --resume`.
    Only a pane that runs another program, or is gone, gets a new tab, and `rawr resume --all` skips it.
+   The tab opens in that pane's Rex session, else in the caller's: `REX_SESSION` for the command line, the window's own session for the app.
+   The daemon never reads `REX_SESSION` or `REX_BLOCK`, and `link::spawn` removes both from its environment.
 5. The repository is public.
    Examples, fixtures and docs use invented session titles, folders and IDs, never ones taken from a real machine.
 

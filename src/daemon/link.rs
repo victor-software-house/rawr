@@ -329,6 +329,10 @@ fn spawn() -> Result<()> {
     let mut child = Command::new(exe)
         .arg("daemon")
         .current_dir("/")
+        // The daemon serves every window, so it belongs to no pane: the pane
+        // of the window that started it must not look like its own.
+        .env_remove("REX_SESSION")
+        .env_remove("REX_BLOCK")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

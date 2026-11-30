@@ -83,12 +83,13 @@ enum Command {
     /// The pane takes the resume when its own shell is in the foreground,
     /// where rawr types the command, or when a rawr window runs in it, such
     /// as a stand-in, which replaces itself with `claude --resume`. A pane
-    /// that runs another program is never typed into. A new tab takes no focus
-    /// unless `--show` asks for it. A session that a running Claude has open
-    /// is refused. Without a session, in a terminal, it opens this pane's
-    /// stand-in, as `rawr --startup` does. With `--all`, it resumes the newest
-    /// session of every pane that has one, each in its own pane, and opens no
-    /// tab.
+    /// that runs another program is never typed into. A new tab opens in that
+    /// pane's Rex session, or, when no pane has the session, in the caller's,
+    /// from `REX_SESSION`, and takes no focus unless `--show` asks for it. A
+    /// session that a running Claude has open is refused. Without a session, in
+    /// a terminal, it opens this pane's stand-in, as `rawr --startup` does.
+    /// With `--all`, it resumes the newest session of every pane that has one,
+    /// each in its own pane, and opens no tab.
     Resume(ResumeArgs),
     /// Add rawr's hook to another tool's settings.
     Setup {

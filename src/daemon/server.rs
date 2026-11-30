@@ -515,6 +515,12 @@ fn serve(hub: &Arc<Hub>, stream: UnixStream, socket: &Path) {
             ToDaemon::Resume { agent } => {
                 let (send, here) = (send.clone(), here.clone());
                 thread::spawn(move || {
+                    // Only a window in a Rex pane can float, and `run` gets
+                    // that pane's session as `near`. A window with no pane
+                    // (`here` is None) floats nowhere and becomes the agent
+                    // itself, so no path hands `run` a missing session, and
+                    // none reads the daemon's own environment, which has no
+                    // REX_SESSION.
                     let floating = here
                         .as_ref()
                         .filter(|here| actions::floats(here).unwrap_or(false));

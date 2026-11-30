@@ -58,6 +58,8 @@ On a tiled window the daemon answers `Exec` with no marker, and the window repla
 `resume::run` takes the Rex session of the caller as `near`: a fallback tab opens in it when no pane has the session, and the app connected to it shows the tab.
 The command line passes its own `REX_SESSION`, and the daemon passes the session of the window that asked.
 No path reads `REX_SESSION` from the daemon's environment, which is that of whichever window started it (operator, 2026-11-30).
+`link::spawn` also removes `REX_SESSION` and `REX_BLOCK` from the environment of the daemon it starts, since the daemon belongs to no pane.
+A window with no pane floats nowhere, so the daemon answers it `exec` and `run` never gets a missing session; `run` itself fails with a plain error when no pane has the session and the caller names none.
 
 Alternative: keep `resume_in_tab` for the floating case.
 It lost: it always opens a tab, which is the bug.
