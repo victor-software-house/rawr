@@ -357,10 +357,16 @@ pub(crate) fn type_into(
         client.send_input(rex_session, block, input)?;
     }
     let until = Instant::now() + START;
+    // The agent counts once two reads in a row find the same process, so the
+    // shell's fork, which runs the shell's own binary only until its exec,
+    // does not count.
+    let mut seen = None;
     loop {
-        if became_agent(&client.processes(rex_session, block)?, shell, rawr) {
+        let agent = agent_pid(&client.processes(rex_session, block)?, shell, rawr);
+        if agent.is_some() && agent == seen {
             return Ok(Typed::Resumed);
         }
+        seen = agent;
         if Instant::now() >= until {
             bail!(
                 "rawr typed the resume into pane {block}, and the agent did not start there within {} seconds; input may be left in the pane",
@@ -371,20 +377,22 @@ pub(crate) fn type_into(
     }
 }
 
-/// Whether the foreground is a child of the pane's own shell `shell` whose
-/// executable is no longer the rawr binary at `rawr`: the `--exec` process
-/// has become the agent, such as `claude` or `node`. A failed exec ends
-/// that process and gives the shell back, which this never accepts.
-pub(crate) fn became_agent(processes: &Processes, shell: u32, rawr: &Path) -> bool {
-    let Some(foreground) = processes.foreground.as_ref() else {
-        return false;
-    };
-    let parent = processes.ancestors.as_deref().and_then(<[_]>::first);
-    parent.is_some_and(|parent| parent.pid == shell)
-        && foreground
-            .path
-            .as_deref()
-            .is_some_and(|path| Path::new(path) != rawr)
+/// The pid of the foreground when it is a child of the pane's own shell
+/// `shell` whose executable is no longer the rawr binary at `rawr`: the
+/// `--exec` process has become the agent, such as `claude` or `node`. A
+/// failed exec ends that process and gives the shell back, which this never
+/// accepts.
+///
+/// `ancestors` lists the nearest first, so its first entry is the
+/// foreground's parent. Rex reports `path` with symlinks resolved, so
+/// `rawr` is the canonical path of the running binary. On Linux, a binary
+/// replaced while rawr runs resolves to a `(deleted)` path, which would let
+/// rawr itself pass here; that window is an upgrade during one resume.
+pub(crate) fn agent_pid(processes: &Processes, shell: u32, rawr: &Path) -> Option<u32> {
+    let foreground = processes.foreground.as_ref()?;
+    let parent = processes.ancestors.as_deref().and_then(<[_]>::first)?;
+    let path = foreground.path.as_deref()?;
+    (parent.pid == shell && Path::new(path) != rawr).then_some(foreground.pid)
 }
 
 /// Opens a tab in `rex_session` that runs `claude --resume <session>` in

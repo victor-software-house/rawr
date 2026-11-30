@@ -124,11 +124,11 @@ fn only_the_panes_own_shell_takes_typing() {
 #[test]
 fn only_a_child_of_the_shell_that_is_no_longer_rawr_counts_as_the_agent() {
     let rawr = Path::new("/opt/rawr/bin/rawr");
-    assert!(became_agent(&processes("agent"), 41001, rawr));
-    assert!(!became_agent(&processes("agent"), 41000, rawr));
-    assert!(!became_agent(&processes("rawr-exec"), 41001, rawr));
-    assert!(!became_agent(&processes("login-shell"), 41001, rawr));
-    assert!(!became_agent(&processes("claude"), 41001, rawr));
+    assert_eq!(agent_pid(&processes("agent"), 41001, rawr), Some(41600));
+    assert_eq!(agent_pid(&processes("agent"), 41000, rawr), None);
+    for name in ["rawr-exec", "login-shell", "claude"] {
+        assert_eq!(agent_pid(&processes(name), 41001, rawr), None, "{name}");
+    }
 }
 
 #[test]
