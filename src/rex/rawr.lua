@@ -17,6 +17,9 @@ local function run(path, ctx, args)
   })
   if not r then error(err, 0) end
   if not r.ok then
+    -- A result that exits non-zero, such as a partly failed resume --all,
+    -- is on stdout and leaves stderr empty.
+    if r.stderr == nil or r.stderr == "" then error(r.stdout, 0) end
     local ok, body = pcall(rex.json.decode, r.stderr)
     if ok and type(body) == "table" and type(body.error) == "table" then
       local message = type(body.error.message) == "string" and body.error.message or r.stderr
