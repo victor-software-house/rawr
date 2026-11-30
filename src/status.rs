@@ -190,7 +190,7 @@ pub(crate) fn name(label: &str, id: &str) -> String {
 /// The table of rows, which `rawr status` prints.
 pub(crate) fn table(rows: &[Row]) -> Table {
     rows.iter().fold(
-        Table::new(["Pane", "Title", "Folder", "Status"]).ellipsis_column(1),
+        Table::new(["Pane", "Title", "Folder", "Status"]),
         |table, row| {
             table.row([
                 Text::plain(row.pane.as_str()),
@@ -327,6 +327,30 @@ mod tests {
     fn a_program_that_is_not_claude_is_not_a_running_claude() {
         let status = Status::from_records(&[record("", State::Working, "cargo")]);
         assert_eq!(status, Status::Stopped);
+    }
+
+    #[test]
+    fn a_long_title_wraps_at_80_columns_and_keeps_every_word() {
+        let title =
+            "Move the checkout service onto the new payments queue and retire the old worker pool";
+        let rows = [Row {
+            pane: "work/shell".to_owned(),
+            title: title.to_owned(),
+            folder: "/work/shop".to_owned(),
+            status: Status::Working,
+        }];
+        let text = Document::new()
+            .table(table(&rows))
+            .render(RenderOptions::new(ColorMode::Never).width(80));
+        assert!(
+            text.lines().all(|line| line.chars().count() <= 80),
+            "{text}"
+        );
+        assert!(!text.contains('…'), "{text}");
+        let words: Vec<&str> = text.split_whitespace().collect();
+        for word in title.split_whitespace() {
+            assert!(words.contains(&word), "{word} is missing from {text}");
+        }
     }
 
     #[test]

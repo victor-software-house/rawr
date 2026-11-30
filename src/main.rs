@@ -22,6 +22,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use ctl_core::completion::CompletionCommand;
+use ctl_core::format;
 use ctl_core::prelude::*;
 use ctl_core::shell::{self, Script};
 use serde::Serialize;
@@ -142,10 +143,10 @@ fn main() -> ExitCode {
         // The script is the whole result, so it prints plain whatever the
         // terminal, as `source <(rawr completion zsh)` needs.
         .view(|cli| match cli.command {
-            Some(Command::Completion(_)) => shell::view(OutputFormat::Pretty),
+            Some(Command::Completion(_)) => shell::view(None),
             Some(Command::Status(ref output)) => output.view(ColorMode::Auto),
             None | Some(Command::Record | Command::Daemon | Command::Setup { .. }) => {
-                View::new(OutputFormat::Pretty, ColorMode::Auto)
+                View::new(&format::PRETTY, ColorMode::Auto)
             }
         })
         .run(|cli| match cli.command {
@@ -265,12 +266,13 @@ fn setup_claude(mode: Mode) -> Result<Outcome> {
 mod tests {
     use std::path::PathBuf;
 
+    use ctl_core::format;
     use ctl_core::prelude::*;
 
     use super::{Agent, Cli, Outcome};
 
     fn shown(outcome: &Outcome) -> (String, Destination) {
-        let captured = View::new(OutputFormat::Pretty, ColorMode::Never)
+        let captured = View::new(&format::PRETTY, ColorMode::Never)
             .capture(outcome)
             .expect("an outcome serializes");
         (captured.text().to_owned(), captured.stream())
@@ -338,7 +340,7 @@ mod tests {
         let Some(super::Command::Status(format)) = cli.command else {
             panic!("status is the status verb");
         };
-        assert_eq!(format.format, OutputFormat::Json);
+        assert_eq!(format.format, Some(FormatName::JSON));
 
         let panes = vec![super::status::Row {
             pane: "work/shell".to_owned(),
@@ -357,7 +359,7 @@ mod tests {
         ] {
             assert!(text.contains(cell), "{cell} is missing from {text}");
         }
-        let json = View::new(OutputFormat::Json, ColorMode::Never)
+        let json = View::new(&format::JSON, ColorMode::Never)
             .capture(&outcome)
             .expect("an outcome serializes");
         let json: serde_json::Value =

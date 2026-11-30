@@ -323,39 +323,51 @@ dependencies = [
 
 [[package]]
 name = "ctl-core"
-version = "0.7.4"
+version = "0.8.0-rc.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "50ac0a8c768165890c9b4540e3df2fc1ea626e01a0b59a72b135e58615e9ebea"
+checksum = "a3ea7500fd098d491ea7d742ac0b23e3309a67307654a60cfe8e25e793552eff"
 dependencies = [
  "anyhow",
  "clap",
  "clap_complete",
+ "ctl-input",
  "ctl-layout",
  "ctl-term",
  "ctl-text",
  "document-features",
+ "erased-serde",
  "garde",
  "indoc",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "ctl-input"
+version = "0.8.0-rc.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "76fde08fa5f09409d6d9cb7bf90ae78fa8e0af6a176ad759b1aa920d03434bf1"
+dependencies = [
+ "document-features",
+ "garde",
+ "serde",
  "vsh-serde-saphyr",
- "yamled",
 ]
 
 [[package]]
 name = "ctl-layout"
-version = "0.7.4"
+version = "0.8.0-rc.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "68eef740773bce6c88f3899d2a6e7b67c85fe472945ecf6e08270141ccfdcb78"
+checksum = "6a95efff2409c41fc0a1d414f4731c2073c3f64f110dc206ef065e0c8b7817f2"
 dependencies = [
  "ctl-text",
 ]
 
 [[package]]
 name = "ctl-term"
-version = "0.7.4"
+version = "0.8.0-rc.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "30663ae9d9cfe69e62fccf9bf868c0433245420afd50b20f4430882cc12bc375"
+checksum = "b5374d90c0b5523867b69fe957a380749f51ccd8c9d200bd5c1604e2525e4152"
 dependencies = [
  "anstyle",
  "ctl-text",
@@ -364,9 +376,9 @@ dependencies = [
 
 [[package]]
 name = "ctl-text"
-version = "0.7.4"
+version = "0.8.0-rc.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "702c39ed57e2d7b960552d8d83441c3e15e3eb327322b461a6483cdbd8a3908e"
+checksum = "aec34bb817b3c50dd74b40a0a136ca00524b01db9c5b36ec3d56f8fc57c7de96"
 dependencies = [
  "anstyle",
  "unicode-bidi",
@@ -496,6 +508,17 @@ name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
+
+[[package]]
+name = "erased-serde"
+version = "0.4.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1e59b668157f32d3459d4bd634861a06ffa2503a461ca5f0916b9f0252605e66"
+dependencies = [
+ "serde",
+ "serde_core",
+ "typeid",
+]
 
 [[package]]
 name = "errno"
@@ -1405,6 +1428,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "typeid"
+version = "1.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bc7d623258602320d5c55d1bc22793b57daff0ec7efc270ea7d55ce1d5f5471c"
+
+[[package]]
 name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1459,9 +1488,9 @@ checksum = "06abde3611657adf66d383f00b093d7faecc7fa57071cce2578660c9f1010821"
 
 [[package]]
 name = "vsh-serde-saphyr"
-version = "0.0.3"
+version = "0.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5515ffe30379241c0d7d0e3a50c6b5eb3409f6f08cd37b992858b6fa7092d9c3"
+checksum = "8f128724dc325d437cb731cd187a6d6e009830cee57f98a3028c16da871cf649"
 dependencies = [
  "annotate-snippets",
  "encoding_rs_io",
@@ -1531,15 +1560,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
  "windows-link",
-]
-
-[[package]]
-name = "yamled"
-version = "0.0.13"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b14d78267e0b0268009fa9faf8f87bd37368d77aecd2efc277fd67beb51900b"
-dependencies = [
- "granit-parser",
 ]
 
 [[package]]
