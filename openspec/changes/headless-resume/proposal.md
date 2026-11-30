@@ -27,7 +27,7 @@ None.
 ## Impact
 
 1. Modules: `src/main.rs` (`resume` and its arguments), new `src/resume.rs`, `src/status.rs` (the IDs), `src/rex/control.rs` (typing into a pane), new `src/rex/module.rs` (rendering `rawr.lua`), `src/setup.rs` (`setup rex`).
-2. `Cargo.toml`: ctl-core 0.8 with `input-document`, `format-json` and `surface-model`.
+2. `Cargo.toml`: ctl-core 0.8 with `input-document`, `input-json` and `surface-model`.
 3. `AGENTS.md` rules 3 and 4.
 
 [agent-launcher]: ../agent-launcher/proposal.md

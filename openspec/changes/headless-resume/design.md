@@ -52,7 +52,7 @@ The binary renders `rawr.lua` from `ctl_core::surface::Surface::new::<Cli>()`, s
 2. Its `args` has one entry per argument the input document accepts: the long name, or a positional's id.
    An argument that takes no value is `boolean`, one that takes several values is `array`, any other is `string`, and one Clap does not require ends in `?`.
 3. Its `run` calls `rex.exec` on the binary with the command path, `--input -`, `--input-format json` and `--format json`, with `rex.json.encode(args)` on stdin and `REX_SESSION` and `REX_BLOCK` set from `ctx`.
-4. On success it returns the decoded result; on failure it raises the message of ctl-core's JSON error, so `rex do` exits 1 with it.
+4. On success it returns the decoded stdout; on failure it raises the message of the JSON error ctl-core writes to stderr, so `rex do` exits 1 with it.
 5. Clap checks every value and every required argument, so the action and the command refuse the same input.
    Rex checks only names and types first, because ctl-core's `SurfaceArgument` carries no value type or choices.
 6. The file is never committed: `rawr setup rex` writes it beside `init.lua` and adds `require("rawr")`.

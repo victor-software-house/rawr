@@ -7,7 +7,7 @@
 
 ## 2. ctl-core 0.8
 
-- [ ] 2.1 Move to ctl-core 0.8.0-rc.3 with `input-document`, `format-json` and `surface-model`, and drop `ellipsis_column` from `rawr status` (RAWR-027).
+- [ ] 2.1 Move to ctl-core 0.8.0-rc.3 with `input-document`, `input-json` and `surface-model`, and drop `ellipsis_column` from `rawr status` (RAWR-027).
   Done when CI passes and `rawr status` wraps the title at 80 columns.
 
 ## 3. Resume
