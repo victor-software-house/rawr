@@ -294,6 +294,17 @@ queue:
     notes:
       - 2026-11-25, the maintainer asked for a whole-codebase review like the one ctl-core had when it was refactored, with files kept between 500 and 800 lines and under 1,000.
       - '2026-11-25, largest files on main: src/app/view.rs 4,967 lines, src/app/state.rs 3,686, src/app/facts.rs 2,586, src/app/history.rs 1,378, src/daemon/server.rs 938, src/app.rs 849.'
+
+  - id: RAWR-039
+    title: Resume every pane and list the sessions rawr holds
+    scope: cli
+    outcome: >-
+      rawr resume --all resumes every pane that has a session, and rawr held lists
+      the sessions the pane indexes hold, with no Rex server.
+    blocked_by: []
+    acceptance:
+      - Every task in the resume-all-and-held change is checked off with evidence.
+    plan: openspec/changes/resume-all-and-held/proposal.md
 archive:
   - id: RAWR-021
     title: Draw the picker search box at the bottom
