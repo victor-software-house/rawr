@@ -12,6 +12,7 @@ use std::time::{Duration, SystemTime};
 use std::{env, mem};
 
 use anyhow::{Context, Result, bail};
+use ctl_core::document::{Link, Role, Text};
 use memchr::memmem;
 use rustix::io::Errno;
 use rustix::process::{Pid, test_kill_process};
@@ -21,6 +22,23 @@ use crate::index::Entry;
 
 /// The title of a session that has none.
 pub(crate) const UNTITLED: &str = "-";
+
+/// `path` as text that links to the file or folder it names, or as plain text
+/// when it cannot be linked: a relative path, or one too long.
+pub(crate) fn path_text(path: &str) -> Text {
+    Text::new()
+        .file_link(Role::Plain, path, path)
+        .unwrap_or_else(|_| Text::plain(path))
+}
+
+/// `url` as text that links to itself, or as plain text when it is not a
+/// link.
+pub(crate) fn url_text(url: &str) -> Text {
+    Link::new(url).map_or_else(
+        |_| Text::plain(url),
+        |link| Text::new().link(Role::Plain, url, link),
+    )
+}
 
 /// A session the picker can offer.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, Deserialize)]

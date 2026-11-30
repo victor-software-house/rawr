@@ -8,7 +8,7 @@ use anyhow::Result;
 use ctl_core::prelude::*;
 use serde::Serialize;
 
-use crate::index;
+use crate::{index, session};
 
 /// One session a pane recorded.
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -49,7 +49,7 @@ pub(crate) fn table(sessions: &[Recorded]) -> Table {
             table.row([
                 Text::plain(session.session.as_str()),
                 Text::plain(session.block.as_str()),
-                Text::plain(session.transcript.as_str()),
+                session::path_text(&session.transcript),
             ])
         },
     )
@@ -99,6 +99,22 @@ mod tests {
     fn a_missing_state_folder_lists_nothing() {
         let state = env::temp_dir().join("rawr-sessions-no-such-folder");
         assert_eq!(recorded(&state).unwrap(), []);
+    }
+
+    #[test]
+    fn the_transcript_is_a_hyperlink_where_colour_is_forced() {
+        let sessions = fixture();
+        let text = Document::new()
+            .table(table(&sessions))
+            .render(RenderOptions::new(ColorMode::Always).width(300));
+        let transcript = &sessions[2].transcript;
+        let link = format!("file://{transcript}");
+        assert!(
+            text.contains(&format!(
+                "\u{1b}]8;;{link}\u{1b}\\{transcript}\u{1b}]8;;\u{1b}\\"
+            )),
+            "{text:?}"
+        );
     }
 
     #[test]

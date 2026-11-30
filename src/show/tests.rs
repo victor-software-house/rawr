@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use ctl_core::document::Link;
 use ctl_core::format;
 
 use super::*;
@@ -110,6 +111,46 @@ fn the_pretty_view_groups_the_facts_as_the_panel_does() {
     }
     // A file the session changed shows once, with the changes.
     assert_eq!(text.matches("/work/shop/src/cart.rs").count(), 1, "{text}");
+}
+
+/// `text` as an OSC 8 hyperlink to `url`.
+fn hyperlink(url: &str, text: &str) -> String {
+    format!("\u{1b}]8;;{url}\u{1b}\\{text}\u{1b}]8;;\u{1b}\\")
+}
+
+fn file_hyperlink(path: &str) -> String {
+    hyperlink(Link::file(path).unwrap().as_str(), path)
+}
+
+#[test]
+fn the_paths_and_pull_requests_are_hyperlinks_where_colour_is_forced() {
+    let mut panel = panel();
+    panel.files_changed.push(Touched {
+        path: "src/relative.rs".to_owned(),
+        count: 1,
+    });
+    let text = panel
+        .document()
+        .render(RenderOptions::new(ColorMode::Always).width(200));
+    for path in [
+        "/work/shop",
+        panel.transcript.as_str(),
+        "/work/shop/src/cart.rs",
+        "/work/shop/README.md",
+    ] {
+        assert!(text.contains(&file_hyperlink(path)), "{path} in {text:?}");
+    }
+    let url = "https://github.com/acme/shop/pull/42";
+    assert!(text.contains(&hyperlink(url, url)), "{text:?}");
+    // A relative path is text, with no link around it.
+    assert!(text.contains(" src/relative.rs "), "{text:?}");
+    assert_eq!(text.matches("]8;;file://").count(), 4, "{text:?}");
+}
+
+#[test]
+fn the_plain_view_has_no_escape_sequence() {
+    let text = rendered(&panel());
+    assert!(!text.contains('\u{1b}'), "{text:?}");
 }
 
 #[test]

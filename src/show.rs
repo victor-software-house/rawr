@@ -113,8 +113,8 @@ impl Panel {
             .fields(
                 Fields::new()
                     .row("Session", Text::plain(self.session.as_str()))
-                    .row("Folder", Text::plain(self.folder.as_str()))
-                    .row("Transcript", Text::plain(self.transcript.as_str())),
+                    .row("Folder", session::path_text(&self.folder))
+                    .row("Transcript", session::path_text(&self.transcript)),
             )
             .paragraph(self.counts());
         if let (Some(started), Some(last)) = (&self.started, &self.last_activity) {
@@ -128,7 +128,7 @@ impl Panel {
             let prs = self.prs.iter().fold(Fields::new(), |prs, pr| {
                 prs.text_row(
                     Text::new().id(format!("{}#{}", pr.repo, pr.number)),
-                    Text::plain(pr.url.as_str()),
+                    session::url_text(&pr.url),
                 )
             });
             document = document.section(Section::new("Pull requests", Document::new().fields(prs)));
@@ -212,7 +212,7 @@ fn files_table(files: &[&Touched]) -> Table {
         Table::new(["File", "Times"]).numeric_column(1),
         |table, file| {
             table.row([
-                Text::plain(file.path.as_str()),
+                session::path_text(&file.path),
                 Text::plain(file.count.to_string()),
             ])
         },

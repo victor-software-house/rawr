@@ -205,7 +205,7 @@ fn cells(row: &Row) -> [Text; 4] {
     [
         Text::plain(row.pane.as_str()),
         title,
-        Text::plain(row.folder.as_str()),
+        session::path_text(&row.folder),
         Text::new().span(row.status.role(), row.status.word()),
     ]
 }
@@ -371,6 +371,35 @@ mod tests {
         for word in title.split_whitespace() {
             assert!(words.contains(&word), "{word} is missing from {text}");
         }
+    }
+
+    #[test]
+    fn the_folder_is_a_hyperlink_where_colour_is_forced_and_text_elsewhere() {
+        let row = |folder: &str| Row {
+            pane: "work/shell".to_owned(),
+            title: "Fix checkout".to_owned(),
+            folder: folder.to_owned(),
+            status: Status::Idle,
+            session: "6f1c2a90-3b7e-4d21-9c55-0a8e4f7b1d33".to_owned(),
+            block: "block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f08".to_owned(),
+        };
+        let render = |color, folder: &str| {
+            Document::new()
+                .table(table(&[row(folder)]))
+                .render(RenderOptions::new(color).width(200))
+        };
+        let linked = render(ColorMode::Always, "/work/shop");
+        assert!(
+            linked.contains("\u{1b}]8;;file:///work/shop\u{1b}\\/work/shop\u{1b}]8;;\u{1b}\\"),
+            "{linked:?}"
+        );
+        let plain = render(ColorMode::Never, "/work/shop");
+        assert!(
+            plain.contains("/work/shop") && !plain.contains('\u{1b}'),
+            "{plain:?}"
+        );
+        let relative = render(ColorMode::Always, "work/shop");
+        assert!(!relative.contains("]8;;file"), "{relative:?}");
     }
 
     #[test]

@@ -345,6 +345,20 @@ queue:
     plan: openspec/changes/daemon-protocol/proposal.md
     notes:
       - 2026-11-30, a protocol version replaces the exact build check, which every release broke for every running window (operator, 2026-11-30).
+
+  - id: RAWR-043
+    title: Make folders, transcripts and pull request URLs clickable
+    scope: cli
+    outcome: >-
+      rawr status and rawr show print folders, transcript files, changed and read
+      files and pull request URLs as terminal hyperlinks, and print a path that cannot be
+      linked as text.
+    blocked_by: []
+    acceptance:
+      - Every task in the clickable-paths change is checked off with evidence.
+    plan: openspec/changes/clickable-paths/proposal.md
+    notes:
+      - 2026-11-30, links come from ctl-core 0.8.0-rc.4 (operator, 2026-11-30).
 archive:
   - id: RAWR-021
     title: Draw the picker search box at the bottom
