@@ -296,15 +296,15 @@ queue:
       - '2026-11-25, largest files on main: src/app/view.rs 4,967 lines, src/app/state.rs 3,686, src/app/facts.rs 2,586, src/app/history.rs 1,378, src/daemon/server.rs 938, src/app.rs 849.'
 
   - id: RAWR-039
-    title: Resume every pane and list the sessions rawr holds
+    title: Resume every pane and list the sessions its panes recorded
     scope: cli
     outcome: >-
-      rawr resume --all resumes every pane that has a session, and rawr held lists
-      the sessions the pane indexes hold, with no Rex server.
+      rawr resume --all resumes every pane that has a session, and rawr status
+      --sessions lists the sessions the panes recorded, with no Rex server.
     blocked_by: []
     acceptance:
-      - Every task in the resume-all-and-held change is checked off with evidence.
-    plan: openspec/changes/resume-all-and-held/proposal.md
+      - Every task in the resume-all-and-sessions change is checked off with evidence.
+    plan: openspec/changes/resume-all-and-sessions/proposal.md
 archive:
   - id: RAWR-021
     title: Draw the picker search box at the bottom
@@ -370,7 +370,7 @@ archive:
       - 2026-11-13, implemented on feat/tui (f8b33a1); not yet in the rawr-app change.
     completed: 2026-11-19T01:00:45
     evidence:
-      - 'f8b33a1 and c0df12b: the last day of sessions no open pane holds show under Closed, read on their own thread, and going to one resumes it.'
+      - 'f8b33a1 and c0df12b: the last day of sessions no open pane lists show under Closed, read on their own thread, and going to one resumes it.'
     disposition: completed
 
   - id: RAWR-016
