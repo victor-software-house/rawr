@@ -1,0 +1,27 @@
+{
+  "foreground": {
+    "pid": 41001,
+    "user_id": 501,
+    "name": "claude",
+    "argv0": "claude",
+    "cwd": "/work/shop",
+    "path": "/opt/claude/bin/claude"
+  },
+  "ancestors": [
+    {
+      "pid": 40990,
+      "user_id": 0,
+      "name": "login",
+      "argv0": "login",
+      "path": "/usr/bin/login"
+    }
+  ],
+  "child": {
+    "pid": 40990,
+    "user_id": 0,
+    "name": "login",
+    "argv0": "login",
+    "path": "/usr/bin/login"
+  },
+  "last_exit": null
+}

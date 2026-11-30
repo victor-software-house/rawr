@@ -1,0 +1,27 @@
+{
+  "foreground": {
+    "pid": 41300,
+    "user_id": 501,
+    "name": "zsh",
+    "argv0": "zsh",
+    "cwd": "/work/shop",
+    "path": "/bin/zsh"
+  },
+  "ancestors": [
+    {
+      "pid": 41000,
+      "user_id": 501,
+      "name": "zsh",
+      "argv0": "zsh",
+      "path": "/bin/zsh"
+    }
+  ],
+  "child": {
+    "pid": 41000,
+    "user_id": 501,
+    "name": "zsh",
+    "argv0": "zsh",
+    "path": "/bin/zsh"
+  },
+  "last_exit": null
+}

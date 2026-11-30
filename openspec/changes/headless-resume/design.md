@@ -27,10 +27,10 @@ Without a session ID, in a terminal, it is the stand-in.
 
 1. The target is the pane `--pane` names, else the pane whose index records the session, else a new tab; `--tab` always opens a new tab.
 2. A pane whose foreground process, as `com.superlogical.terminal.process` reports it, is the pane's own shell gets the command as a `paste` and Return as a `key` through `block.event`.
-   The pane's own shell is a shell that is the pane's first process, or whose only ancestor is that first process, such as `login`; a shell another program or shell started, such as one running a script, is not.
+   The pane's own shell is a shell that runs no script and is the pane's first process, or whose only ancestor is that first process when it is no shell, such as `login`; a shell that runs a script, or that another program or shell started, is not.
    Right before each event, rawr reads the foreground process again and opens a new tab instead when it changed.
    It first clears the input line with Ctrl-E and Ctrl-U, so a half-typed line is not run with it.
-   After Return, rawr reads the foreground for up to 3 seconds and reports the pane once it is a child of the pane's own shell, which is the `--exec` process or what it became, such as `claude` or `node`; otherwise it fails, naming the pane and that input may be left in it.
+   Before it types, rawr removes any marker left for the session; `--exec`, once every check passes and right before its `exec`, writes its pid to `resume/<uuid>.pid` in rawr's state folder. After Return, rawr reads the marker and the foreground for up to 3 seconds and reports the pane once the foreground is the marked pid and its executable is no longer the rawr binary, since `exec` keeps the pid; a shim, `node` or a wrapper passes, while the shell's fork has no marker and a refused `--exec` writes none. It removes the marker either way; with no match by the deadline it fails, naming the pane and that input may be left in it.
    The reads narrow the window between a check and an event but cannot close it, since `block.event` cannot depend on the foreground.
    The pasted line is `<exe> resume --exec <uuid>`: the absolute path of the running rawr binary and a UUID Clap already checked, so no folder or other value reaches the shell, and the pane runs the same binary that chose it.
    A binary path with a character outside letters, digits and `/._+-` opens a new tab instead.

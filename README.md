@@ -316,7 +316,8 @@ To open another type of file in its default app, add its extension to `open`.
 | `rawr --startup` | Your shell, at start | Opens a stand-in with the pane's own sessions if one can be resumed; otherwise exits quietly |
 | `rawr record` | A Claude Code `SessionStart` hook | Adds the session to the pane's index and removes the indexes of closed panes |
 | `rawr daemon` | The first `rawr` window | Watches Rex and reads transcripts and search data for every window |
-| `rawr status` | You | Lists the panes with sessions: newest title, folder, and what Claude is doing. `--format json` prints JSON |
+| `rawr status` | You | Lists the panes with sessions: newest title, folder, and what Claude is doing. `--format json` prints JSON, with each pane's session and block IDs |
+| `rawr resume <session>` | You, a script or a Rex action | Resumes a session by its ID with no terminal: in the pane that recorded it when its shell waits at its prompt, else in a new tab. `--pane`, `--tab` and `--show` choose where |
 | `rawr setup claude` | You, once | Adds the hook that runs `rawr record` to Claude Code's settings |
 | `rawr completion <shell>` | Your shell, at start | Prints the completion script for bash, zsh or fish |
 

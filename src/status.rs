@@ -158,6 +158,10 @@ pub(crate) struct Row {
     /// The folder the pane's newest session started in.
     pub(crate) folder: String,
     pub(crate) status: Status,
+    /// The pane's newest session, by ID, which `rawr resume` takes.
+    pub(crate) session: String,
+    /// The pane, by Rex block ID.
+    pub(crate) block: String,
 }
 
 impl Row {
@@ -174,6 +178,8 @@ impl Row {
             ),
             folder: newest.cwd.display().to_string(),
             status,
+            session: newest.session_id.clone(),
+            block: block.id.clone(),
         }
     }
 }
@@ -338,6 +344,8 @@ mod tests {
             title: title.to_owned(),
             folder: "/work/shop".to_owned(),
             status: Status::Working,
+            session: "6f1c2a90-3b7e-4d21-9c55-0a8e4f7b1d33".to_owned(),
+            block: "block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f08".to_owned(),
         }];
         let text = Document::new()
             .table(table(&rows))
@@ -392,17 +400,29 @@ mod tests {
         server.finish();
         fs::remove_dir_all(&dir).unwrap();
 
-        let row = |pane: &str, title: &str, status| Row {
+        let row = |pane: &str, title: &str, status, block: &str| Row {
             pane: pane.to_owned(),
             title: title.to_owned(),
             folder: "/work/shop".to_owned(),
             status,
+            session: "6f1c2a90-3b7e-4d21-9c55-0a8e4f7b1d33".to_owned(),
+            block: format!("block:{block}"),
         };
         assert_eq!(
             found,
             [
-                row("work/shell", "Fix checkout", Status::NeedsPermission),
-                row("work/0190f3a2", "Untitled session", Status::Stopped),
+                row(
+                    "work/shell",
+                    "Fix checkout",
+                    Status::NeedsPermission,
+                    "0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f08"
+                ),
+                row(
+                    "work/0190f3a2",
+                    "Untitled session",
+                    Status::Stopped,
+                    "0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f09"
+                ),
             ]
         );
     }

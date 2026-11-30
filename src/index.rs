@@ -41,6 +41,11 @@ impl BlockId {
     fn file_name(&self) -> String {
         format!("{}.json", self.0)
     }
+
+    /// The ID as the Rex server writes it, with its `block:` prefix.
+    pub(crate) fn rex_id(&self) -> String {
+        format!("block:{}", self.0)
+    }
 }
 
 /// The part of Claude Code's `SessionStart` hook input that `record` keeps.
@@ -152,6 +157,34 @@ impl PaneIndex {
     pub(crate) fn entries(&self) -> &[Entry] {
         &self.entries
     }
+}
+
+/// Every pane index under `dir`, by block, in no set order; none when
+/// `dir` does not exist. A file whose name is no block ID is skipped.
+///
+/// # Errors
+///
+/// Fails when `dir` cannot be listed or an index file cannot be read.
+pub(crate) fn panes(dir: &Path) -> Result<Vec<(BlockId, PaneIndex)>> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error).with_context(|| format!("list {}", dir.display())),
+    };
+    let mut panes = Vec::new();
+    for entry in entries {
+        let name = entry?.file_name();
+        let Some(block) = name
+            .to_str()
+            .and_then(|name| name.strip_suffix(".json"))
+            .and_then(|stem| BlockId::try_new(stem).ok())
+        else {
+            continue;
+        };
+        let pane = PaneIndex::load(dir, &block)?;
+        panes.push((block, pane));
+    }
+    Ok(panes)
 }
 
 /// Seconds since the Unix epoch.

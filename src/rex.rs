@@ -27,4 +27,5 @@ mod protocol;
 mod tests;
 
 pub(crate) use client::{Client, Endpoint, session_is_gone};
+pub(crate) use control::{Input, Key, Processes};
 pub(crate) use protocol::{Block, Kind, Session, State, StatusRecord};

@@ -10,6 +10,7 @@ mod catalog;
 mod config;
 mod daemon;
 mod index;
+mod resume;
 mod rex;
 mod session;
 mod setup;
@@ -69,6 +70,15 @@ enum Command {
     /// Needs input, Idle, Failed, or Stopped when the pane has no Claude
     /// running. The title and folder are the pane's newest session's.
     Status(FormatArgs),
+    /// Resume a Claude session by its ID, with no terminal: in the pane that
+    /// recorded it when its shell waits at its prompt, else in a new tab.
+    ///
+    /// The pane gets the command only while its own shell is in the
+    /// foreground; a pane that runs a program is never typed into. A new tab
+    /// takes no focus unless `--show` asks for it. A session that a running
+    /// Claude holds is refused. Without a session, in a terminal, it opens
+    /// this pane's stand-in, as `rawr --startup` does.
+    Resume(ResumeArgs),
     /// Add rawr's hook to another tool's settings.
     Setup {
         #[command(subcommand)]
@@ -76,6 +86,28 @@ enum Command {
     },
     #[command(flatten)]
     Completion(CompletionCommand),
+}
+
+#[derive(Debug, Args)]
+struct ResumeArgs {
+    /// The session to resume, by its ID.
+    session: Option<resume::SessionId>,
+    /// Type the resume into this pane, by Rex block ID, instead of the one
+    /// that recorded the session.
+    #[arg(long, value_name = "BLOCK", value_parser = BlockId::try_new, requires = "session")]
+    pane: Option<BlockId>,
+    /// Open a new tab, whatever pane recorded the session.
+    #[arg(long, conflicts_with = "pane", requires = "session")]
+    tab: bool,
+    /// Bring a new tab into view.
+    #[arg(long, requires = "session")]
+    show: bool,
+    /// Change into the session's folder and become `claude --resume`: the
+    /// line rawr types into a pane.
+    #[arg(long, hide = true, requires = "session", conflicts_with_all = ["pane", "tab", "show"])]
+    exec: bool,
+    #[command(flatten)]
+    output: FormatArgs,
 }
 
 #[derive(Debug, Subcommand)]
@@ -104,6 +136,8 @@ enum Outcome {
     Closed,
     /// `status` listed the panes that have a session.
     Status { panes: Vec<status::Row> },
+    /// `resume` resumed a session in a pane or a new tab.
+    Resumed(resume::Resumed),
     /// `setup` checked or changed a settings file.
     Setup { change: Change, path: String },
     /// `completion` printed a shell's registration script.
@@ -116,6 +150,7 @@ impl Present for Outcome {
             Self::Recorded | Self::Nothing | Self::Closed => Document::new(),
             Self::Status { panes } if panes.is_empty() => Document::new(),
             Self::Status { panes } => Document::new().table(status::table(panes)),
+            Self::Resumed(resumed) => Document::new().verbatim(resumed.line()),
             Self::Setup { change, path } => Document::new().verbatim(match change {
                 Change::Added => format!("Added the `{}` hook to {path}", setup::RECORD),
                 Change::WouldAdd => format!("Would add the `{}` hook to {path}", setup::RECORD),
@@ -130,6 +165,7 @@ impl Present for Outcome {
             Self::Recorded
             | Self::Closed
             | Self::Status { .. }
+            | Self::Resumed(_)
             | Self::Setup { .. }
             | Self::Completion(_) => 0,
             Self::Nothing => 1,
@@ -145,6 +181,7 @@ fn main() -> ExitCode {
         .view(|cli| match cli.command {
             Some(Command::Completion(_)) => shell::view(None),
             Some(Command::Status(ref output)) => output.view(ColorMode::Auto),
+            Some(Command::Resume(ref args)) => args.output.view(ColorMode::Auto),
             None | Some(Command::Record | Command::Daemon | Command::Setup { .. }) => {
                 View::new(&format::PRETTY, ColorMode::Auto)
             }
@@ -155,6 +192,7 @@ fn main() -> ExitCode {
             Some(Command::Record) => record().map(|()| Outcome::Recorded),
             Some(Command::Daemon) => daemon::serve().map(|()| Outcome::Recorded),
             Some(Command::Status(_)) => list_panes(),
+            Some(Command::Resume(args)) => resume_session(args),
             Some(Command::Setup {
                 target: Target::Claude { dry_run },
             }) => setup_claude(if dry_run { Mode::DryRun } else { Mode::Write }),
@@ -241,6 +279,28 @@ fn open_app(view: Option<u64>, mode: &app::Mode) -> Result<Outcome> {
         Some(agent) => match agent.resume()? {},
         None => Ok(Outcome::Closed),
     }
+}
+
+/// Resumes the session `args` names, or opens this pane's stand-in when it
+/// names none.
+fn resume_session(args: ResumeArgs) -> Result<Outcome> {
+    let Some(session) = args.session else {
+        return startup();
+    };
+    if args.exec {
+        match resume::exec(&session)? {}
+    }
+    let asked = match (args.pane, args.tab) {
+        (_, true) => resume::Asked::Tab,
+        (Some(block), false) => resume::Asked::Pane(block),
+        (None, false) => resume::Asked::Recorded,
+    };
+    let focus = if args.show {
+        resume::Focus::Show
+    } else {
+        resume::Focus::Keep
+    };
+    resume::run(&session, &asked, focus).map(Outcome::Resumed)
 }
 
 /// Lists the Rex panes that have a session, each with what its Claude is
@@ -347,6 +407,8 @@ mod tests {
             title: "Fix checkout".to_owned(),
             folder: "/work/shop".to_owned(),
             status: super::status::Status::NeedsInput,
+            session: "0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10".to_owned(),
+            block: "block:01a1d2ce-9e06-715b-a2fb-e1fcb3c7f67e".to_owned(),
         }];
         let outcome = Outcome::Status { panes };
         let (text, _) = shown(&outcome);
@@ -367,6 +429,69 @@ mod tests {
         assert_eq!(json["outcome"], "status");
         assert_eq!(json["panes"][0]["pane"], "work/shell");
         assert_eq!(json["panes"][0]["status"], "needs_input");
+        assert_eq!(
+            json["panes"][0]["session"],
+            "0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10"
+        );
+        assert_eq!(
+            json["panes"][0]["block"],
+            "block:01a1d2ce-9e06-715b-a2fb-e1fcb3c7f67e"
+        );
+        assert_eq!(outcome.exit_code(), 0);
+    }
+
+    #[test]
+    fn resume_takes_a_uuid_and_a_block_and_refuses_anything_else() {
+        use clap::Parser;
+        use clap::error::ErrorKind;
+        let session = "0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10";
+        let block = "block:01a1d2ce-9e06-715b-a2fb-e1fcb3c7f67e";
+        let cli = Cli::try_parse_from(["rawr", "resume", session, "--pane", block])
+            .expect("a UUID and a block parse");
+        let Some(super::Command::Resume(args)) = cli.command else {
+            panic!("resume is the resume verb");
+        };
+        assert_eq!(args.session.expect("a session").as_str(), session);
+        assert_eq!(args.pane.expect("a pane").rex_id(), block);
+        for argv in [
+            &["rawr", "resume", "not-a-uuid"][..],
+            &["rawr", "resume", session, "--pane", "nonsense"],
+        ] {
+            let error = Cli::try_parse_from(argv).expect_err("refused");
+            assert_eq!(error.kind(), ErrorKind::ValueValidation, "{argv:?}");
+        }
+        for argv in [
+            &["rawr", "resume", session, "--pane", block, "--tab"][..],
+            &["rawr", "resume", session, "--exec", "--tab"],
+        ] {
+            let error = Cli::try_parse_from(argv).expect_err("refused");
+            assert_eq!(error.kind(), ErrorKind::ArgumentConflict, "{argv:?}");
+        }
+        let error = Cli::try_parse_from(["rawr", "resume", "--tab"]).expect_err("refused");
+        assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument);
+    }
+
+    #[test]
+    fn a_resume_reports_where_it_went_in_one_line_and_as_json() {
+        let resumed = super::resume::Resumed {
+            session: "0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10".to_owned(),
+            rex_session: "session:0190a000-0000-7000-8000-00000000000a".to_owned(),
+            block: "block:01a1d2ce-9e06-715b-a2fb-e1fcb3c7f67e".to_owned(),
+            into: super::resume::Place::Pane,
+        };
+        let outcome = Outcome::Resumed(resumed);
+        assert_eq!(
+            shown(&outcome).0.trim_end(),
+            "Resumed 0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10 in pane block:01a1d2ce-9e06-715b-a2fb-e1fcb3c7f67e"
+        );
+        let json = View::new(&format::JSON, ColorMode::Never)
+            .capture(&outcome)
+            .expect("an outcome serializes");
+        let json: serde_json::Value =
+            serde_json::from_str(json.text()).expect("the output is JSON");
+        assert_eq!(json["outcome"], "resumed");
+        assert_eq!(json["into"], "pane");
+        assert_eq!(json["block"], "block:01a1d2ce-9e06-715b-a2fb-e1fcb3c7f67e");
         assert_eq!(outcome.exit_code(), 0);
     }
 

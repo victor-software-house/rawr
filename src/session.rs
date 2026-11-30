@@ -39,15 +39,7 @@ impl Agent {
     ///
     /// Fails when the start folder is gone or `claude` cannot start.
     pub(crate) fn resume(&self) -> Result<Infallible> {
-        if !Path::new(&self.cwd).is_dir() {
-            bail!("{} no longer exists", self.cwd);
-        }
-        let error = Command::new("claude")
-            .arg("--resume")
-            .arg(&self.session_id)
-            .current_dir(&self.cwd)
-            .exec();
-        Err(error).context("start claude")
+        resume(&self.session_id, Path::new(&self.cwd))
     }
 
     /// The start folder with the home directory written as `~`.
@@ -62,6 +54,24 @@ impl Agent {
             None => self.cwd.clone(),
         }
     }
+}
+
+/// Resumes `session_id` in `cwd`: the process becomes
+/// `claude --resume <session id>` there and returns only when that fails.
+///
+/// # Errors
+///
+/// Fails when `cwd` is gone or `claude` cannot start.
+pub(crate) fn resume(session_id: &str, cwd: &Path) -> Result<Infallible> {
+    if !cwd.is_dir() {
+        bail!("{} no longer exists", cwd.display());
+    }
+    let error = Command::new("claude")
+        .arg("--resume")
+        .arg(session_id)
+        .current_dir(cwd)
+        .exec();
+    Err(error).context("start claude")
 }
 
 /// The record Claude Code keeps per running process.
