@@ -19,12 +19,12 @@ local function run(path, ctx, args)
   if not r.ok then
     local ok, body = pcall(rex.json.decode, r.stderr)
     if ok and type(body) == "table" and type(body.error) == "table" then
-      local message = body.error.message
+      local message = type(body.error.message) == "string" and body.error.message or r.stderr
       for _, cause in ipairs(body.error.causes or {}) do
-        message = message .. ": " .. cause
+        message = message .. ": " .. tostring(cause)
       end
       for _, problem in ipairs(body.error.problems or {}) do
-        message = message .. "\n" .. (problem.field or "") .. ": " .. problem.message
+        message = message .. "\n" .. tostring(problem.field or "") .. ": " .. tostring(problem.message)
       end
       error(message, 0)
     end
