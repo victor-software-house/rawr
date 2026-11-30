@@ -68,12 +68,12 @@ fn the_target_is_the_named_pane_else_the_recorded_one_unless_a_tab_is_asked() {
     assert_eq!(target(&Asked::Recorded, None), None);
     assert_eq!(
         target(&Asked::Pane(named.clone()), Some(&recorded)),
-        Some(named)
+        Some(named.clone())
     );
     assert_eq!(target(&Asked::Tab, Some(&recorded)), None);
     assert_eq!(
-        target(&Asked::PaneOnly(block(BLOCK)), Some(&named)),
-        Some(block(BLOCK))
+        target(&Asked::PaneOnly(named.clone()), Some(&recorded)),
+        Some(named)
     );
 }
 
@@ -289,7 +289,7 @@ fn a_binary_path_rawr_cannot_paste_is_refused_before_anything_is_typed() {
 
 #[test]
 fn a_refused_pane_only_resume_is_an_error_a_caller_can_tell_apart() {
-    let error = anyhow::Error::new(PaneOnlyRefused("no prompt".to_owned()));
+    let error: anyhow::Error = PaneOnlyRefused("no prompt".to_owned()).into();
     assert!(error.is::<PaneOnlyRefused>());
     assert_eq!(error.to_string(), "no prompt");
     assert!(!anyhow!("claude could not start").is::<PaneOnlyRefused>());

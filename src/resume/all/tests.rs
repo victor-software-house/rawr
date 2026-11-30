@@ -7,6 +7,7 @@ use std::{env, fs, process};
 use anyhow::bail;
 
 use super::*;
+use crate::resume::Place;
 use crate::rex::fake::FakeServer;
 
 const HANDSHAKE: &str = include_str!("../../../testdata/rex/handshake.jsonl");
