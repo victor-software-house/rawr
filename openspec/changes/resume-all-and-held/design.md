@@ -17,15 +17,16 @@
    - the session's folder is gone;
    - the running binary's path has a character `rawr resume` cannot paste;
    - the pane's own shell is not in the foreground.
-3. Otherwise it calls `resume::run` with `Asked::Pane(block)` and `Focus::Keep`.
+3. Otherwise it calls `resume::run` with `Asked::PaneOnly(block)` and `Focus::Keep`.
+   `PaneOnly` is `Pane` that fails instead of opening a tab.
    The foreground test is the one `resume` types behind: `shell_at`, which `type_into` also calls, so the two cannot differ.
 4. One pane's failure is reported and the others go on.
    The output is a list of rows, each with the session, the block, an outcome of `resumed`, `skipped` or `failed`, and a reason for the last two.
    Like `rawr status`, the list sits under a `panes` key in the JSON.
    The command exits non-zero when any row failed.
-5. `resume::run` reads the foreground again before it types.
-   If the shell left its prompt after the check, `run` opens a tab as it always does, and the row reads `resumed` with that reason.
-   Closing that gap needs a way to forbid the tab fallback in `run`, which this change does not add.
+5. `resume::run` reads the foreground again before each key it types.
+   With `PaneOnly`, a shell that left its prompt after the check makes `run` fail with a `PaneOnlyRefused` error, and `--all` reports the row as `skipped` with that reason.
+   Keys sent before the shell left, such as Ctrl-E, stay in the pane.
 
 Alternative: open a tab for a pane that cannot take typing.
 It lost: a restart brings back many panes, and a tab for each would flood the user's view.
@@ -68,6 +69,7 @@ Every producer and every comparison uses it, so no code matches a literal.
 [headless-resume][headless-resume-design] renders `rawr.lua` from the command tree, so the list of commands that are actions gains `held`, and `rawr_resume` declares `all` as an optional boolean.
 No Lua changes.
 `rex do rawr_resume all=true` runs `rawr resume --all`.
+A command that exits non-zero with its result on stdout, as `resume --all` does when a pane failed, leaves stderr empty, so `run` raises stdout as the error message and the rows reach the caller.
 
 ## Repository rules that change
 

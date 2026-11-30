@@ -9,7 +9,7 @@ use ctl_core::prelude::*;
 use serde::Serialize;
 
 use crate::index::{BlockId, Entry, PaneIndex};
-use crate::resume::{Place, Resumed, SessionId, command_line, shell_at};
+use crate::resume::{PaneOnlyRefused, Resumed, SessionId, command_line, shell_at};
 use crate::rex::{Client, Session, session_is_gone};
 
 /// What became of one pane.
@@ -43,7 +43,7 @@ pub(crate) struct Row {
     /// The pane, by Rex block ID.
     pub(crate) block: String,
     pub(crate) outcome: Fate,
-    /// Why the pane was skipped or failed, or what changed on the way.
+    /// Why the pane was skipped or failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) reason: Option<String>,
 }
@@ -77,7 +77,9 @@ pub(crate) fn table(rows: &[Row]) -> Table {
 /// A pane is skipped, and nothing is typed, when a live Claude holds the
 /// session (`live`), the session's folder is gone, the binary at `exe` has
 /// no path rawr can paste, or the pane's own shell is not in the foreground.
-/// A pane whose resume fails is reported, and the others go on.
+/// A pane whose shell leaves its prompt while `resume` types is skipped too,
+/// since `resume` opens no tab. A pane whose resume fails is reported, and
+/// the others go on.
 ///
 /// # Errors
 ///
@@ -166,13 +168,12 @@ fn attempt(
     if shell_at(client, &home.id, &block.rex_id())?.is_none() {
         return Ok(skipped("the pane's own shell is not at its prompt"));
     }
-    Ok(match resume(&session, block)?.into {
-        Place::Pane => (Fate::Resumed, None),
-        Place::Tab => (
-            Fate::Resumed,
-            Some("the pane's shell left its prompt first, so rawr opened a new tab".to_owned()),
-        ),
-    })
+    match resume(&session, block) {
+        Ok(_) => Ok((Fate::Resumed, None)),
+        // The pane's shell left its prompt after the check above.
+        Err(error) if error.is::<PaneOnlyRefused>() => Ok(skipped(error.to_string())),
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(test)]

@@ -83,6 +83,9 @@ pub(crate) enum Asked {
     Recorded,
     /// This pane, else a new tab in its Rex session.
     Pane(BlockId),
+    /// This pane only: a pane that cannot take the typing is an error, and
+    /// no tab opens.
+    PaneOnly(BlockId),
     /// A new tab, whatever pane recorded the session.
     Tab,
 }
@@ -209,7 +212,7 @@ pub(crate) fn refuse_live(
 pub(crate) fn target(asked: &Asked, recorded: Option<&BlockId>) -> Option<BlockId> {
     match asked {
         Asked::Recorded => recorded.cloned(),
-        Asked::Pane(block) => Some(block.clone()),
+        Asked::Pane(block) | Asked::PaneOnly(block) => Some(block.clone()),
         Asked::Tab => None,
     }
 }
@@ -305,23 +308,20 @@ pub(crate) fn run(session: &SessionId, asked: &Asked, focus: Focus) -> Result<Re
         Some(block) => session_of(&mut client, &block)?.map(|home| (block, home)),
         None => None,
     };
+    let mut refusal = None;
     if let Some((block, home)) = &pane {
         let exe = env::current_exe().context("find the rawr binary")?;
         // Rex reports executables with symlinks resolved.
         let rawr = fs::canonicalize(&exe).with_context(|| format!("resolve {}", exe.display()))?;
-        if let Some(line) = command_line(&exe, session) {
-            let marker = marker_path(&state, session, block);
-            remove_marker(&marker)?;
-            if type_into(&mut client, &home.id, &block.rex_id(), &line)? == Typed::Sent {
-                wait_for_agent(&mut client, &home.id, &block.rex_id(), &marker, &rawr)?;
-                return Ok(Resumed {
-                    session: session.to_string(),
-                    rex_session: home.id.clone(),
-                    block: block.rex_id(),
-                    into: Place::Pane,
-                });
-            }
+        match try_pane(&mut client, home, block, session, &state, (&exe, &rawr))? {
+            Tried::Typed(resumed) => return Ok(resumed),
+            Tried::Refused(reason) => refusal = Some(reason.to_owned()),
         }
+    } else if let Asked::PaneOnly(block) = asked {
+        refusal = Some(format!("{} is in no Rex session", block.rex_id()));
+    }
+    if let (Asked::PaneOnly(_), Some(reason)) = (asked, refusal) {
+        return Err(PaneOnlyRefused(reason).into());
     }
     let rex_session = match pane {
         Some((_, home)) => home.id,
@@ -330,6 +330,66 @@ pub(crate) fn run(session: &SessionId, asked: &Asked, focus: Focus) -> Result<Re
         )?,
     };
     open_tab(&mut client, session, &recorded, &rex_session, focus)
+}
+
+/// A `Asked::PaneOnly` resume that the pane could not take, so rawr opened
+/// no tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PaneOnlyRefused(String);
+
+impl fmt::Display for PaneOnlyRefused {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl error::Error for PaneOnlyRefused {}
+
+/// What rawr did when it tried to resume in a pane.
+#[derive(Debug, PartialEq, Eq)]
+enum Tried {
+    /// The agent took the pane.
+    Typed(Resumed),
+    /// Nothing was typed, or the typing stopped; why.
+    Refused(&'static str),
+}
+
+/// Types the resume into `block`, a pane of `home`, and waits for the agent
+/// to take it. `paths` is the rawr binary as the shell runs it, and as Rex
+/// reports it with symlinks resolved.
+///
+/// # Errors
+///
+/// Fails when the Rex server refuses a call, or the agent did not take the
+/// pane rawr typed into.
+fn try_pane(
+    client: &mut Client,
+    home: &Session,
+    block: &BlockId,
+    session: &SessionId,
+    state: &Path,
+    paths: (&Path, &Path),
+) -> Result<Tried> {
+    let (exe, rawr) = paths;
+    let Some(line) = command_line(exe, session) else {
+        return Ok(Tried::Refused(
+            "the rawr binary's path has a character a shell could read as syntax",
+        ));
+    };
+    let marker = marker_path(state, session, block);
+    remove_marker(&marker)?;
+    if type_into(client, &home.id, &block.rex_id(), &line)? != Typed::Sent {
+        return Ok(Tried::Refused(
+            "the pane's own shell left its prompt while rawr typed",
+        ));
+    }
+    wait_for_agent(client, &home.id, &block.rex_id(), &marker, rawr)?;
+    Ok(Tried::Typed(Resumed {
+        session: session.to_string(),
+        rex_session: home.id.clone(),
+        block: block.rex_id(),
+        into: Place::Pane,
+    }))
 }
 
 /// The Rex session that holds `block`, if any still does.

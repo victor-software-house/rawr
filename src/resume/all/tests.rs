@@ -18,7 +18,7 @@ const EXE: &str = "/opt/rawr/bin/rawr";
 
 /// The panes the listing holds, by block number: the newest session each
 /// one's index lists.
-const SESSIONS: [&str; 7] = [
+const SESSIONS: [&str; 8] = [
     "0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10",
     "1a4d7b20-5c9e-4f31-8b62-3e7a9d0c5f11",
     "2b5e8c31-6daf-4042-9c73-4f8bae1d6022",
@@ -26,6 +26,7 @@ const SESSIONS: [&str; 7] = [
     "4d70ae53-8fc1-4264-9e95-61adc03f8244",
     "5e81bf64-90d2-4375-8fa6-72bed1409355",
     "6f92c075-a1e3-4486-90b7-83cfe2510466",
+    "70a3d186-b2f4-4597-81c8-94d0f3621577",
 ];
 
 fn block(number: usize) -> String {
@@ -38,7 +39,7 @@ fn block(number: usize) -> String {
 fn state(name: &str, folder: &str) -> PathBuf {
     let dir = env::temp_dir().join(format!("rawr-resume-all-{name}-{}", process::id()));
     fs::create_dir_all(&dir).unwrap();
-    for (number, session) in (1..).zip(SESSIONS).chain([(8, SESSIONS[0])]) {
+    for (number, session) in (1..).zip(SESSIONS).chain([(9, SESSIONS[0])]) {
         let cwd = if number == 3 {
             "/rawr-no-such-folder"
         } else {
@@ -99,6 +100,12 @@ fn every_pane_is_resumed_or_skipped_with_its_reason_and_one_failure_does_not_sto
             if session.as_str() == SESSIONS[5] {
                 bail!("claude could not start");
             }
+            if session.as_str() == SESSIONS[6] {
+                return Err(PaneOnlyRefused(
+                    "the pane's own shell left its prompt while rawr typed".to_owned(),
+                )
+                .into());
+            }
             Ok(pane_resumed(session, block))
         },
     )
@@ -130,14 +137,19 @@ fn every_pane_is_resumed_or_skipped_with_its_reason_and_one_failure_does_not_sto
         rows[5..],
         [
             row(6, Fate::Failed, Some("claude could not start")),
-            row(7, Fate::Resumed, None),
+            row(
+                7,
+                Fate::Skipped,
+                Some("the pane's own shell left its prompt while rawr typed")
+            ),
+            row(8, Fate::Resumed, None),
         ]
     );
-    assert_eq!(rows.len(), 7, "a pane the server lacks has no row");
+    assert_eq!(rows.len(), 8, "a pane the server lacks has no row");
     assert!(rows.iter().any(Row::failed));
     assert_eq!(
         resumed,
-        [1, 6, 7].map(|number| (SESSIONS[number - 1].to_owned(), block(number)))
+        [1, 6, 7, 8].map(|number| (SESSIONS[number - 1].to_owned(), block(number)))
     );
 }
 
@@ -159,7 +171,7 @@ fn a_binary_path_rawr_cannot_paste_skips_every_pane_that_would_have_taken_it() {
     server.finish();
     fs::remove_dir_all(&state).unwrap();
 
-    assert_eq!(rows.len(), 7);
+    assert_eq!(rows.len(), 8);
     for (index, row) in rows.iter().enumerate() {
         let reason = row.reason.as_deref().unwrap();
         assert_eq!(row.outcome, Fate::Skipped, "{}: {reason}", row.block);

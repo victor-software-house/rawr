@@ -384,7 +384,7 @@ fn resume_all() -> Result<Outcome> {
         |session, block| {
             resume::run(
                 session,
-                &resume::Asked::Pane(block.clone()),
+                &resume::Asked::PaneOnly(block.clone()),
                 resume::Focus::Keep,
             )
         },

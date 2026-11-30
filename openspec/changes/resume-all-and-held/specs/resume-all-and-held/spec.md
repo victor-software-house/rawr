@@ -11,7 +11,7 @@
 
 ### Requirement: A pane that cannot take its resume is skipped
 
-`rawr resume --all` SHALL skip a pane, type nothing into it and report why, when a running Claude holds its session, its folder is gone, or its own shell is not in the foreground.
+`rawr resume --all` SHALL skip a pane, type nothing into it and report why, when a running Claude holds its session, its folder is gone, or its own shell is not in the foreground, or leaves its prompt while rawr types.
 
 #### Scenario: A live session
 
@@ -22,6 +22,11 @@
 
 - **WHEN** block `block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f04` runs `vim`
 - **THEN** its row reads `skipped`, and no tab opens
+
+#### Scenario: The shell leaves its prompt midway
+
+- **WHEN** block `block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f04` shows a prompt at the check, then runs `vim` before rawr has typed the command
+- **THEN** its row reads `skipped` with a reason, and no tab opens
 
 ### Requirement: One failure does not stop the others
 
