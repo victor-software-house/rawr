@@ -1,12 +1,15 @@
 # Proposal
 
-## Why
+## Motivation
 
-`rawr status` and `rawr show` print folders, transcript files and pull request URLs that a reader copies into a file manager or a browser.
+`rawr status` and `rawr show` print folders, transcript files and pull request URLs.
+A reader copies them into a file manager or a browser.
 The maintainer asked for them to be clickable in the terminal (operator, 2026-11-30).
-ctl-core 0.8.0-rc.4 added hyperlinks to its documents in [ctl-core PR 362][ctl-core-362], so rawr only has to say which text is a link.
 
-## What Changes
+ctl-core 0.8.0-rc.4 added hyperlinks to its documents in [ctl-core PR 362][ctl-core-362].
+So rawr only has to say which text is a link.
+
+## Changes
 
 1. The folder cell of `rawr status` links to the folder.
 2. The transcript cell of `rawr status --sessions` links to the transcript file.

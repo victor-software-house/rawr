@@ -4,13 +4,14 @@
 
 ### Requirement: Paths and pull request URLs are hyperlinks
 
-Where the pretty output shows hyperlinks, `rawr status` SHALL link the folder of each pane, `rawr status --sessions` SHALL link each transcript, and `rawr show` SHALL link the session's folder and transcript, each pull request URL, and each absolute path in Changed files and Read files.
+Where the pretty output shows hyperlinks, `rawr status` SHALL link the folder of each pane, and `rawr status --sessions` SHALL link each transcript.
+`rawr show` SHALL link the session's folder and transcript, each pull request URL, and each absolute path in Changed files and Read files.
 A link SHALL carry the text it was printed with, and SHALL add no width.
 
 #### Scenario: A folder in rawr status
 
 - **WHEN** `rawr status` prints a pane whose folder is `/work/shop` with colour forced
-- **THEN** the folder cell is the text `/work/shop` inside an OSC 8 hyperlink to `file:///work/shop`
+- **THEN** the folder cell is the text `/work/shop` inside a terminal hyperlink to `file:///work/shop`
 
 #### Scenario: A pull request in rawr show
 
@@ -33,4 +34,4 @@ Without colour, and in JSON, the output SHALL be what it was before the links.
 #### Scenario: JSON and plain text
 
 - **WHEN** `rawr show` prints with `--format json`, or with colour off
-- **THEN** the output holds no escape sequence, and the JSON fields and values are the same as before
+- **THEN** the output has no escape sequence, and the JSON fields and values are the same as before

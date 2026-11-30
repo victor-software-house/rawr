@@ -2,7 +2,11 @@
 
 ## Context
 
-ctl-core 0.8.0-rc.4 lets a span point to a [`Link`][link]: the pretty output writes an OSC 8 hyperlink when colour is forced or the stream is a terminal that shows them, and every other format prints the text alone.
+ctl-core 0.8.0-rc.4 lets a span point to a [`Link`][link].
+The pretty output writes the span as a terminal hyperlink when colour is forced.
+It does the same when the stream is a terminal that shows them.
+
+Every other format prints the text alone.
 `Text::file_link` builds a `file://` link from an absolute path, and refuses a relative or too long one.
 
 ## Decisions
@@ -23,12 +27,12 @@ It raises no error and no warning, because the text is still the information, an
 Alternative: fail the command.
 It lost: a missing link must not hide a session's facts.
 
-### 3. The JSON output stays as it is
+### 3. The JSON output stays as before
 
 The links live in the document, never in the serialized result, so the JSON tests do not change.
 
 ## Tests
 
-The tests build the documents from the fixture session under `testdata/`, force colour, and compare the OSC 8 sequences around the text.
+The tests build the documents from the fixture session under `testdata/`, force colour, and compare the hyperlink sequences around the text.
 
 [link]: https://docs.rs/ctl-text/0.8.0-rc.4/ctl_text/struct.Link.html
