@@ -257,6 +257,8 @@ pub(crate) fn rows(client: &mut Client, dir: &Path) -> Result<Vec<Row>> {
     Ok(rows)
 }
 
+pub(crate) mod sessions;
+
 #[cfg(test)]
 mod tests {
     use std::{env, fs, process};

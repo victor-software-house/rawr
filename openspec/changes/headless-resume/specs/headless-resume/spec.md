@@ -16,7 +16,7 @@
 
 #### Scenario: The session already runs
 
-- **WHEN** a running Claude Code holds session `0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10`
+- **WHEN** a running Claude Code has session `0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10`
 - **THEN** `rawr resume` exits non-zero, names the block it runs in, and starts nothing
 
 ### Requirement: rawr status names what to resume

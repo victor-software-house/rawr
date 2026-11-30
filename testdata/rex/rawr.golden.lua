@@ -5,22 +5,15 @@ local actions = {
     path = { "resume" },
     name = "rawr_resume",
     title = "Resume a Claude session by its ID, with no terminal: in the pane that recorded it when its shell waits at its prompt, else in a new tab",
-    description = "Resume a Claude session by its ID, with no terminal: in the pane that recorded it when its shell waits at its prompt, else in a new tab.\n\nThe pane gets the command only while its own shell is in the foreground; a pane that runs a program is never typed into. A new tab takes no focus unless `--show` asks for it. A session that a running Claude holds is refused. Without a session, in a terminal, it opens this pane's stand-in, as `rawr --startup` does. With `--all`, it resumes the newest session of every pane that has one, each in its own pane, and opens no tab.",
+    description = "Resume a Claude session by its ID, with no terminal: in the pane that recorded it when its shell waits at its prompt, else in a new tab.\n\nThe pane gets the command only while its own shell is in the foreground; a pane that runs a program is never typed into. A new tab takes no focus unless `--show` asks for it. A session that a running Claude has open is refused. Without a session, in a terminal, it opens this pane's stand-in, as `rawr --startup` does. With `--all`, it resumes the newest session of every pane that has one, each in its own pane, and opens no tab.",
     args = { session = "string?", pane = "string?", tab = "boolean?", show = "boolean?", all = "boolean?" },
   },
   {
     path = { "status" },
     name = "rawr_status",
     title = "List each Rex pane that has a Claude session, and what its Claude is doing",
-    description = "List each Rex pane that has a Claude session, and what its Claude is doing.\n\nThe word comes from the status Claude Code reports to Rex: Working, Needs input, Idle, Failed, or Stopped when the pane has no Claude running. The title and folder are the pane's newest session's.",
-    args = {},
-  },
-  {
-    path = { "held" },
-    name = "rawr_held",
-    title = "List every session that a pane index holds, newest first in each pane",
-    description = "List every session that a pane index holds, newest first in each pane.\n\nEach row names the session, the pane that recorded it by block ID, and its transcript. It reads only rawr's state folder and calls no Rex server, so it works while Rex is down. A tool that prunes Claude Code's session files calls it to keep these sessions.",
-    args = {},
+    description = "List each Rex pane that has a Claude session, and what its Claude is doing.\n\nThe word comes from the status Claude Code reports to Rex: Working, Needs input, Idle, Failed, or Stopped when the pane has no Claude running. The title and folder are the pane's newest session's.\n\nWith `--sessions`, it lists every session the panes recorded, running or stopped, newest first in each pane. Each row names the session, the pane that recorded it by block ID, and its transcript. It reads only rawr's state folder and calls no Rex server, so it works while Rex is down. A tool that prunes Claude Code's session files calls it to keep these sessions.",
+    args = { sessions = "boolean?" },
   },
 }
 

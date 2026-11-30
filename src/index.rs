@@ -1,4 +1,4 @@
-//! The pane index: one JSON file per Rex block, holding the Claude sessions
+//! The pane index: one JSON file per Rex block, listing the Claude sessions
 //! that last ran in that pane, newest first.
 
 use std::collections::HashSet;

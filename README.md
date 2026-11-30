@@ -318,10 +318,10 @@ To open another type of file in its default app, add its extension to `open`.
 | `rawr daemon` | The first `rawr` window | Watches Rex and reads transcripts and search data for every window |
 | `rawr status` | You | Lists the panes with sessions: newest title, folder, and what Claude is doing. `--format json` prints JSON, with each pane's session and block IDs |
 | `rawr resume <session>` | You, a script or a Rex action | Resumes a session by its ID with no terminal: in the pane that recorded it when its shell waits at its prompt, else in a new tab. `--pane`, `--tab` and `--show` choose where |
-| `rawr resume --all` | You, a script or a Rex action | Resumes the newest session of every pane that has one, each in its own pane and never in a tab. It skips a pane whose session a running Claude holds, whose folder is gone, or whose shell is not at its prompt, lists each pane as resumed, skipped or failed, and exits non-zero when a resume failed |
-| `rawr held` | You, a script or a Rex action | Lists every session the pane indexes hold, newest first in each pane, with its block ID and transcript path. It reads only the state folder, so it works while Rex is down. `--format json` prints JSON |
+| `rawr resume --all` | You, a script or a Rex action | Resumes the newest session of every pane that has one, each in its own pane and never in a tab. It skips a pane whose session a running Claude has open, whose folder is gone, or whose shell is not at its prompt, lists each pane as resumed, skipped or failed, and exits non-zero when a resume failed |
+| `rawr status --sessions` | You, a script or a Rex action | Lists every session the panes recorded, running or stopped, newest first in each pane, with its block ID and transcript path. It reads only the state folder, so it works while Rex is down. `--format json` prints JSON |
 | `rawr setup claude` | You, once | Adds the hook that runs `rawr record` to Claude Code's settings |
-| `rawr setup rex` | You, after each install | Writes `rawr.lua` beside Rex's `init.lua` and requires it, so `rex do rawr_resume session=<id>`, `rex do rawr_status` and `rex do rawr_held` run rawr |
+| `rawr setup rex` | You, after each install | Writes `rawr.lua` beside Rex's `init.lua` and requires it, so `rex do rawr_resume session=<id>`, `rex do rawr_status` and `rex do rawr_status sessions=true` run rawr |
 | `rawr completion <shell>` | Your shell, at start | Prints the completion script for bash, zsh or fish |
 
 rawr identifies each pane by its Rex block ID, which survives a server restart.

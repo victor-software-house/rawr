@@ -11,11 +11,11 @@
 
 ### Requirement: A pane that cannot take its resume is skipped
 
-`rawr resume --all` SHALL skip a pane, type nothing into it and report why, when a running Claude holds its session, its folder is gone, its own shell is not in the foreground or leaves its prompt while rawr types, or an earlier pane of the run resumed the same session.
+`rawr resume --all` SHALL skip a pane, type nothing into it and report why, when a running Claude has its session open, its folder is gone, its own shell is not in the foreground or leaves its prompt while rawr types, or an earlier pane of the run resumed the same session.
 
 #### Scenario: A live session
 
-- **WHEN** a running Claude holds the newest session of block `block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f01`
+- **WHEN** a running Claude has the newest session of block `block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f01`
 - **THEN** its row reads `skipped` with a reason, and nothing is typed into the block
 
 #### Scenario: A pane that runs a program
@@ -56,13 +56,13 @@
 - **WHEN** `rawr resume 0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10 --all` runs
 - **THEN** it exits 2 and names the conflict
 
-### Requirement: rawr held lists the sessions rawr holds
+### Requirement: rawr status --sessions lists the recorded sessions
 
-`rawr held` SHALL print every session ID in every pane index file, newest first in each pane, with its block ID and transcript path, and SHALL call no Rex server.
+`rawr status --sessions` SHALL print every session ID in every pane index file, newest first in each pane, with its block ID and transcript path, and SHALL call no Rex server.
 
 #### Scenario: Two pane files with the Rex server down
 
-- **WHEN** `rawr held --format json` runs with no Rex endpoint set, over a state folder with two pane files that list three sessions
+- **WHEN** `rawr status --sessions --format json` runs with no Rex endpoint set, over a state folder with two pane files that list three sessions
 - **THEN** the output lists all three, each with its session ID, block ID and transcript path
 
 ### Requirement: rawr status colours its words
@@ -85,9 +85,9 @@ A session with no title SHALL be named `-` everywhere rawr shows or compares a t
 
 ### Requirement: The Rex actions follow the new commands
 
-`rawr.lua` SHALL declare the action `rawr_held` and the optional boolean argument `all` of `rawr_resume`.
+`rawr.lua` SHALL declare the optional boolean argument `sessions` of the action `rawr_status` and the optional boolean argument `all` of `rawr_resume`.
 
 #### Scenario: The rendered module
 
 - **WHEN** `rawr setup rex` renders `rawr.lua`
-- **THEN** it holds `rawr_held`, and `rawr_resume` declares `all = "boolean?"`
+- **THEN** `rawr_status` declares `sessions = "boolean?"`, and `rawr_resume` declares `all = "boolean?"`

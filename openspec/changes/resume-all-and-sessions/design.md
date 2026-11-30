@@ -13,7 +13,7 @@
 
 1. For each terminal block the Rex server lists, in the server's order, whose pane index lists a session, it takes the newest session.
 2. It skips the pane, and types nothing, in this order, when:
-   - a live Claude holds the session;
+   - a running Claude has the session open;
    - the session's folder is gone;
    - the running binary's path has a character `rawr resume` cannot paste;
    - the pane's own shell is not in the foreground.
@@ -37,9 +37,9 @@ It lost: a restart brings back many panes, and a tab for each would flood the us
 Alternative: type into every pane without checking, as `--pane` does.
 It lost: a pane that runs a program would receive a command line.
 
-### 2. `rawr held` is the contract for tools that read the index
+### 2. `rawr status --sessions` is the contract for tools that read the index
 
-`rawr held` prints one row for each session in each pane index file: the session ID, the block ID and the transcript path.
+`rawr status --sessions` prints one row for each session in each pane index file: the session ID, the block ID and the transcript path.
 Panes come in block ID order and each pane's sessions newest first, as the file stores them.
 It reads the state folder and calls no Rex server, so it works while Rex is down.
 A tool that prunes Claude Code's session files calls it, so it never reads the index format itself.
@@ -69,14 +69,14 @@ Every producer and every comparison uses it, so no code matches a literal.
 
 ### 5. The Rex actions follow the Clap tree
 
-[headless-resume][headless-resume-design] renders `rawr.lua` from the command tree, so the list of commands that are actions gains `held`, and `rawr_resume` declares `all` as an optional boolean.
+[headless-resume][headless-resume-design] renders `rawr.lua` from the command tree, so `rawr_status` declares `sessions` as an optional boolean, and `rawr_resume` declares `all` as an optional boolean.
 No Lua changes.
 `rex do rawr_resume all=true` runs `rawr resume --all`.
 A command that exits non-zero with its result on stdout, as `resume --all` does when a pane failed, leaves stderr empty, so `run` raises stdout as the error message and the rows reach the caller.
 
 ## Repository rules that change
 
-1. Rule 1: `rawr held` is how a tool outside rawr reads the pane index.
+1. Rule 1: `rawr status --sessions` is how a tool outside rawr reads the pane index.
 2. Rule 4: `rawr resume --all`, asked for from the command line or a Rex action, is the user's choice.
 
 [headless-resume]: ../headless-resume/design.md

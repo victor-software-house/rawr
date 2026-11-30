@@ -487,8 +487,8 @@ fn rail_view(
             .visible_sessions()
             .into_iter()
             .filter_map(|index| {
-                let (agent, held) = app.selected()?.sessions.get(index)?;
-                let (glyph, style) = session_glyph(app, agent, *held);
+                let (agent, live) = app.selected()?.sessions.get(index)?;
+                let (glyph, style) = session_glyph(app, agent, *live);
                 Some((
                     Target::Session(index),
                     index == app.session,
@@ -1010,8 +1010,8 @@ fn pane_row(frame: &mut Frame<'_>, app: &App, index: usize, cell: Rect) {
 }
 
 /// A session's glyph: its pane's status when a pane runs it, else whether
-/// a Claude holds it.
-fn session_glyph(app: &App, agent: &Agent, held: bool) -> (&'static str, Style) {
+/// a running Claude has it open.
+fn session_glyph(app: &App, agent: &Agent, live: bool) -> (&'static str, Style) {
     match app.running(&agent.session_id) {
         Some(index) => {
             let status = app
@@ -1020,7 +1020,7 @@ fn session_glyph(app: &App, agent: &Agent, held: bool) -> (&'static str, Style) 
                 .map_or(Status::Idle, |pane| pane.status);
             (theme::glyph(status, app.frame), theme::status(status))
         }
-        None if held => ("●", Style::new().fg(theme::WORKING)),
+        None if live => ("●", Style::new().fg(theme::WORKING)),
         None => ("○", theme::dim()),
     }
 }
@@ -1158,14 +1158,14 @@ fn head(
         ),
     );
     y += 2;
-    let held = app
+    let live = app
         .selected()
         .and_then(|pane| {
             pane.sessions
                 .iter()
                 .find(|(other, _)| other.session_id == agent.session_id)
         })
-        .is_some_and(|(_, held)| *held);
+        .is_some_and(|(_, live)| *live);
     let running = app.running(&agent.session_id);
     // The pane's own live session says nothing the pane has not said.
     let status = match running.and_then(|index| app.panes.get(index).map(|pane| (index, pane))) {
@@ -1174,7 +1174,7 @@ fn head(
             pill(other.status, app.frame),
             Span::styled(format!("  in {}", unique_name(other)), theme::dim()),
         ])),
-        None if held => Some(Line::styled(
+        None if live => Some(Line::styled(
             "● running in a pane rawr has not recorded",
             theme::dim(),
         )),
@@ -1202,7 +1202,7 @@ fn head(
         );
         x += width + 2;
     }
-    if !held && x + 13 <= actions.right() {
+    if !live && x + 13 <= actions.right() {
         action(
             frame,
             app,
@@ -1491,13 +1491,13 @@ fn session_list(frame: &mut Frame<'_>, app: &App, area: Rect, pane: &Pane, hits:
         .take(usize::from(rows.height))
         .enumerate()
     {
-        let Some((agent, held)) = pane.sessions.get(*index) else {
+        let Some((agent, live)) = pane.sessions.get(*index) else {
             continue;
         };
         let cell = row_at(rows, rows.y + u16::try_from(offset).unwrap_or(0));
         let selected = *index == app.session;
         let hovered = app.hover == Some(Target::Session(*index));
-        let (glyph, style) = session_glyph(app, agent, *held);
+        let (glyph, style) = session_glyph(app, agent, *live);
         let age = short_age(agent.idle);
         let room = usize::from(cell.width).saturating_sub(4 + age.chars().count() + 2);
         let title = truncate(&agent.title, room);
@@ -2853,7 +2853,7 @@ fn results(frame: &mut Frame<'_>, app: &App, area: Rect, hits: &mut Hits) {
         .map(|(index, hit)| Row {
             index,
             agent: &hit.agent,
-            held: app.running(&hit.agent.session_id).is_some(),
+            live: app.running(&hit.agent.session_id).is_some(),
             snippet: hit.snippet.as_deref(),
             prompts: Some(hit.prompts),
         })
@@ -3144,8 +3144,8 @@ struct Row<'a> {
     /// results.
     index: usize,
     agent: &'a Agent,
-    /// Whether a live Claude holds it.
-    held: bool,
+    /// Whether a running Claude has it open.
+    live: bool,
     snippet: Option<&'a str>,
     prompts: Option<usize>,
 }
@@ -3154,16 +3154,16 @@ struct Row<'a> {
 enum Where {
     /// Its Claude runs in this pane, or in another pane of the sidebar.
     Pane(usize),
-    /// A Claude holds it in a pane rawr has not recorded.
+    /// A Claude has it open in a pane rawr has not recorded.
     Running,
-    /// No Claude holds it; `r` resumes it.
+    /// No Claude has it open; `r` resumes it.
     Resumable,
 }
 
 fn whereabouts(app: &App, row: &Row<'_>) -> Where {
     match app.running(&row.agent.session_id) {
         Some(index) => Where::Pane(index),
-        None if row.held => Where::Running,
+        None if row.live => Where::Running,
         None => Where::Resumable,
     }
 }

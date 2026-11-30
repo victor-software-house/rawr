@@ -65,8 +65,12 @@ fn each_listed_command_declares_the_arguments_its_document_takes() {
     ]
     .map(|(key, kind)| (key.to_owned(), kind.to_owned()));
     assert_eq!(declared, expected);
-    assert_eq!(slots(command.find_subcommand("status").unwrap()), []);
-    assert_eq!(slots(command.find_subcommand("held").unwrap()), []);
+    let status = command.find_subcommand("status").unwrap();
+    let declared: Vec<(String, String)> = slots(status)
+        .into_iter()
+        .map(|(key, slot)| (key, slot.rex_type()))
+        .collect();
+    assert_eq!(declared, [("sessions".to_owned(), "boolean?".to_owned())]);
 }
 
 #[test]

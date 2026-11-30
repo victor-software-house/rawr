@@ -63,9 +63,9 @@ It SHALL answer a `search` with `hits` batches as transcripts are read, ending a
 - **WHEN** the client sends `search` with ID 4 for `kodus`, then ID 5 for `kodus ci` before ID 4 has read every transcript
 - **THEN** the daemon sends no more `hits` for ID 4
 
-### Requirement: Sessions no pane holds are listed
+### Requirement: Sessions in no pane are listed
 
-The daemon SHALL add to `panes`, after the open panes, a closed pane for each session whose transcript was written in the last day and that no open pane holds, up to 40, newest first.
+The daemon SHALL add to `panes`, after the open panes, a closed pane for each session whose transcript was written in the last day and that no open pane lists, up to 40, newest first.
 
 #### Scenario: A pane closed with its Claude
 
@@ -74,7 +74,7 @@ The daemon SHALL add to `panes`, after the open panes, a closed pane for each se
 
 #### Scenario: A scripted run
 
-- **WHEN** a Claude ran today from a folder under the system's temporary folder, and no pane holds it
+- **WHEN** a Claude ran today from a folder under the system's temporary folder, and no pane lists it
 - **THEN** `panes` does not list it
 
 ### Requirement: The daemon acts in Rex for the window

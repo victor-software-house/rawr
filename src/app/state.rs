@@ -1270,7 +1270,7 @@ impl App {
     }
 
     /// The session `r` resumes: the one shown, or the selected pane's newest
-    /// that no live Claude holds.
+    /// that no running Claude has open.
     fn chosen(&self) -> Option<Agent> {
         match self.focus {
             Focus::Search => self
@@ -1281,12 +1281,12 @@ impl App {
             Focus::Sessions | Focus::Session => self
                 .selected()
                 .and_then(|pane| pane.sessions.get(self.session))
-                .filter(|(_, held)| !held)
+                .filter(|(_, live)| !live)
                 .map(|(agent, _)| agent.clone()),
             Focus::Panes => self.selected().and_then(|pane| {
                 pane.sessions
                     .iter()
-                    .find(|(_, held)| !held)
+                    .find(|(_, live)| !live)
                     .map(|(agent, _)| agent.clone())
             }),
         }
@@ -1969,7 +1969,7 @@ impl App {
                 && pane
                     .sessions
                     .first()
-                    .is_some_and(|(agent, held)| *held && agent.session_id == session_id)
+                    .is_some_and(|(agent, live)| *live && agent.session_id == session_id)
         })
     }
 

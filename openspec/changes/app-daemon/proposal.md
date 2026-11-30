@@ -10,7 +10,7 @@ A long transcript also showed nothing until it was read to the end, and a sessio
 
 ## What Changes
 
-1. `rawr daemon` runs outside every pane and holds what all windows share: the Rex feed, each pane's status, the sessions no pane holds, the transcripts read so far and the search catalog.
+1. `rawr daemon` runs outside every pane and holds what all windows share: the Rex feed, each pane's status, the sessions in no pane, the transcripts read so far and the search catalog.
 2. Bare `rawr` becomes a client of it over a Unix socket.
    Its first frame draws the daemon's current panes, with no Rex listing of its own.
    It asks the daemon for a transcript's facts and for search hits, and draws them as they arrive.

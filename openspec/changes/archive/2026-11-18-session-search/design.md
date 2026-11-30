@@ -12,7 +12,7 @@ Transcripts live at `~/.claude/projects/<folder slug>/<session id>.jsonl`, and C
    Alternative: read each transcript for its title and messages.
    It lost: transcripts run to tens of megabytes each, and reading a hundred of them is seconds, not milliseconds.
 2. **One directory listing decides what is resumable.**
-   The catalog lists `~/.claude/projects/*/` once and keeps the sessions whose `<session id>.jsonl` is there and which no live Claude Code process holds.
+   The catalog lists `~/.claude/projects/*/` once and keeps the sessions whose `<session id>.jsonl` is there and which no running Claude Code process has open.
    Alternative: derive each transcript's path from the folder slug.
    It lost: the slug rule belongs to Claude Code and shortens long paths, and a listing finds the file whatever the rule.
 3. **A session's title is Claude Code's title, else its first prompt.**

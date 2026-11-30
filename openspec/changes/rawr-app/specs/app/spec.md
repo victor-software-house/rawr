@@ -36,7 +36,7 @@ The app SHALL update a pane's status word within one draw of the Rex event that 
 
 ### Requirement: Panes that need the user come first
 
-The app SHALL order panes by status, those that need the user first, then Failed, Done, Working, Idle and Stopped, and within each status by the newest session, newest first; sessions no open pane holds SHALL come last.
+The app SHALL order panes by status, those that need the user first, then Failed, Done, Working, Idle and Stopped, and within each status by the newest session, newest first; sessions no open pane lists SHALL come last.
 
 #### Scenario: Mixed statuses
 
@@ -60,7 +60,7 @@ The app SHALL show a line that names the state when the Rex server cannot be rea
 ### Requirement: Resume a session
 
 On `r`, a window tiled in its Rex tab SHALL give the terminal back as it found it, then replace its process with `claude --resume <session id>` in the session's folder; a floating window SHALL open the resume in a new tab of the pane's Rex session.
-A session that a live Claude holds SHALL NOT be offered.
+A session that a running Claude has open SHALL NOT be offered.
 
 #### Scenario: Resume a stopped pane's session
 
@@ -137,7 +137,7 @@ The app SHALL drop control characters from a session's title, and turn its tabs 
 
 #### Scenario: Restored pane
 
-- **WHEN** a shell runs `rawr --startup` in a pane whose index lists a session no live Claude holds
+- **WHEN** a shell runs `rawr --startup` in a pane whose index lists a session no running Claude has open
 - **THEN** the app opens with that pane selected and its sessions listed
 
 ### Requirement: pick and find are gone
