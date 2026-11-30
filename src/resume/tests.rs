@@ -122,13 +122,29 @@ fn only_the_panes_own_shell_takes_typing() {
 }
 
 #[test]
-fn only_a_child_of_the_shell_that_is_no_longer_rawr_counts_as_the_agent() {
+fn only_the_marked_pid_after_its_exec_counts_as_the_agent() {
     let rawr = Path::new("/opt/rawr/bin/rawr");
-    assert_eq!(agent_pid(&processes("agent"), 41001, rawr), Some(41600));
-    assert_eq!(agent_pid(&processes("agent"), 41000, rawr), None);
-    for name in ["rawr-exec", "login-shell", "claude"] {
-        assert_eq!(agent_pid(&processes(name), 41001, rawr), None, "{name}");
-    }
+    assert!(!confirmed(None, &processes("forked-shell"), rawr));
+    assert!(!confirmed(None, &processes("agent"), rawr));
+    assert!(!confirmed(Some(41600), &processes("rawr-exec"), rawr));
+    assert!(confirmed(Some(41600), &processes("agent"), rawr));
+    assert!(!confirmed(Some(41599), &processes("agent"), rawr));
+    // A failed exec ends the marked process and gives the shell back.
+    assert!(!confirmed(Some(41600), &processes("login-shell"), rawr));
+}
+
+#[test]
+fn the_marker_is_written_whole_and_read_back() {
+    let state = folder("marker");
+    let marker = marker_path(&state, &session());
+    assert_eq!(marker, state.join(format!("resume/{SESSION}.pid")));
+    assert_eq!(read_marker(&marker).unwrap(), None);
+    write_marker(&marker).unwrap();
+    assert_eq!(read_marker(&marker).unwrap(), Some(process::id()));
+    remove_marker(&marker).unwrap();
+    remove_marker(&marker).unwrap();
+    assert_eq!(read_marker(&marker).unwrap(), None);
+    fs::remove_dir_all(&state).unwrap();
 }
 
 #[test]
@@ -165,21 +181,22 @@ fn the_newest_index_entry_wins_over_older_ones_and_the_transcript() {
 }
 
 #[test]
-fn a_shell_at_its_prompt_gets_the_line_and_return_and_claude_starts() {
+fn a_shell_at_its_prompt_gets_the_line_and_return_and_the_agent_starts() {
     let server = FakeServer::start("resume-pane", &[HANDSHAKE, PANE]);
     let mut client = Client::connect(&server.endpoint).unwrap();
     let line = command_line(Path::new("/opt/rawr/bin/rawr"), &session()).unwrap();
-    let typed = type_into(
-        &mut client,
-        REX_SESSION,
-        BLOCK,
-        &line,
-        Path::new("/opt/rawr/bin/rawr"),
-    )
-    .unwrap();
+    let typed = type_into(&mut client, REX_SESSION, BLOCK, &line).unwrap();
+    assert_eq!(typed, Typed::Sent);
+    let state = folder("pane");
+    let marker = marker_path(&state, &session());
+    fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    fs::write(&marker, "41600").unwrap();
+    let rawr = Path::new("/opt/rawr/bin/rawr");
+    wait_for_agent(&mut client, REX_SESSION, BLOCK, &marker, rawr).unwrap();
+    assert!(!marker.exists(), "the marker is removed after it is read");
     drop(client);
     server.finish();
-    assert_eq!(typed, Typed::Resumed);
+    fs::remove_dir_all(&state).unwrap();
 }
 
 #[test]
@@ -187,14 +204,7 @@ fn a_foreground_that_changes_midway_sends_nothing_more() {
     let server = FakeServer::start("resume-changed", &[HANDSHAKE, CHANGED]);
     let mut client = Client::connect(&server.endpoint).unwrap();
     let line = command_line(Path::new("/opt/rawr/bin/rawr"), &session()).unwrap();
-    let typed = type_into(
-        &mut client,
-        REX_SESSION,
-        BLOCK,
-        &line,
-        Path::new("/opt/rawr/bin/rawr"),
-    )
-    .unwrap();
+    let typed = type_into(&mut client, REX_SESSION, BLOCK, &line).unwrap();
     drop(client);
     server.finish();
     assert_eq!(typed, Typed::Declined);

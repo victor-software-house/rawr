@@ -5,12 +5,14 @@
 
 use std::collections::HashSet;
 use std::convert::Infallible;
+use std::ffi::OsString;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::{Duration, Instant};
-use std::{env, error, fmt, fs, thread};
+use std::{env, error, fmt, fs, process, thread};
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::Serialize;
 
 use crate::index::{self, BlockId};
@@ -249,8 +251,16 @@ pub(crate) fn command_line(exe: &Path, session: &SessionId) -> Option<String> {
 /// Fails when the session is not found, a live process holds it, its folder
 /// is gone, or `claude` cannot start.
 pub(crate) fn exec(session: &SessionId) -> Result<Infallible> {
-    let recorded = locate(&index::state_dir()?, &session::claude_dir()?, session)?;
+    let state = index::state_dir()?;
+    let recorded = locate(&state, &session::claude_dir()?, session)?;
     refuse_live(session, &session::live_sessions()?, recorded.block.as_ref())?;
+    ensure!(
+        recorded.cwd.is_dir(),
+        "{} no longer exists",
+        recorded.cwd.display()
+    );
+    // The pane's `rawr resume` waits for this pid to become the agent.
+    write_marker(&marker_path(&state, session))?;
     session::resume(session.as_str(), &recorded.cwd)
 }
 
@@ -260,9 +270,11 @@ pub(crate) fn exec(session: &SessionId) -> Result<Infallible> {
 ///
 /// Fails when the session is not found or already runs, its folder is gone,
 /// the Rex server refuses a call, no Rex session can take a new tab, or
-/// `claude` did not start in the pane rawr typed into.
+/// the agent did not take the pane rawr typed into.
 pub(crate) fn run(session: &SessionId, asked: &Asked, focus: Focus) -> Result<Resumed> {
-    let recorded = locate(&index::state_dir()?, &session::claude_dir()?, session)?;
+    let state = index::state_dir()?;
+    let marker = marker_path(&state, session);
+    let recorded = locate(&state, &session::claude_dir()?, session)?;
     refuse_live(session, &session::live_sessions()?, recorded.block.as_ref())?;
     ensure!(
         recorded.cwd.is_dir(),
@@ -278,15 +290,17 @@ pub(crate) fn run(session: &SessionId, asked: &Asked, focus: Focus) -> Result<Re
         let exe = env::current_exe().context("find the rawr binary")?;
         // Rex reports executables with symlinks resolved.
         let rawr = fs::canonicalize(&exe).with_context(|| format!("resolve {}", exe.display()))?;
-        if let Some(line) = command_line(&exe, session)
-            && type_into(&mut client, &home.id, &block.rex_id(), &line, &rawr)? == Typed::Resumed
-        {
-            return Ok(Resumed {
-                session: session.to_string(),
-                rex_session: home.id.clone(),
-                block: block.rex_id(),
-                into: Place::Pane,
-            });
+        if let Some(line) = command_line(&exe, session) {
+            remove_marker(&marker)?;
+            if type_into(&mut client, &home.id, &block.rex_id(), &line)? == Typed::Sent {
+                wait_for_agent(&mut client, &home.id, &block.rex_id(), &marker, &rawr)?;
+                return Ok(Resumed {
+                    session: session.to_string(),
+                    rex_session: home.id.clone(),
+                    block: block.rex_id(),
+                    into: Place::Pane,
+                });
+            }
         }
     }
     let rex_session = match pane {
@@ -319,28 +333,24 @@ fn session_of(client: &mut Client, block: &BlockId) -> Result<Option<Session>> {
 /// Whether rawr typed the resume into a pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Typed {
-    /// `claude` now runs in the pane.
-    Resumed,
+    /// The line and Return went to the pane's own shell.
+    Sent,
     /// The pane's foreground is not its own shell, or changed between two
     /// reads; the resume takes a new tab.
     Declined,
 }
 
 /// Types `line` and Return into `block` after clearing its input line,
-/// while its own shell is in the foreground, then waits for the rawr binary
-/// at `rawr` that the line starts to become the agent (see
-/// [`became_agent`]).
+/// while its own shell is in the foreground.
 ///
 /// # Errors
 ///
-/// Fails when the Rex server refuses a call, or the agent is not in the
-/// pane's foreground within [`START`] after Return.
+/// Fails when the Rex server refuses a call.
 pub(crate) fn type_into(
     client: &mut Client,
     rex_session: &str,
     block: &str,
     line: &str,
-    rawr: &Path,
 ) -> Result<Typed> {
     let Some(shell) = own_shell(&client.processes(rex_session, block)?) else {
         return Ok(Typed::Declined);
@@ -356,43 +366,110 @@ pub(crate) fn type_into(
         }
         client.send_input(rex_session, block, input)?;
     }
-    let until = Instant::now() + START;
-    // The agent counts once two reads in a row find the same process, so the
-    // shell's fork, which runs the shell's own binary only until its exec,
-    // does not count.
-    let mut seen = None;
-    loop {
-        let agent = agent_pid(&client.processes(rex_session, block)?, shell, rawr);
-        if agent.is_some() && agent == seen {
-            return Ok(Typed::Resumed);
-        }
-        seen = agent;
-        if Instant::now() >= until {
-            bail!(
-                "rawr typed the resume into pane {block}, and the agent did not start there within {} seconds; input may be left in the pane",
-                START.as_secs()
-            );
-        }
-        thread::sleep(LOOK);
+    Ok(Typed::Sent)
+}
+
+/// Where `rawr resume --exec` leaves its pid for `session`, under the
+/// state folder `state`, right before it becomes the agent.
+pub(crate) fn marker_path(state: &Path, session: &SessionId) -> PathBuf {
+    state.join("resume").join(format!("{session}.pid"))
+}
+
+/// Writes this process's pid to `marker` through a temporary file, so a
+/// reader never sees a partial one.
+fn write_marker(marker: &Path) -> Result<()> {
+    let dir = marker.parent().context("the marker has no folder")?;
+    fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
+    let name = marker.file_name().context("the marker has no name")?;
+    let mut temporary = OsString::from(".");
+    temporary.push(name);
+    temporary.push(".tmp");
+    let temporary = dir.join(temporary);
+    fs::write(&temporary, process::id().to_string())
+        .with_context(|| format!("write {}", temporary.display()))?;
+    fs::rename(&temporary, marker).with_context(|| format!("replace {}", marker.display()))
+}
+
+/// The pid in `marker`, or `None` when there is no marker yet.
+fn read_marker(marker: &Path) -> Result<Option<u32>> {
+    match fs::read_to_string(marker) {
+        Ok(text) => text
+            .trim()
+            .parse()
+            .map(Some)
+            .with_context(|| format!("{} holds no pid", marker.display())),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("read {}", marker.display())),
     }
 }
 
-/// The pid of the foreground when it is a child of the pane's own shell
-/// `shell` whose executable is no longer the rawr binary at `rawr`: the
-/// `--exec` process has become the agent, such as `claude` or `node`. A
-/// failed exec ends that process and gives the shell back, which this never
-/// accepts.
+/// Removes `marker` if it is there.
+fn remove_marker(marker: &Path) -> Result<()> {
+    match fs::remove_file(marker) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error).with_context(|| format!("remove {}", marker.display())),
+    }
+}
+
+/// Whether the agent took the pane: `rawr resume --exec` left its pid in
+/// the marker after every check passed, that pid is in the foreground, and
+/// its executable is no longer the rawr binary at `rawr`, so the exec is
+/// done. Exec keeps the pid, so a shim, `node` or a wrapper passes. The
+/// shell's fork before its exec has no marker, and a refused `--exec`
+/// writes none.
 ///
-/// `ancestors` lists the nearest first, so its first entry is the
-/// foreground's parent. Rex reports `path` with symlinks resolved, so
-/// `rawr` is the canonical path of the running binary. On Linux, a binary
-/// replaced while rawr runs resolves to a `(deleted)` path, which would let
-/// rawr itself pass here; that window is an upgrade during one resume.
-pub(crate) fn agent_pid(processes: &Processes, shell: u32, rawr: &Path) -> Option<u32> {
-    let foreground = processes.foreground.as_ref()?;
-    let parent = processes.ancestors.as_deref().and_then(<[_]>::first)?;
-    let path = foreground.path.as_deref()?;
-    (parent.pid == shell && Path::new(path) != rawr).then_some(foreground.pid)
+/// Rex reports `path` with symlinks resolved, so `rawr` is the canonical
+/// path of the running binary.
+pub(crate) fn confirmed(marker: Option<u32>, processes: &Processes, rawr: &Path) -> bool {
+    let (Some(pid), Some(foreground)) = (marker, processes.foreground.as_ref()) else {
+        return false;
+    };
+    foreground.pid == pid
+        && foreground
+            .path
+            .as_deref()
+            .is_some_and(|path| Path::new(path) != rawr)
+}
+
+/// Waits up to [`START`] for the agent to take `block` (see [`confirmed`]),
+/// then removes the marker, whether or not it came.
+///
+/// # Errors
+///
+/// Fails when the Rex server refuses a call, the marker cannot be read, or
+/// the agent did not take the pane by the deadline: `--exec` refused, never
+/// ran, or its exec failed.
+pub(crate) fn wait_for_agent(
+    client: &mut Client,
+    rex_session: &str,
+    block: &str,
+    marker: &Path,
+    rawr: &Path,
+) -> Result<()> {
+    let until = Instant::now() + START;
+    let outcome = loop {
+        let pid = match read_marker(marker) {
+            Ok(pid) => pid,
+            Err(error) => break Err(error),
+        };
+        let processes = match client.processes(rex_session, block) {
+            Ok(processes) => processes,
+            Err(error) => break Err(error),
+        };
+        if confirmed(pid, &processes, rawr) {
+            break Ok(());
+        }
+        if Instant::now() >= until {
+            break Err(anyhow!(
+                "rawr typed the resume into pane {block}, and the agent did not start there within {} seconds; input may be left in the pane",
+                START.as_secs()
+            ));
+        }
+        thread::sleep(LOOK);
+    };
+    remove_marker(marker)?;
+    outcome
 }
 
 /// Opens a tab in `rex_session` that runs `claude --resume <session>` in
