@@ -151,8 +151,9 @@ pub(crate) struct Recorded {
 /// 1. The newest index entry whose transcript file exists, with that entry's
 ///    folder and block.
 /// 2. Else the transcript under `projects` that is named for the session, with
-///    the newest entry's folder and block when an index recorded the session,
-///    and the folder the transcript names and no block when none did.
+///    the folder the transcript names and the newest entry's block when an
+///    index recorded the session, and no block when none did. A transcript that
+///    names no folder takes the newest entry's folder.
 /// 3. Else the newest entry, though its transcript is missing, so a command
 ///    that needs only the block, such as `rawr go`, still finds it.
 ///
@@ -199,19 +200,20 @@ pub(crate) fn locate(state: &Path, claude: &Path, session: &SessionId) -> Result
             )
         });
     };
-    if let Some(newest) = newest {
-        return Ok(Recorded {
+    let folder = session::transcript_cwd(&transcript.path).map(PathBuf::from);
+    match newest {
+        Some(newest) => Ok(Recorded {
+            cwd: folder.unwrap_or(newest.cwd),
             transcript: transcript.path.clone(),
-            ..newest
-        });
+            block: newest.block,
+        }),
+        None => Ok(Recorded {
+            cwd: folder
+                .with_context(|| format!("{} names no folder", transcript.path.display()))?,
+            transcript: transcript.path.clone(),
+            block: None,
+        }),
     }
-    let cwd = session::transcript_cwd(&transcript.path)
-        .with_context(|| format!("{} names no folder", transcript.path.display()))?;
-    Ok(Recorded {
-        cwd: PathBuf::from(cwd),
-        transcript: transcript.path.clone(),
-        block: None,
-    })
 }
 
 /// Refuses `session` when a running Claude process has it open, naming the

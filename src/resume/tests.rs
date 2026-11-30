@@ -254,14 +254,15 @@ fn the_newest_entry_whose_transcript_exists_wins() {
 }
 
 #[test]
-fn no_entry_with_a_transcript_falls_back_to_the_catalog_and_keeps_the_newest_block_and_folder() {
+fn no_entry_with_a_transcript_takes_the_catalog_folder_and_the_newest_block() {
     let claude = data("claude");
     let found = locate(&data("locate/none-exist"), &claude, &SHOP.parse().unwrap()).unwrap();
     assert_eq!(
         found.block,
         Some(block("0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f21"))
     );
-    assert_eq!(found.cwd, PathBuf::from("/work/elsewhere"));
+    // The entry names /work/elsewhere; the catalog transcript names /work/shop.
+    assert_eq!(found.cwd, PathBuf::from("/work/shop"));
     assert_eq!(
         found.transcript,
         claude.join("projects/-work-shop/5e2a7c10-93b4-4d68-a1f5-7c0e4b9d3a21.jsonl")
