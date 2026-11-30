@@ -5,6 +5,7 @@ use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, PoisonError};
@@ -15,6 +16,7 @@ use anyhow::{Context, Result, bail};
 
 use super::{Build, FromDaemon, Here, ToDaemon, folder, socket};
 use crate::app::state::Carry;
+use crate::session::Agent;
 
 /// How long a client waits for a daemon it started to say `ready`.
 const READY: Duration = Duration::from_secs(5);
@@ -162,11 +164,63 @@ fn write(stream: &mut UnixStream, request: &ToDaemon) -> Result<()> {
     stream.write_all(&line).context("send a request")
 }
 
+/// Asks the running daemon to make the rawr window that runs in the pane
+/// `block` replace itself with `claude --resume` for `agent`, after it
+/// writes its pid to `marker`. Answers whether a window took the request.
+///
+/// It starts no daemon: with none running there is no window, and it answers
+/// `false`, as it does for a daemon that runs another binary, which no window
+/// of this one is connected to.
+///
+/// # Errors
+///
+/// Fails when the daemon's answer does not come.
+pub(crate) fn exec_in(block: &str, agent: &Agent, marker: &Path) -> Result<bool> {
+    exec_in_at(&socket()?, &Build::current()?, block, agent, marker)
+}
+
+fn exec_in_at(
+    path: &Path,
+    build: &Build,
+    block: &str,
+    agent: &Agent,
+    marker: &Path,
+) -> Result<bool> {
+    let Ok(stream) = UnixStream::connect(path) else {
+        return Ok(false);
+    };
+    // The asker is no window: its hello names no pane, so the daemon never
+    // picks it as the window of one.
+    let Hello::Welcome(Welcomed { mut stream, .. }) = hello(stream, build, None, None)? else {
+        return Ok(false);
+    };
+    write(
+        &mut stream,
+        &ToDaemon::ExecIn {
+            block: block.to_owned(),
+            agent: agent.clone(),
+            marker: marker.to_path_buf(),
+        },
+    )?;
+    stream
+        .set_read_timeout(Some(READY))
+        .context("time the answer")?;
+    // The panes and the link come first; only `execed` answers.
+    for line in BufReader::new(stream).lines() {
+        let line = line.context("read the answer of the rawr daemon")?;
+        if let Ok(FromDaemon::Execed { sent }) = serde_json::from_str(&line) {
+            return Ok(sent);
+        }
+    }
+    bail!("the rawr daemon closed the connection before it answered")
+}
+
 /// A welcomed connection: to the running daemon, or to one this starts.
 fn connect(build: &Build, view: Option<u64>) -> Result<Welcomed> {
     let path = socket()?;
+    let here = Here::current();
     if let Ok(stream) = UnixStream::connect(&path) {
-        match hello(stream, build, view)? {
+        match hello(stream, build, view, here.clone())? {
             Hello::Welcome(welcomed) => return Ok(welcomed),
             Hello::Refused(mut stream, theirs) => {
                 // A daemon newer than this window stays: this window is the
@@ -195,13 +249,13 @@ fn connect(build: &Build, view: Option<u64>) -> Result<Welcomed> {
     lock.lock().context("wait for start.lock")?;
     // Another window may have started one while this one waited.
     if let Ok(stream) = UnixStream::connect(&path)
-        && let Hello::Welcome(welcomed) = hello(stream, build, view)?
+        && let Hello::Welcome(welcomed) = hello(stream, build, view, here.clone())?
     {
         return Ok(welcomed);
     }
     spawn()?;
     let stream = UnixStream::connect(&path).context("connect to the rawr daemon")?;
-    match hello(stream, build, view)? {
+    match hello(stream, build, view, here)? {
         Hello::Welcome(welcomed) => Ok(welcomed),
         Hello::Refused(..) => bail!("the rawr daemon it started runs another binary"),
     }
@@ -219,13 +273,18 @@ enum Hello {
     Refused(UnixStream, Build),
 }
 
-fn hello(mut stream: UnixStream, build: &Build, view: Option<u64>) -> Result<Hello> {
+fn hello(
+    mut stream: UnixStream,
+    build: &Build,
+    view: Option<u64>,
+    here: Option<Here>,
+) -> Result<Hello> {
     write(
         &mut stream,
         &ToDaemon::Hello {
             build: build.clone(),
             view,
-            here: Here::current(),
+            here,
         },
     )?;
     stream
@@ -256,6 +315,7 @@ fn hello(mut stream: UnixStream, build: &Build, view: Option<u64>) -> Result<Hel
         | FromDaemon::Notice { .. }
         | FromDaemon::Panes { .. }
         | FromDaemon::Link { .. }
+        | FromDaemon::Execed { .. }
         | FromDaemon::Facts { .. }
         | FromDaemon::Page { .. }
         | FromDaemon::Around { .. }
@@ -285,5 +345,148 @@ fn spawn() -> Result<()> {
         Ok(line) if line.trim() == "ready" => Ok(()),
         Ok(_) => bail!("the rawr daemon stopped before it was ready"),
         Err(_) => bail!("the rawr daemon was not ready within 5 seconds"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::net::UnixListener;
+    use std::path::PathBuf;
+    use std::process;
+
+    use super::*;
+    use crate::daemon::Reach;
+
+    const SESSION: &str = "0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10";
+    const PANE: &str = "block:01a1d2ce-9e06-715b-a2fb-e1fcb3c7f67e";
+
+    fn agent() -> Agent {
+        Agent {
+            session_id: SESSION.to_owned(),
+            cwd: "/work/shop".to_owned(),
+            title: "Fix the cart".to_owned(),
+            idle: None,
+            transcript: PathBuf::from("/work/t.jsonl"),
+        }
+    }
+
+    fn marker() -> PathBuf {
+        PathBuf::from("/state/resume/marker.pid")
+    }
+
+    /// A daemon on a socket in a folder of its own that answers each request
+    /// it reads with the next group of `replies`, and returns the requests.
+    fn fake_daemon(
+        name: &str,
+        replies: Vec<Vec<FromDaemon>>,
+    ) -> (PathBuf, thread::JoinHandle<Vec<ToDaemon>>) {
+        let dir = env::temp_dir().join(format!("rawr-link-{name}-{}", process::id()));
+        fs::create_dir_all(&dir).expect("a folder for the socket");
+        let path = dir.join("d.sock");
+        let listener = UnixListener::bind(&path).expect("a socket");
+        let handle = thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("a client");
+            let mut writer = stream.try_clone().expect("a second handle");
+            let mut lines = BufReader::new(stream);
+            let mut seen = Vec::new();
+            for group in replies {
+                let mut line = String::new();
+                lines.read_line(&mut line).expect("a request");
+                seen.push(serde_json::from_str(&line).expect("a request in JSON"));
+                for reply in group {
+                    write_line(&mut writer, &reply);
+                }
+            }
+            seen
+        });
+        (path, handle)
+    }
+
+    fn write_line(stream: &mut UnixStream, message: &FromDaemon) {
+        let mut line = serde_json::to_vec(message).expect("a message in JSON");
+        line.push(b'\n');
+        stream
+            .write_all(&line)
+            .expect("the client takes the message");
+    }
+
+    fn welcome() -> FromDaemon {
+        FromDaemon::Welcome {
+            build: Build::current().expect("the test binary has a build"),
+            view: 1,
+            carry: None,
+        }
+    }
+
+    #[test]
+    fn the_asker_names_no_pane_and_waits_past_the_panes_for_the_answer() {
+        let (path, daemon) = fake_daemon(
+            "answer",
+            vec![
+                vec![welcome()],
+                vec![
+                    FromDaemon::Panes { panes: Vec::new() },
+                    FromDaemon::Link {
+                        state: Reach::Live,
+                        reason: None,
+                    },
+                    FromDaemon::Execed { sent: true },
+                ],
+            ],
+        );
+        let build = Build::current().expect("the test binary has a build");
+        let sent = exec_in_at(&path, &build, PANE, &agent(), &marker()).expect("an answer");
+        let seen = daemon.join().expect("the fake daemon ends");
+        fs::remove_dir_all(path.parent().expect("a folder")).expect("remove the folder");
+        assert!(sent);
+        let [
+            ToDaemon::Hello { here: None, .. },
+            ToDaemon::ExecIn {
+                block,
+                agent: asked,
+                marker: left,
+            },
+        ] = &seen[..]
+        else {
+            panic!("the daemon read a hello with no pane, then the request: {seen:?}");
+        };
+        assert_eq!((block.as_str(), asked, left), (PANE, &agent(), &marker()));
+    }
+
+    #[test]
+    fn a_daemon_that_says_no_window_runs_there_answers_false() {
+        let (path, daemon) = fake_daemon(
+            "none",
+            vec![vec![welcome()], vec![FromDaemon::Execed { sent: false }]],
+        );
+        let build = Build::current().expect("the test binary has a build");
+        let sent = exec_in_at(&path, &build, PANE, &agent(), &marker()).expect("an answer");
+        daemon.join().expect("the fake daemon ends");
+        fs::remove_dir_all(path.parent().expect("a folder")).expect("remove the folder");
+        assert!(!sent);
+    }
+
+    #[test]
+    fn no_daemon_means_no_window_and_none_is_started() {
+        let path = env::temp_dir().join(format!("rawr-link-gone-{}.sock", process::id()));
+        let build = Build::current().expect("the test binary has a build");
+        let sent = exec_in_at(&path, &build, PANE, &agent(), &marker()).expect("an answer");
+        assert!(!sent);
+        assert!(!path.exists(), "nothing started a daemon");
+    }
+
+    #[test]
+    fn a_daemon_that_runs_another_binary_has_no_window_of_this_one() {
+        let other = Build {
+            path: PathBuf::from("/opt/other/bin/rawr"),
+            size: 1,
+            modified: None,
+        };
+        let (path, daemon) = fake_daemon("other", vec![vec![FromDaemon::Refused { build: other }]]);
+        let build = Build::current().expect("the test binary has a build");
+        let sent = exec_in_at(&path, &build, PANE, &agent(), &marker()).expect("an answer");
+        daemon.join().expect("the fake daemon ends");
+        fs::remove_dir_all(path.parent().expect("a folder")).expect("remove the folder");
+        assert!(!sent);
     }
 }

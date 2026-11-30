@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{process, thread};
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Error, Result, anyhow, bail};
 use rustix::process::setsid;
 
 use super::{Build, FromDaemon, Here, Reach, ToDaemon, actions, folder, socket};
@@ -22,6 +22,7 @@ use crate::app::facts::{self, EntryId, List, Reading, Way};
 use crate::app::feed::{self, Pane, Update};
 use crate::app::state::Carry;
 use crate::catalog::{self, Found};
+use crate::resume::{self, Asked, Focus, Resumed, SessionId};
 use crate::session::{self, Agent};
 
 /// How many messages wait for one client before the daemon drops it.
@@ -69,11 +70,13 @@ struct State {
     going: HashSet<u64>,
 }
 
-/// One connected window: the queue its writer drains, and its socket, which
-/// the daemon shuts to make the window reconnect.
+/// One connected window: the queue its writer drains, its socket, which the
+/// daemon shuts to make the window reconnect, and the pane it runs in, when
+/// it runs in one.
 struct Client {
     send: SyncSender<FromDaemon>,
     socket: UnixStream,
+    here: Option<Here>,
 }
 
 impl State {
@@ -107,6 +110,24 @@ impl State {
         let id = self.next;
         self.next = self.next.saturating_add(1);
         (id, kept.unwrap_or(id))
+    }
+
+    /// Tells the newest window that runs in the pane `block` to become
+    /// `agent`, and returns whether there was one to tell.
+    fn exec_in(&self, block: &str, agent: Agent, marker: PathBuf) -> bool {
+        self.clients
+            .iter()
+            .filter(|(_, client)| client.here.as_ref().is_some_and(|here| here.block == block))
+            .max_by_key(|(id, _)| **id)
+            .is_some_and(|(_, client)| {
+                client
+                    .send
+                    .try_send(FromDaemon::Exec {
+                        agent,
+                        marker: Some(marker),
+                    })
+                    .is_ok()
+            })
     }
 }
 
@@ -348,6 +369,7 @@ fn serve(hub: &Arc<Hub>, stream: UnixStream, socket: &Path) {
             Client {
                 send: send.clone(),
                 socket: closer,
+                here: here.clone(),
             },
         );
         (id, view)
@@ -490,25 +512,28 @@ fn serve(hub: &Arc<Hub>, stream: UnixStream, socket: &Path) {
                     }
                 });
             }
-            ToDaemon::Resume { agent, session } => {
+            ToDaemon::Resume { agent } => {
                 let (send, here) = (send.clone(), here.clone());
                 thread::spawn(move || {
                     let floating = here
                         .as_ref()
                         .is_some_and(|here| actions::floats(here).unwrap_or(false));
-                    match here {
-                        Some(here) if floating => {
-                            if let Err(error) =
-                                actions::resume_in_tab(&here, &agent, session.as_deref())
-                            {
-                                notice(&send, &error);
-                            }
-                        }
-                        _ => {
-                            let _ = send.try_send(FromDaemon::Exec { agent });
-                        }
+                    if let Some(answer) = resume_answer(floating, agent, resume::run) {
+                        let _ = send.try_send(answer);
                     }
                 });
+            }
+            ToDaemon::ExecIn {
+                block,
+                agent,
+                marker,
+            } => {
+                let took = hub
+                    .state
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .exec_in(&block, agent, marker);
+                let _ = send.try_send(FromDaemon::Execed { sent: took });
             }
             ToDaemon::Shutdown => shut_down(socket),
         }
@@ -521,6 +546,32 @@ fn serve(hub: &Arc<Hub>, stream: UnixStream, socket: &Path) {
         hold(&hub.facts).clear();
         *hold(&hub.catalog) = None;
     }
+}
+
+/// What a window hears after it asked to resume `agent`. A floating window
+/// has no pane of its own to take the session, so `run` resumes it in the
+/// pane that recorded it, else a new tab shown, and the window hears only of a
+/// failure. A tiled window becomes the agent itself.
+fn resume_answer(
+    floating: bool,
+    agent: Agent,
+    run: impl FnOnce(&SessionId, &Asked, Focus) -> Result<Resumed>,
+) -> Option<FromDaemon> {
+    if !floating {
+        return Some(FromDaemon::Exec {
+            agent,
+            marker: None,
+        });
+    }
+    agent
+        .session_id
+        .parse::<SessionId>()
+        .map_err(Error::from)
+        .and_then(|session| run(&session, &Asked::Recorded, Focus::Show))
+        .err()
+        .map(|error| FromDaemon::Notice {
+            text: format!("{error:#}"),
+        })
 }
 
 fn read(lines: &mut BufReader<UnixStream>, line: &mut String) -> Result<ToDaemon> {
@@ -816,6 +867,188 @@ mod tests {
 
     use super::*;
     use crate::app::state::App;
+    use crate::resume::Place;
+
+    const SESSION: &str = "0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10";
+    const REX_SESSION: &str = "session:0190a000-0000-7000-8000-00000000000a";
+    const PANE: &str = "block:01a1d2ce-9e06-715b-a2fb-e1fcb3c7f67e";
+    const OTHER_PANE: &str = "block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f08";
+
+    fn agent() -> Agent {
+        Agent {
+            session_id: SESSION.to_owned(),
+            cwd: "/work/shop".to_owned(),
+            title: "Fix the cart".to_owned(),
+            idle: None,
+            transcript: PathBuf::from("/work/t.jsonl"),
+        }
+    }
+
+    fn hub() -> Arc<Hub> {
+        Arc::new(Hub {
+            build: Build::current().expect("the test binary has a build"),
+            state: Mutex::new(State::new()),
+            facts: Mutex::new(HashMap::new()),
+            catalog: Mutex::new(None),
+        })
+    }
+
+    /// A client of `hub` over a socket pair, which has sent its hello for
+    /// `here` and read the welcome.
+    fn connect(hub: &Arc<Hub>, here: Option<&str>) -> (UnixStream, BufReader<UnixStream>) {
+        let (ours, theirs) = UnixStream::pair().expect("a socket pair");
+        let hub = Arc::clone(hub);
+        let socket = env::temp_dir().join(format!("rawr-serve-{}.sock", process::id()));
+        thread::spawn(move || serve(&hub, theirs, &socket));
+        ours.set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("a read timeout");
+        let mut lines = BufReader::new(ours.try_clone().expect("a second handle"));
+        let mut writer = ours.try_clone().expect("a third handle");
+        send_request(
+            &mut writer,
+            &ToDaemon::Hello {
+                build: Build::current().expect("the test binary has a build"),
+                view: None,
+                here: here.map(|block| Here {
+                    session: REX_SESSION.to_owned(),
+                    block: block.to_owned(),
+                }),
+            },
+        );
+        next_message(&mut lines, |message| {
+            matches!(message, FromDaemon::Welcome { .. })
+        });
+        (writer, lines)
+    }
+
+    fn send_request(stream: &mut UnixStream, request: &ToDaemon) {
+        let mut line = serde_json::to_vec(request).expect("a request in JSON");
+        line.push(b'\n');
+        stream
+            .write_all(&line)
+            .expect("the daemon takes the request");
+    }
+
+    /// The next message that `wanted` accepts, skipping the panes and the link
+    /// the daemon sends first.
+    fn next_message(
+        lines: &mut BufReader<UnixStream>,
+        wanted: impl Fn(&FromDaemon) -> bool,
+    ) -> FromDaemon {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            assert_ne!(
+                lines.read_line(&mut line).expect("the daemon answers"),
+                0,
+                "the daemon closed the connection"
+            );
+            let message: FromDaemon = serde_json::from_str(&line).expect("a message in JSON");
+            if wanted(&message) {
+                return message;
+            }
+        }
+    }
+
+    fn exec_in(block: &str) -> ToDaemon {
+        ToDaemon::ExecIn {
+            block: block.to_owned(),
+            agent: agent(),
+            marker: PathBuf::from("/state/resume/marker.pid"),
+        }
+    }
+
+    #[test]
+    fn the_newest_window_in_a_pane_is_told_to_exec_and_the_asker_hears_whether_one_was() {
+        let hub = hub();
+        let (_older, mut older_lines) = connect(&hub, Some(PANE));
+        let (_newer, mut newer_lines) = connect(&hub, Some(PANE));
+        let (_elsewhere, _elsewhere_lines) = connect(&hub, Some(OTHER_PANE));
+        let (mut asker, mut answers) = connect(&hub, None);
+
+        send_request(&mut asker, &exec_in(PANE));
+        let answer = next_message(&mut answers, |message| {
+            matches!(message, FromDaemon::Execed { .. })
+        });
+        assert!(
+            matches!(answer, FromDaemon::Execed { sent: true }),
+            "{answer:?}"
+        );
+        let FromDaemon::Exec {
+            agent: told,
+            marker,
+        } = next_message(&mut newer_lines, |message| {
+            matches!(message, FromDaemon::Exec { .. })
+        })
+        else {
+            panic!("the newer window is told to exec");
+        };
+        assert_eq!(told, agent());
+        assert_eq!(marker, Some(PathBuf::from("/state/resume/marker.pid")));
+        // The older window in the same pane is not told.
+        older_lines
+            .get_ref()
+            .set_read_timeout(Some(Duration::from_millis(200)))
+            .expect("a read timeout");
+        let mut line = String::new();
+        while older_lines.read_line(&mut line).is_ok_and(|read| read > 0) {
+            let message: FromDaemon = serde_json::from_str(&line).expect("a message in JSON");
+            assert!(!matches!(message, FromDaemon::Exec { .. }), "{message:?}");
+            line.clear();
+        }
+
+        // A pane no window runs in.
+        send_request(
+            &mut asker,
+            &exec_in("block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f09"),
+        );
+        let answer = next_message(&mut answers, |message| {
+            matches!(message, FromDaemon::Execed { .. })
+        });
+        assert!(
+            matches!(answer, FromDaemon::Execed { sent: false }),
+            "{answer:?}"
+        );
+    }
+
+    #[test]
+    fn a_floating_window_resumes_in_its_recorded_pane_and_a_tiled_one_becomes_the_agent() {
+        let mut calls = Vec::new();
+        let answer = resume_answer(true, agent(), |session, asked, focus| {
+            calls.push((session.to_string(), asked.clone(), focus));
+            Ok(Resumed {
+                session: session.to_string(),
+                rex_session: REX_SESSION.to_owned(),
+                block: PANE.to_owned(),
+                into: Place::Pane,
+            })
+        });
+        assert!(answer.is_none(), "{answer:?}");
+        assert_eq!(
+            calls,
+            [(SESSION.to_owned(), Asked::Recorded, Focus::Show)],
+            "the daemon runs resume::run for the recorded pane and shows a new tab"
+        );
+
+        let answer = resume_answer(true, agent(), |_, _, _| {
+            bail!("no Rex session can take a tab")
+        });
+        let Some(FromDaemon::Notice { text }) = answer else {
+            panic!("a failure reaches the window as a notice: {answer:?}");
+        };
+        assert_eq!(text, "no Rex session can take a tab");
+
+        let mut run = false;
+        let answer = resume_answer(false, agent(), |_, _, _| {
+            run = true;
+            bail!("a tiled window resumes in place")
+        });
+        assert!(!run);
+        assert!(
+            matches!(answer, Some(FromDaemon::Exec { marker: None, .. })),
+            "{answer:?}"
+        );
+    }
 
     #[test]
     fn a_full_queue_drops_the_client_and_closes_its_socket() {
@@ -830,7 +1063,14 @@ mod tests {
         window
             .set_read_timeout(Some(Duration::from_secs(5)))
             .expect("a read timeout");
-        state.clients.insert(7, Client { send, socket });
+        state.clients.insert(
+            7,
+            Client {
+                send,
+                socket,
+                here: None,
+            },
+        );
         broadcast(
             &mut state,
             &FromDaemon::Notice {

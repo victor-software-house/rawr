@@ -4,8 +4,8 @@ local actions = {
   {
     path = { "resume" },
     name = "rawr_resume",
-    title = "Resume a Claude session by its ID, with no terminal: in the pane that recorded it when its shell waits at its prompt, else in a new tab",
-    description = "Resume a Claude session by its ID, with no terminal: in the pane that recorded it when its shell waits at its prompt, else in a new tab.\n\nThe pane gets the command only while its own shell is in the foreground; a pane that runs a program is never typed into. A new tab takes no focus unless `--show` asks for it. A session that a running Claude has open is refused. Without a session, in a terminal, it opens this pane's stand-in, as `rawr --startup` does. With `--all`, it resumes the newest session of every pane that has one, each in its own pane, and opens no tab.",
+    title = "Resume a Claude session by its ID, with no terminal: in the pane that recorded it, else in a new tab",
+    description = "Resume a Claude session by its ID, with no terminal: in the pane that recorded it, else in a new tab.\n\nThe pane takes the resume when its own shell is in the foreground, where rawr types the command, or when a rawr window runs in it, such as a stand-in, which replaces itself with `claude --resume`. A pane that runs another program is never typed into. A new tab takes no focus unless `--show` asks for it. A session that a running Claude has open is refused. Without a session, in a terminal, it opens this pane's stand-in, as `rawr --startup` does. With `--all`, it resumes the newest session of every pane that has one, each in its own pane, and opens no tab.",
     args = { session = "string?", pane = "string?", tab = "boolean?", show = "boolean?", all = "boolean?" },
   },
   {

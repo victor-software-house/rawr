@@ -9,6 +9,9 @@ use crate::rex::fake::FakeServer;
 const HANDSHAKE: &str = include_str!("../../testdata/rex/handshake.jsonl");
 const PANE: &str = include_str!("../../testdata/rex/resume-pane.jsonl");
 const CHANGED: &str = include_str!("../../testdata/rex/resume-changed.jsonl");
+const WINDOW: &str = include_str!("../../testdata/rex/resume-window.jsonl");
+const OTHER_PROGRAM: &str = include_str!("../../testdata/rex/resume-other-program.jsonl");
+const PLACE_SHELL: &str = include_str!("../../testdata/rex/resume-place-shell.jsonl");
 
 const SESSION: &str = "0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10";
 const REX_SESSION: &str = "session:0190a000-0000-7000-8000-00000000000a";
@@ -28,6 +31,21 @@ fn processes(name: &str) -> Processes {
         env!("CARGO_MANIFEST_DIR")
     );
     serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn home() -> Session {
+    Session {
+        id: REX_SESSION.to_owned(),
+        label: "work".to_owned(),
+    }
+}
+
+fn recorded(cwd: &Path) -> Recorded {
+    Recorded {
+        cwd: cwd.to_path_buf(),
+        transcript: cwd.join("t.jsonl"),
+        block: Some(block(BLOCK)),
+    }
 }
 
 /// An empty folder of its own.
@@ -218,7 +236,7 @@ fn a_shell_at_its_prompt_gets_the_line_and_return_and_the_agent_starts() {
     fs::create_dir_all(marker.parent().unwrap()).unwrap();
     fs::write(&marker, "41600").unwrap();
     let rawr = Path::new("/opt/rawr/bin/rawr");
-    wait_for_agent(&mut client, REX_SESSION, BLOCK, &marker, rawr).unwrap();
+    wait_for_agent(&mut client, REX_SESSION, BLOCK, &marker, rawr, Via::Typed).unwrap();
     assert!(!marker.exists(), "the marker is removed after it is read");
     drop(client);
     server.finish();
@@ -285,6 +303,102 @@ fn a_binary_path_rawr_cannot_paste_is_refused_before_anything_is_typed() {
     server.finish();
     fs::remove_dir_all(&state).unwrap();
     assert!(matches!(tried.unwrap(), Tried::Refused(_)));
+}
+
+#[test]
+fn a_pane_that_shows_a_rawr_window_is_resumed_by_that_window_and_opens_no_tab() {
+    let server = FakeServer::start("resume-window", &[HANDSHAKE, WINDOW]);
+    let mut client = Client::connect(&server.endpoint).unwrap();
+    let state = folder("window");
+    let cwd = folder("window-cwd");
+    let rawr = Path::new("/opt/rawr/bin/rawr");
+    let marker = marker_path(&state, &session(), &block(BLOCK));
+    let mut asked = Vec::new();
+    let tried = try_place(
+        &mut client,
+        (&home(), &block(BLOCK)),
+        (&session(), &recorded(&cwd)),
+        &state,
+        (rawr, rawr),
+        |agent, at| {
+            asked.push((agent.clone(), at.to_path_buf()));
+            // The window leaves its pid before it replaces itself.
+            fs::create_dir_all(at.parent().unwrap())?;
+            fs::write(at, "41600")?;
+            Ok(true)
+        },
+    );
+    drop(client);
+    server.finish();
+    let marker_left = marker.exists();
+    fs::remove_dir_all(&state).unwrap();
+    fs::remove_dir_all(&cwd).unwrap();
+    assert_eq!(
+        tried.unwrap(),
+        Tried::Resumed(Resumed {
+            session: SESSION.to_owned(),
+            rex_session: REX_SESSION.to_owned(),
+            block: BLOCK.to_owned(),
+            into: Place::Pane,
+        })
+    );
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].0.session_id, SESSION);
+    assert_eq!(asked[0].0.cwd, cwd.to_str().unwrap());
+    assert_eq!(asked[0].1, marker);
+    assert!(!marker_left, "the marker is removed after it is read");
+}
+
+#[test]
+fn a_pane_that_runs_another_program_is_refused_when_no_window_runs_in_it() {
+    let server = FakeServer::start("resume-other-program", &[HANDSHAKE, OTHER_PROGRAM]);
+    let mut client = Client::connect(&server.endpoint).unwrap();
+    let state = folder("other-program");
+    let cwd = folder("other-program-cwd");
+    let rawr = Path::new("/opt/rawr/bin/rawr");
+    let tried = try_place(
+        &mut client,
+        (&home(), &block(BLOCK)),
+        (&session(), &recorded(&cwd)),
+        &state,
+        (rawr, rawr),
+        |_, _| Ok(false),
+    );
+    drop(client);
+    server.finish();
+    fs::remove_dir_all(&state).unwrap();
+    fs::remove_dir_all(&cwd).unwrap();
+    assert_eq!(
+        tried.unwrap(),
+        Tried::Refused("the pane runs a program that is neither its own shell nor a rawr window")
+    );
+}
+
+#[test]
+fn a_shell_at_its_prompt_is_typed_into_and_no_window_is_asked() {
+    let server = FakeServer::start("resume-place-shell", &[HANDSHAKE, PLACE_SHELL]);
+    let mut client = Client::connect(&server.endpoint).unwrap();
+    let state = folder("place-shell");
+    let cwd = folder("place-shell-cwd");
+    let rawr = Path::new("/opt/rawr/bin/rawr");
+    let tried = try_place(
+        &mut client,
+        (&home(), &block(BLOCK)),
+        (&session(), &recorded(&cwd)),
+        &state,
+        (rawr, rawr),
+        |_, _| bail!("no window is asked"),
+    );
+    drop(client);
+    server.finish();
+    fs::remove_dir_all(&state).unwrap();
+    fs::remove_dir_all(&cwd).unwrap();
+    // The shell leaves its prompt after the first key, as in the changed
+    // foreground above; the answer is the typing's, not a window's.
+    assert_eq!(
+        tried.unwrap(),
+        Tried::Refused("the pane's own shell left its prompt while rawr typed")
+    );
 }
 
 #[test]

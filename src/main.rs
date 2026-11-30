@@ -78,15 +78,17 @@ enum Command {
     /// these sessions.
     Status(StatusArgs),
     /// Resume a Claude session by its ID, with no terminal: in the pane that
-    /// recorded it when its shell waits at its prompt, else in a new tab.
+    /// recorded it, else in a new tab.
     ///
-    /// The pane gets the command only while its own shell is in the
-    /// foreground; a pane that runs a program is never typed into. A new tab
-    /// takes no focus unless `--show` asks for it. A session that a running
-    /// Claude has open is refused. Without a session, in a terminal, it opens
-    /// this pane's stand-in, as `rawr --startup` does. With `--all`, it
-    /// resumes the newest session of every pane that has one, each in its own
-    /// pane, and opens no tab.
+    /// The pane takes the resume when its own shell is in the foreground,
+    /// where rawr types the command, or when a rawr window runs in it, such
+    /// as a stand-in, which replaces itself with `claude --resume`. A pane
+    /// that runs another program is never typed into. A new tab takes no focus
+    /// unless `--show` asks for it. A session that a running Claude has open
+    /// is refused. Without a session, in a terminal, it opens this pane's
+    /// stand-in, as `rawr --startup` does. With `--all`, it resumes the newest
+    /// session of every pane that has one, each in its own pane, and opens no
+    /// tab.
     Resume(ResumeArgs),
     /// Add rawr's hook to another tool's settings.
     Setup {
@@ -115,8 +117,9 @@ struct ResumeArgs {
     placement: Placement,
     /// Resume the newest session of every pane that has one, each in its own
     /// pane and never in a tab. A pane is skipped when a running Claude has
-    /// its session open, its folder is gone, or its shell is not at its prompt;
-    /// the command fails when a resume fails.
+    /// its session open, its folder is gone, or it runs a program that is
+    /// neither its own shell nor a rawr window; the command fails when a resume
+    /// fails.
     #[arg(long, conflicts_with_all = ["session", "pane", "tab", "exec"])]
     all: bool,
     /// Change into the session's folder and become `claude --resume`: the
@@ -131,8 +134,8 @@ struct ResumeArgs {
 // comment on a flattened struct could replace the command's own help.
 #[derive(Debug, Args)]
 struct Placement {
-    /// Type the resume into this pane, by Rex block ID, instead of the one
-    /// that recorded the session.
+    /// Resume in this pane, by Rex block ID, instead of the one that recorded
+    /// the session.
     #[arg(long, value_name = "BLOCK", value_parser = BlockId::try_new, requires = "session")]
     pane: Option<BlockId>,
     /// Open a new tab, whatever pane recorded the session.

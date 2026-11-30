@@ -40,11 +40,11 @@ use terminal::{Pointer, Screen};
 
 use crate::app::facts::Way;
 use crate::app::history::{Ask, History, PAGE};
-use crate::catalog;
 use crate::config::{Config, Files, Opening};
 use crate::daemon::link::{self, Incoming};
 use crate::daemon::{FromDaemon, Reach, ToDaemon};
 use crate::session::Agent;
+use crate::{catalog, resume};
 
 /// How often the spinner turns while a pane works.
 const SPIN: Duration = Duration::from_millis(100);
@@ -385,10 +385,18 @@ pub(crate) fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
                                     app.add_results(hits, (read, total));
                                 }
                             }
-                            FromDaemon::Exec { agent } => return Ok(Some(agent)),
+                            FromDaemon::Exec { agent, marker } => {
+                                // A `rawr resume` waits for this pid to become
+                                // the agent; without the marker it would fail.
+                                match marker.map(|marker| resume::write_marker(&marker)) {
+                                    Some(Err(error)) => app.notice = Some(format!("{error:#}")),
+                                    Some(Ok(())) | None => return Ok(Some(agent)),
+                                }
+                            }
                             FromDaemon::Notice { text } => app.notice = Some(text),
                             FromDaemon::Hits { .. }
                             | FromDaemon::Welcome { .. }
+                            | FromDaemon::Execed { .. }
                             | FromDaemon::Refused { .. } => {}
                         }
                         Action::None
@@ -427,15 +435,10 @@ pub(crate) fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
                     }
                 }
                 Action::Resume(agent) => {
-                    // A floating window resumes in a tab of the pane's session;
-                    // the daemon decides, and answers `exec` for a tiled one.
-                    let session = match app.focus {
-                        state::Focus::Search => None,
-                        state::Focus::Panes | state::Focus::Sessions | state::Focus::Session => {
-                            app.selected().map(|pane| pane.session_id.clone())
-                        }
-                    };
-                    daemon.send(ToDaemon::Resume { agent, session });
+                    // A floating window resumes in the pane that recorded the
+                    // session; the daemon decides, and answers `exec` for a
+                    // tiled one.
+                    daemon.send(ToDaemon::Resume { agent });
                 }
                 Action::GoTo {
                     session_id,

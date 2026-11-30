@@ -12,6 +12,7 @@ The README describes the behaviour; this file holds the rules for changing it.
    Files under `resume/` in the same folder belong to `rawr resume`.
    `<session id>.lock` is the lock one `rawr resume` of a session holds until it returns; `rawr resume` creates it and never removes it.
    `<session id>.<block id>.pid` holds the pid of a `rawr resume --exec` about to become the agent: that `--exec` process writes it, and the `rawr resume` that typed the line reads and removes it.
+   A rawr window that the daemon tells to resume writes it the same way, and the `rawr resume` that asked for it reads and removes it.
 2. The index stays one file per live block.
    `record` deletes a file only after the Rex server has answered with its full block list; a failed or partial listing deletes nothing.
 3. Bare `rawr` and `rawr --startup` draw on the terminal through stderr and write nothing to stdout.
@@ -24,6 +25,8 @@ The README describes the behaviour; this file holds the rules for changing it.
    A resume asked for by session ID, from the command line or a Rex action, is the user's choice.
    So is `rawr resume --all`, asked for from the command line or a Rex action, which opens no tab.
    It types into a pane only while that pane's own shell is in the foreground, and it types only the path of the running binary, `resume --exec` and the checked session ID.
+   A pane that shows a rawr window, such as a stand-in, gets no typing: `rawr resume` asks the running daemon, which it never starts, to tell that window to replace itself with `claude --resume`.
+   Only a pane that runs another program, or is gone, gets a new tab, and `rawr resume --all` skips it.
 5. The repository is public.
    Examples, fixtures and docs use invented session titles, folders and IDs, never ones taken from a real machine.
 
