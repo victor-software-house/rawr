@@ -30,7 +30,7 @@ Without a session ID, in a terminal, it is the stand-in.
    The pane's own shell is a shell that runs no script and is the pane's first process, or whose only ancestor is that first process when it is no shell, such as `login`; a shell that runs a script, or that another program or shell started, is not.
    Right before each event, rawr reads the foreground process again and opens a new tab instead when it changed.
    It first clears the input line with Ctrl-E and Ctrl-U, so a half-typed line is not run with it.
-   Before it types, rawr removes any marker left for the session; `--exec`, once every check passes and right before its `exec`, writes its pid to `resume/<uuid>.pid` in rawr's state folder. After Return, rawr reads the marker and the foreground for up to 3 seconds and reports the pane once the foreground is the marked pid and its executable is no longer the rawr binary, since `exec` keeps the pid; a shim, `node` or a wrapper passes, while the shell's fork has no marker and a refused `--exec` writes none. It removes the marker either way; with no match by the deadline it fails, naming the pane and that input may be left in it.
+   Before it types, rawr removes any marker left for the session and pane; `--exec`, once every check passes and right before its `exec`, writes its pid to `resume/<uuid>.<block>.pid` in rawr's state folder, with the pane from `REX_BLOCK`, so resumes of one session into two panes keep apart. After Return, rawr reads the marker and the foreground for up to 3 seconds and reports the pane once the foreground is the marked pid and its executable is no longer the rawr binary, since `exec` keeps the pid; a shim, `node` or a wrapper passes, while the shell's fork has no marker and a refused `--exec` writes none. It removes the marker either way; with no match by the deadline it fails, naming the pane and that input may be left in it.
    The reads narrow the window between a check and an event but cannot close it, since `block.event` cannot depend on the foreground.
    The pasted line is `<exe> resume --exec <uuid>`: the absolute path of the running rawr binary and a UUID Clap already checked, so no folder or other value reaches the shell, and the pane runs the same binary that chose it.
    A binary path with a character outside letters, digits and `/._+-` opens a new tab instead.
@@ -43,6 +43,7 @@ Without a session ID, in a terminal, it is the stand-in.
 7. The command is `claude --resume <id>` in the session's folder; agent-launcher later makes it `rawr claude --resume <id>` with the recorded flags.
 
 Known limits of the pane path: Ctrl-E and Ctrl-U are emacs-mode keys, so a half-typed line can survive vi-mode editing; a shell waiting on a continuation line, or running a builtin such as `read`, still counts as at its prompt.
+Rex names no script for a shell that runs one, so a pane whose first process is `zsh script.sh` reads as the pane's own shell and can be typed into.
 
 Each `rawr status` row also names its session ID and block ID, so a caller finds what to resume without a terminal.
 

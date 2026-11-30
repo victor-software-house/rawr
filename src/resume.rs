@@ -259,8 +259,15 @@ pub(crate) fn exec(session: &SessionId) -> Result<Infallible> {
         "{} no longer exists",
         recorded.cwd.display()
     );
-    // The pane's `rawr resume` waits for this pid to become the agent.
-    write_marker(&marker_path(&state, session))?;
+    // The pane's `rawr resume` waits for this pid to become the agent. Rex
+    // sets REX_BLOCK in every pane; outside one, nothing waits.
+    if let Some(block) = env::var("REX_BLOCK")
+        .ok()
+        .map(|raw| BlockId::try_new(&raw))
+        .transpose()?
+    {
+        write_marker(&marker_path(&state, session, &block))?;
+    }
     session::resume(session.as_str(), &recorded.cwd)
 }
 
@@ -273,7 +280,6 @@ pub(crate) fn exec(session: &SessionId) -> Result<Infallible> {
 /// the agent did not take the pane rawr typed into.
 pub(crate) fn run(session: &SessionId, asked: &Asked, focus: Focus) -> Result<Resumed> {
     let state = index::state_dir()?;
-    let marker = marker_path(&state, session);
     let recorded = locate(&state, &session::claude_dir()?, session)?;
     refuse_live(session, &session::live_sessions()?, recorded.block.as_ref())?;
     ensure!(
@@ -291,6 +297,7 @@ pub(crate) fn run(session: &SessionId, asked: &Asked, focus: Focus) -> Result<Re
         // Rex reports executables with symlinks resolved.
         let rawr = fs::canonicalize(&exe).with_context(|| format!("resolve {}", exe.display()))?;
         if let Some(line) = command_line(&exe, session) {
+            let marker = marker_path(&state, session, block);
             remove_marker(&marker)?;
             if type_into(&mut client, &home.id, &block.rex_id(), &line)? == Typed::Sent {
                 wait_for_agent(&mut client, &home.id, &block.rex_id(), &marker, &rawr)?;
@@ -369,10 +376,14 @@ pub(crate) fn type_into(
     Ok(Typed::Sent)
 }
 
-/// Where `rawr resume --exec` leaves its pid for `session`, under the
-/// state folder `state`, right before it becomes the agent.
-pub(crate) fn marker_path(state: &Path, session: &SessionId) -> PathBuf {
-    state.join("resume").join(format!("{session}.pid"))
+/// Where `rawr resume --exec` in the pane `block` leaves its pid for
+/// `session`, under the state folder `state`, right before it becomes the
+/// agent. The pane is in the name, so resumes of one session into two
+/// panes do not share a marker.
+pub(crate) fn marker_path(state: &Path, session: &SessionId, block: &BlockId) -> PathBuf {
+    state
+        .join("resume")
+        .join(format!("{session}.{}.pid", block.as_str()))
 }
 
 /// Writes this process's pid to `marker` through a temporary file, so a
@@ -420,7 +431,9 @@ fn remove_marker(marker: &Path) -> Result<()> {
 /// writes none.
 ///
 /// Rex reports `path` with symlinks resolved, so `rawr` is the canonical
-/// path of the running binary.
+/// path of the running binary. A child that a shell hook, such as zsh's
+/// `preexec` or a fish event, starts has its own pid, so it never matches
+/// the marker and cannot pass early.
 pub(crate) fn confirmed(marker: Option<u32>, processes: &Processes, rawr: &Path) -> bool {
     let (Some(pid), Some(foreground)) = (marker, processes.foreground.as_ref()) else {
         return false;

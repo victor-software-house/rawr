@@ -42,6 +42,11 @@ impl BlockId {
         format!("{}.json", self.0)
     }
 
+    /// The ID without its `block:` prefix, safe in a file name.
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+
     /// The ID as the Rex server writes it, with its `block:` prefix.
     pub(crate) fn rex_id(&self) -> String {
         format!("block:{}", self.0)
