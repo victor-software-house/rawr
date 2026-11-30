@@ -13,13 +13,21 @@
 
 ## 3. Resume
 
-- [ ] 3.1 `rawr resume <session>` with `--pane`, `--tab` and `--show`, and the IDs in `rawr status` (decision 1).
+- [x] 3.1 `rawr resume <session>` with `--pane`, `--tab` and `--show`, and the IDs in `rawr status` (decision 1).
   Done when the scenarios of "A resume by session ID needs no terminal" and "rawr status names what to resume" pass in CI.
+  2026-11-30 UTC: [#63][pr-63] passed [CI][run-63]; tests cover the pane path against a fake Rex server, the tab choice, the refusal of a live session and the status IDs.
 
 ## 4. Rex module
 
 - [ ] 4.1 `rawr.lua` rendered from the Clap command tree, and `rawr setup rex` writing it (decision 2).
   Done when the scenarios of "The Rex actions match the commands" pass in CI, and `rex do rawr_resume` and `rex do rawr_status` run on a second Rex server.
+  2026-11-30 UTC, partial: CI builds no macOS binary for a pull request, so the second server (Rex 0.1.0-preview.21) ran the `rawr.lua` that `rawr setup rex` wrote on a Linux build box.
+  Its `bin` pointed at a stand-in script that echoes its arguments, stdin and `REX_SESSION`, and replays the JSON error rawr printed there for `session=not-a-uuid`.
+  `rex do rawr_status` exited 0 with `status --input - --input-format json --format json`, and `rawr_resume id=x` exited 2 with `no argument named "id"`.
+  `rawr_resume session=not-a-uuid` exited 1 with `<stdin> has 1 problem` and the session line, and `session=<uuid> tab=true` sent both keys and the action's session.
+  A run with the real binary on macOS is still due.
 
 [pr-62]: https://github.com/victor-software-house/rawr/pull/62
 [run-62]: https://github.com/victor-software-house/rawr/actions/runs/46340287027
+[pr-63]: https://github.com/victor-software-house/rawr/pull/63
+[run-63]: https://github.com/victor-software-house/rawr/actions/runs/46342794848

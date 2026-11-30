@@ -30,7 +30,7 @@ Without a session ID, in a terminal, it is the stand-in.
    The pane's own shell is a shell that runs no script and is the pane's first process, or whose only ancestor is that first process when it is no shell, such as `login`; a shell that runs a script, or that another program or shell started, is not.
    Right before each event, rawr reads the foreground process again and opens a new tab instead when it changed.
    It first clears the input line with Ctrl-E and Ctrl-U, so a half-typed line is not run with it.
-   Before it types, rawr removes any marker left for the session; `--exec`, once every check passes and right before its `exec`, writes its pid to `resume/<uuid>.pid` in rawr's state folder. After Return, rawr reads the marker and the foreground for up to 3 seconds and reports the pane once the foreground is the marked pid and its executable is no longer the rawr binary, since `exec` keeps the pid; a shim, `node` or a wrapper passes, while the shell's fork has no marker and a refused `--exec` writes none. It removes the marker either way; with no match by the deadline it fails, naming the pane and that input may be left in it.
+   Before it types, rawr removes any marker left for the session and pane; `--exec`, once every check passes and right before its `exec`, writes its pid to `resume/<uuid>.<block>.pid` in rawr's state folder, with the pane from `REX_BLOCK`, so resumes of one session into two panes keep apart. After Return, rawr reads the marker and the foreground for up to 3 seconds and reports the pane once the foreground is the marked pid and its executable is no longer the rawr binary, since `exec` keeps the pid; a shim, `node` or a wrapper passes, while the shell's fork has no marker and a refused `--exec` writes none. It removes the marker either way; with no match by the deadline it fails, naming the pane and that input may be left in it.
    The reads narrow the window between a check and an event but cannot close it, since `block.event` cannot depend on the foreground.
    The pasted line is `<exe> resume --exec <uuid>`: the absolute path of the running rawr binary and a UUID Clap already checked, so no folder or other value reaches the shell, and the pane runs the same binary that chose it.
    A binary path with a character outside letters, digits and `/._+-` opens a new tab instead.
@@ -39,10 +39,12 @@ Without a session ID, in a terminal, it is the stand-in.
 3. A pane that runs a program is never typed into; the resume opens a new tab instead.
 4. A new tab is `session.new_window` with `focus: false` in the target pane's Rex session, else `REX_SESSION`, so the user's view does not move; `--show` brings it into view.
 5. A session that a running agent holds is refused, naming its block.
+   So is a second `rawr resume` of a session while one runs: each holds a lock on `resume/<uuid>.lock` in rawr's state folder until it returns.
 6. The result names the session, the Rex session and block it runs in, and whether it went into a pane or a tab.
 7. The command is `claude --resume <id>` in the session's folder; agent-launcher later makes it `rawr claude --resume <id>` with the recorded flags.
 
 Known limits of the pane path: Ctrl-E and Ctrl-U are emacs-mode keys, so a half-typed line can survive vi-mode editing; a shell waiting on a continuation line, or running a builtin such as `read`, still counts as at its prompt.
+Rex names no script for a shell that runs one, so a pane whose first process is `zsh script.sh` reads as the pane's own shell and can be typed into.
 
 Each `rawr status` row also names its session ID and block ID, so a caller finds what to resume without a terminal.
 
@@ -63,6 +65,7 @@ The binary renders `rawr.lua` from that tree, `Cli::command()`, so the actions c
    An argument that takes no value is `boolean`, one that takes several values is `array`, any other is `string`, and one Clap does not require ends in `?`.
 3. Its `run` calls `rex.exec` on the binary with the command path, `--input -`, `--input-format json` and `--format json`, with `rex.json.encode(args)` on stdin and `REX_SESSION` and `REX_BLOCK` set from `ctx`.
 4. On success it returns the decoded stdout; on failure it raises the message of the JSON error ctl-core writes to stderr, so `rex do` exits 1 with it.
+   The message carries the error's causes and one line per problem, since a refused document's message only counts its problems.
 5. Clap checks every value and every required argument, so the action and the command refuse the same input.
    Rex checks only names and types first.
 6. The file is never committed: `rawr setup rex` writes it beside `init.lua` and adds `require("rawr")`.

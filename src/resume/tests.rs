@@ -128,16 +128,38 @@ fn only_the_marked_pid_after_its_exec_counts_as_the_agent() {
     assert!(!confirmed(None, &processes("agent"), rawr));
     assert!(!confirmed(Some(41600), &processes("rawr-exec"), rawr));
     assert!(confirmed(Some(41600), &processes("agent"), rawr));
+    assert!(confirmed(Some(41600), &processes("zsh-launcher"), rawr));
     assert!(!confirmed(Some(41599), &processes("agent"), rawr));
     // A failed exec ends the marked process and gives the shell back.
     assert!(!confirmed(Some(41600), &processes("login-shell"), rawr));
 }
 
 #[test]
+fn a_second_resume_of_a_session_is_refused_while_the_first_holds_it() {
+    let state = folder("lock");
+    let first = lock_session(&state, &session()).unwrap();
+    let error = lock_session(&state, &session()).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!("a resume of session {SESSION} is already running; rawr started nothing")
+    );
+    let other: SessionId = "7c2e5a10-4b8d-4f61-9a3e-2d5b8c1f6e04".parse().unwrap();
+    let _other = lock_session(&state, &other).unwrap();
+    drop(first);
+    let _again = lock_session(&state, &session()).unwrap();
+    fs::remove_dir_all(&state).unwrap();
+}
+
+#[test]
 fn the_marker_is_written_whole_and_read_back() {
     let state = folder("marker");
-    let marker = marker_path(&state, &session());
-    assert_eq!(marker, state.join(format!("resume/{SESSION}.pid")));
+    let marker = marker_path(&state, &session(), &block(BLOCK));
+    assert_eq!(
+        marker,
+        state.join(format!(
+            "resume/{SESSION}.01a1d2ce-9e06-715b-a2fb-e1fcb3c7f67e.pid"
+        ))
+    );
     assert_eq!(read_marker(&marker).unwrap(), None);
     write_marker(&marker).unwrap();
     assert_eq!(read_marker(&marker).unwrap(), Some(process::id()));
@@ -188,7 +210,7 @@ fn a_shell_at_its_prompt_gets_the_line_and_return_and_the_agent_starts() {
     let typed = type_into(&mut client, REX_SESSION, BLOCK, &line).unwrap();
     assert_eq!(typed, Typed::Sent);
     let state = folder("pane");
-    let marker = marker_path(&state, &session());
+    let marker = marker_path(&state, &session(), &block(BLOCK));
     fs::create_dir_all(marker.parent().unwrap()).unwrap();
     fs::write(&marker, "41600").unwrap();
     let rawr = Path::new("/opt/rawr/bin/rawr");

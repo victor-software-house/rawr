@@ -7,6 +7,9 @@ The README describes the behaviour; this file holds the rules for changing it.
 
 1. The pane index format is owned here: one JSON file per Rex block ID under `$XDG_STATE_HOME/rawr/` (default `~/.local/state/rawr/`).
    `record` is the only writer; the app and the daemon only read.
+   Files under `resume/` in the same folder belong to `rawr resume`.
+   `<session id>.lock` is the lock one `rawr resume` of a session holds until it returns; `rawr resume` creates it and never removes it.
+   `<session id>.<block id>.pid` holds the pid of a `rawr resume --exec` about to become the agent: that `--exec` process writes it, and the `rawr resume` that typed the line reads and removes it.
 2. The index stays one file per live block.
    `record` deletes a file only after the Rex server has answered with its full block list; a failed or partial listing deletes nothing.
 3. Bare `rawr` and `rawr --startup` draw on the terminal through stderr and write nothing to stdout.

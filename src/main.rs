@@ -122,6 +122,19 @@ enum Target {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Write `rawr.lua`, one Rex action per command rawr lists, beside Rex's
+    /// `init.lua`, and add `require("rawr")` to `init.lua` unless a line
+    /// requires it.
+    ///
+    /// Reads `REX_CONFIG`, else `$XDG_CONFIG_HOME/rex/init.lua`, else
+    /// `~/.config/rex/init.lua`. `rex do rawr_resume session=<id>` then
+    /// runs `rawr resume`, and `rex do rawr_status` runs `rawr status`.
+    /// Run it again after rawr moves or gains a flag.
+    Rex {
+        /// Report what would change, and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 /// What a command reports.
@@ -140,6 +153,12 @@ enum Outcome {
     Resumed(resume::Resumed),
     /// `setup` checked or changed a settings file.
     Setup { change: Change, path: String },
+    /// `setup rex` checked or wrote `rawr.lua` and its `require`.
+    RexSetup {
+        change: Change,
+        module: String,
+        init: String,
+    },
     /// `completion` printed a shell's registration script.
     Completion(Script),
 }
@@ -156,6 +175,19 @@ impl Present for Outcome {
                 Change::WouldAdd => format!("Would add the `{}` hook to {path}", setup::RECORD),
                 Change::Unchanged => format!("{path} already runs `{}`", setup::RECORD),
             }),
+            Self::RexSetup {
+                change,
+                module,
+                init,
+            } => Document::new().verbatim(match change {
+                Change::Added => {
+                    format!("Wrote the rawr actions to {module}, which {init} requires")
+                }
+                Change::WouldAdd => {
+                    format!("Would write the rawr actions to {module} and require them from {init}")
+                }
+                Change::Unchanged => format!("{module} is current, and {init} requires it"),
+            }),
             Self::Completion(script) => script.present(),
         }
     }
@@ -167,6 +199,7 @@ impl Present for Outcome {
             | Self::Status { .. }
             | Self::Resumed(_)
             | Self::Setup { .. }
+            | Self::RexSetup { .. }
             | Self::Completion(_) => 0,
             Self::Nothing => 1,
         }
@@ -196,6 +229,9 @@ fn main() -> ExitCode {
             Some(Command::Setup {
                 target: Target::Claude { dry_run },
             }) => setup_claude(if dry_run { Mode::DryRun } else { Mode::Write }),
+            Some(Command::Setup {
+                target: Target::Rex { dry_run },
+            }) => setup_rex(if dry_run { Mode::DryRun } else { Mode::Write }),
             Some(Command::Completion(command)) => Ok(Outcome::Completion(command.script("rawr")?)),
         })
 }
@@ -319,6 +355,24 @@ fn setup_claude(mode: Mode) -> Result<Outcome> {
     Ok(Outcome::Setup {
         change,
         path: path.display().to_string(),
+    })
+}
+
+/// Writes `rawr.lua` for this binary beside Rex's `init.lua` and requires
+/// it there, or reports that both are current.
+fn setup_rex(mode: Mode) -> Result<Outcome> {
+    use clap::CommandFactory;
+    let exe = env::current_exe().context("find the rawr binary")?;
+    let exe = exe
+        .to_str()
+        .with_context(|| format!("{} is not UTF-8", exe.display()))?;
+    let lua = rex::module::render(&Cli::command(), exe);
+    let init = setup::rex_init()?;
+    let change = setup::rex(&init, &lua, mode)?;
+    Ok(Outcome::RexSetup {
+        change,
+        module: setup::rex_module(&init).display().to_string(),
+        init: init.display().to_string(),
     })
 }
 
