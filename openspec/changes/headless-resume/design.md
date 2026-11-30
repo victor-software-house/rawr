@@ -26,9 +26,14 @@ Its `args` was `{ session = "string", fail = "boolean?", tags = "array?" }`, and
 Without a session ID, in a terminal, it is the stand-in.
 
 1. The target is the pane `--pane` names, else the pane whose index records the session, else a new tab; `--tab` always opens a new tab.
-2. A pane whose foreground process, as `com.superlogical.terminal.process` reports it, is a shell gets the command as a `paste` and Return as a `key` through `block.event`.
-   Right before it sends, rawr reads the foreground process again, and clears the input line with Ctrl-E and Ctrl-U, so a half-typed line is not run with it.
-   The pasted line is `rawr resume --exec <uuid>`: fixed text and a UUID Clap already checked, so no folder or other value reaches the shell.
+2. A pane whose foreground process, as `com.superlogical.terminal.process` reports it, is the pane's own shell gets the command as a `paste` and Return as a `key` through `block.event`.
+   The pane's own shell is a shell that is the pane's first process, or whose only ancestor is that first process, such as `login`; a shell another program or shell started, such as one running a script, is not.
+   Right before each event, rawr reads the foreground process again and opens a new tab instead when it changed.
+   It first clears the input line with Ctrl-E and Ctrl-U, so a half-typed line is not run with it.
+   After Return, rawr reads the foreground for up to 3 seconds and reports the pane once it is a child of the pane's own shell, which is the `--exec` process or what it became, such as `claude` or `node`; otherwise it fails, naming the pane and that input may be left in it.
+   The reads narrow the window between a check and an event but cannot close it, since `block.event` cannot depend on the foreground.
+   The pasted line is `<exe> resume --exec <uuid>`: the absolute path of the running rawr binary and a UUID Clap already checked, so no folder or other value reaches the shell, and the pane runs the same binary that chose it.
+   A binary path with a character outside letters, digits and `/._+-` opens a new tab instead.
    `--exec`, a hidden flag, makes that process change into the session's folder and become `claude --resume <uuid>` by `exec`, as the stand-in does.
    Return goes as its own key, so a shell with bracketed paste runs nothing before it.
 3. A pane that runs a program is never typed into; the resume opens a new tab instead.
