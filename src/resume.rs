@@ -4,6 +4,7 @@
 //! runs there, which replaces itself. A pane that runs another program, or
 //! is gone, gets a new tab that takes no focus.
 
+use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::convert::Infallible;
 use std::ffi::OsString;
@@ -142,15 +143,29 @@ pub(crate) struct Recorded {
     pub(crate) block: Option<BlockId>,
 }
 
-/// Finds `session` in the pane indexes under `state`, the one recorded
-/// last, else among the transcripts under `claude`'s `projects`.
+/// Finds `session` in the pane indexes under `state` and the transcripts
+/// under `claude`'s `projects`.
+///
+/// The rule, in order:
+///
+/// 1. The newest index entry whose transcript file exists, with that entry's
+///    folder and block.
+/// 2. Else the transcript under `projects` that is named for the session, with
+///    the newest entry's folder and block when an index recorded the session,
+///    and the folder the transcript names and no block when none did.
+/// 3. Else the newest entry, though its transcript is missing, so a command
+///    that needs only the block, such as `rawr go`, still finds it.
+///
+/// A session recorded twice, once with its real transcript and once after a
+/// resume in another folder with a path Claude Code never wrote, resolves
+/// by the first step.
 ///
 /// # Errors
 ///
 /// Fails when an index cannot be read, or neither an index nor a transcript
 /// records the session.
 pub(crate) fn locate(state: &Path, claude: &Path, session: &SessionId) -> Result<Recorded> {
-    let newest = index::panes(state)?
+    let mut entries: Vec<(u64, Recorded)> = index::panes(state)?
         .into_iter()
         .filter_map(|(block, pane)| {
             pane.entries()
@@ -167,19 +182,29 @@ pub(crate) fn locate(state: &Path, claude: &Path, session: &SessionId) -> Result
                     )
                 })
         })
-        .max_by_key(|(recorded_at, _)| *recorded_at);
-    if let Some((_, recorded)) = newest {
-        return Ok(recorded);
+        .collect();
+    entries.sort_by_key(|(recorded_at, _)| Reverse(*recorded_at));
+    if let Some((_, recorded)) = entries.iter().find(|(_, r)| r.transcript.exists()) {
+        return Ok(recorded.clone());
     }
     let projects = claude.join("projects");
     let transcripts = catalog::transcripts(&projects)?;
-    let transcript = transcripts.get(session.as_str()).with_context(|| {
-        format!(
-            "no pane index under {} and no transcript under {} records session {session}",
-            state.display(),
-            projects.display()
-        )
-    })?;
+    let newest = entries.into_iter().next().map(|(_, recorded)| recorded);
+    let Some(transcript) = transcripts.get(session.as_str()) else {
+        return newest.with_context(|| {
+            format!(
+                "no pane index under {} and no transcript under {} records session {session}",
+                state.display(),
+                projects.display()
+            )
+        });
+    };
+    if let Some(newest) = newest {
+        return Ok(Recorded {
+            transcript: transcript.path.clone(),
+            ..newest
+        });
+    }
     let cwd = session::transcript_cwd(&transcript.path)
         .with_context(|| format!("{} names no folder", transcript.path.display()))?;
     Ok(Recorded {

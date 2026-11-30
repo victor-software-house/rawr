@@ -226,6 +226,58 @@ fn the_newest_index_entry_wins_over_older_ones_and_the_transcript() {
     assert_eq!(found.block, None);
 }
 
+/// A fixture under `testdata/`. The index entries that name an existing
+/// transcript give its path from the package root, where `cargo test` runs.
+fn data(folder: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("testdata")
+        .join(folder)
+}
+
+/// Recorded in `testdata/claude/`, and in the panes of `testdata/locate/`.
+const SHOP: &str = "5e2a7c10-93b4-4d68-a1f5-7c0e4b9d3a21";
+
+#[test]
+fn the_newest_entry_whose_transcript_exists_wins() {
+    let found = locate(
+        &data("locate/missing-newest"),
+        &data("claude"),
+        &SHOP.parse().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        found.block,
+        Some(block("0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f12"))
+    );
+    assert_eq!(found.cwd, PathBuf::from("/work/shop"));
+    assert!(found.transcript.exists(), "{}", found.transcript.display());
+}
+
+#[test]
+fn no_entry_with_a_transcript_falls_back_to_the_catalog_and_keeps_the_newest_block_and_folder() {
+    let claude = data("claude");
+    let found = locate(&data("locate/none-exist"), &claude, &SHOP.parse().unwrap()).unwrap();
+    assert_eq!(
+        found.block,
+        Some(block("0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f21"))
+    );
+    assert_eq!(found.cwd, PathBuf::from("/work/elsewhere"));
+    assert_eq!(
+        found.transcript,
+        claude.join("projects/-work-shop/5e2a7c10-93b4-4d68-a1f5-7c0e4b9d3a21.jsonl")
+    );
+}
+
+#[test]
+fn an_entry_whose_transcript_nothing_has_is_still_found() {
+    let found = locate(&data("state"), &data("claude"), &session()).unwrap();
+    assert_eq!(
+        found.block,
+        Some(block("0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f01"))
+    );
+    assert_eq!(found.cwd, PathBuf::from("/work/shop"));
+}
+
 #[test]
 fn a_shell_at_its_prompt_gets_the_line_and_return_and_the_agent_starts() {
     let server = FakeServer::start("resume-pane", &[HANDSHAKE, PANE]);
