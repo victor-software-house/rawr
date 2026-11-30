@@ -6,6 +6,8 @@
 //! json`, its arguments as the JSON document on stdin, and returns the
 //! decoded result, or raises the message of the JSON error.
 
+use std::fmt::Write as _;
+
 use clap::{Arg, ArgAction, Command};
 use ctl_core::prelude::formatdoc;
 
@@ -104,64 +106,34 @@ fn slot(arg: &Arg) -> Slot {
     }
 }
 
-/// `rawr.lua` for the binary at `exe`: the shared `run` function, then one
-/// `rex.action` for each of [`ACTIONS`] that `command` has. The file does
+/// The fixed part of `rawr.lua`: the probe for the binary, the shared `run`
+/// function, and the loop that registers each entry of `actions`.
+const BODY: &str = include_str!("rawr.lua");
+
+/// `rawr.lua` for the binary at `exe`: `bin` and one `actions` entry for
+/// each of [`ACTIONS`] that `command` has, then [`BODY`]. The file does
 /// nothing when the binary is gone.
 pub(crate) fn render(command: &Command, exe: &str) -> String {
     let mut command = command.clone();
     command.build();
     let version = command.get_version().unwrap_or_default().to_owned();
-    let mut lua = formatdoc! {r#"
+    let entries: String = ACTIONS
+        .iter()
+        .filter_map(|name| command.find_subcommand(name).map(|sub| entry(&[name], sub)))
+        .collect();
+    formatdoc! {"
         -- Written by rawr {version}. rawr setup rex rewrites it.
         local bin = {bin}
-        local probe = io.open(bin, "r")
-        if not probe then return end
-        probe:close()
+        local actions = {{
+        {entries}}}
 
-        local function run(path, ctx, args)
-          local argv = {{ bin }}
-          for _, word in ipairs(path) do argv[#argv + 1] = word end
-          for _, word in ipairs({{ "--input", "-", "--input-format", "json", "--format", "json" }}) do
-            argv[#argv + 1] = word
-          end
-          local input = next(args or {{}}) == nil and "{{}}" or rex.json.encode(args)
-          local r, err = rex.exec(argv, {{
-            stdin = input,
-            env = {{ REX_SESSION = ctx.session_id or false, REX_BLOCK = ctx.block_id or false }},
-          }})
-          if not r then error(err, 0) end
-          if not r.ok then
-            local ok, body = pcall(rex.json.decode, r.stderr)
-            if ok and type(body) == "table" and type(body.error) == "table" then
-              local message = type(body.error.message) == "string" and body.error.message or r.stderr
-              local causes = type(body.error.causes) == "table" and body.error.causes or {{}}
-              for _, cause in ipairs(causes) do
-                message = message .. ": " .. tostring(cause)
-              end
-              local problems = type(body.error.problems) == "table" and body.error.problems or {{}}
-              for _, problem in ipairs(problems) do
-                if type(problem) == "table" then
-                  message = message .. "\n" .. tostring(problem.field or "") .. ": " .. tostring(problem.message)
-                end
-              end
-              error(message, 0)
-            end
-            error(r.stderr, 0)
-          end
-          return rex.json.decode(r.stdout)
-        end
-    "#, bin = lua_string(exe)};
-    for name in ACTIONS {
-        if let Some(sub) = command.find_subcommand(name) {
-            lua.push('\n');
-            lua.push_str(&action(&[name], sub));
-        }
+        {BODY}",
+        bin = lua_string(exe),
     }
-    lua
 }
 
-/// One `rex.action` for the command at `path`.
-fn action(path: &[&str], command: &Command) -> String {
+/// One `actions` entry for the command at `path`.
+fn entry(path: &[&str], command: &Command) -> String {
     let about = command.get_about().map_or_default(ToString::to_string);
     let description = command
         .get_long_about()
@@ -176,20 +148,21 @@ fn action(path: &[&str], command: &Command) -> String {
         format!("{{ {} }}", args.join(", "))
     };
     let words: Vec<String> = path.iter().map(|word| lua_string(word)).collect();
-    formatdoc! {"
-        rex.action{{
-          name = {name},
-          title = {title},
-          description = {description},
-          args = {args},
-          run = function(ctx, args) return run({{ {words} }}, ctx, args) end,
-        }}
-    ",
-        name = lua_string(&format!("rawr_{}", path.join("_"))),
-        title = lua_string(&about),
-        description = lua_string(&description),
-        words = words.join(", "),
+    let name = lua_string(&format!("rawr_{}", path.join("_")));
+    let fields = [
+        format!("path = {{ {} }},", words.join(", ")),
+        format!("name = {name},"),
+        format!("title = {},", lua_string(&about)),
+        format!("description = {},", lua_string(&description)),
+        format!("args = {args},"),
+    ];
+    let mut entry = String::new();
+    writeln!(entry, "  {{").expect("a String takes any write");
+    for field in fields {
+        writeln!(entry, "    {field}").expect("a String takes any write");
     }
+    writeln!(entry, "  }},").expect("a String takes any write");
+    entry
 }
 
 /// `key` as a Lua table key: bare when it is a name, else in brackets.
