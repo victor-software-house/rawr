@@ -1,5 +1,15 @@
 # Changelog
 
+## rawr 0.0.10
+
+### Breaking
+
+- From this release on, a rawr release that keeps the daemon protocol leaves the running rawr windows connected, so `rawr resume` still reaches a stand-in left open across the upgrade.
+  The first windows of this release replace the running daemon once.
+  A window of an older protocol shows a notice to restart and never stops a newer daemon; a window of a newer one replaces an older daemon ([`7db2d0c`](https://github.com/victor-software-house/rawr/commit/7db2d0c2bb3703d5ee9e35fa7bcdfafa8d391d78)).
+- `rawr show`, `rawr resume` and `rawr go` no longer pick a session's newest pane-index entry when its transcript file does not exist.
+  They use the newest entry whose transcript exists, then the transcript Claude Code wrote under `projects`, and only then the newest entry ([`1c8148d`](https://github.com/victor-software-house/rawr/commit/1c8148d55e55a389ac555aef3a5165a890d86393)).
+
 ## rawr 0.0.9
 
 ### Breaking
