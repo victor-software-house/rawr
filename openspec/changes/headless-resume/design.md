@@ -27,7 +27,7 @@ Without a session ID, in a terminal, it is the stand-in.
 
 1. The target is the pane `--pane` names, else the pane whose index records the session, else a new tab; `--tab` always opens a new tab.
 2. A pane whose foreground process, as `com.superlogical.terminal.process` reports it, is the pane's own shell gets the command as a `paste` and Return as a `key` through `block.event`.
-   The pane's own shell is a shell that is the pane's first process, or whose only ancestor is that first process, such as `login`; a shell another program or shell started, such as one running a script, is not.
+   The pane's own shell is a shell that runs no script and is the pane's first process, or whose only ancestor is that first process when it is no shell, such as `login`; a shell that runs a script, or that another program or shell started, is not.
    Right before each event, rawr reads the foreground process again and opens a new tab instead when it changed.
    It first clears the input line with Ctrl-E and Ctrl-U, so a half-typed line is not run with it.
    After Return, rawr reads the foreground for up to 3 seconds and reports the pane once it is a child of the pane's own shell whose executable is no longer the rawr binary, so the `--exec` process has become the agent, such as `claude` or `node`; a failed `exec` ends that process and gives the shell back, which the reads see; otherwise it fails, naming the pane and that input may be left in it.
