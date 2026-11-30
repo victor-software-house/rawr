@@ -85,8 +85,8 @@ pub(crate) fn table(rows: &[Row]) -> Table {
 ///
 /// # Errors
 ///
-/// Fails when the Rex server refuses a listing or an index file cannot be
-/// read.
+/// Fails when the Rex server refuses a listing. A pane index that cannot be
+/// read is a failed row, not an error.
 pub(crate) fn run(
     client: &mut Client,
     state: &Path,

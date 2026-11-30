@@ -190,7 +190,7 @@ fn a_corrupt_index_is_a_failed_row_and_a_session_newest_in_two_panes_resumes_onc
         outcomes,
         [
             Fate::Resumed,
-            Fate::Resumed,
+            Fate::Skipped,
             Fate::Failed,
             Fate::Skipped,
             Fate::Failed,
@@ -198,6 +198,11 @@ fn a_corrupt_index_is_a_failed_row_and_a_session_newest_in_two_panes_resumes_onc
             Fate::Resumed,
             Fate::Skipped,
         ]
+    );
+    // The panes after the corrupt file are still tried, and pane 8 is not.
+    assert_eq!(
+        resumed,
+        [1, 6, 7].map(|number| (SESSIONS[number - 1].to_owned(), block(number)))
     );
     assert_eq!(rows[2].session, None);
     assert_eq!(rows[2].block, block(3));
@@ -218,6 +223,46 @@ fn a_corrupt_index_is_a_failed_row_and_a_session_newest_in_two_panes_resumes_onc
             .count(),
         1
     );
+}
+
+#[test]
+fn a_failed_resume_leaves_the_same_session_its_second_pane() {
+    let folder = env::temp_dir();
+    let state = state("failed-first", folder.to_str().unwrap());
+    // Pane 8's newest session is pane 6's.
+    let index = serde_json::json!({ "entries": [{
+        "session_id": SESSIONS[5], "cwd": folder, "transcript": "/work/t.jsonl",
+    }] });
+    fs::write(index_file(&state, 8), index.to_string()).unwrap();
+    let live = HashSet::from([SESSIONS[1].to_owned()]);
+    let server = FakeServer::start("resume-all-failed-first", &[HANDSHAKE, LISTING, PANES]);
+    let mut client = Client::connect(&server.endpoint).unwrap();
+    let mut tried = Vec::new();
+    let rows = run(
+        &mut client,
+        &state,
+        &live,
+        Path::new(EXE),
+        |session, target| {
+            tried.push(target.rex_id());
+            if target.rex_id() == block(6) {
+                bail!("claude could not start");
+            }
+            Ok(pane_resumed(session, target))
+        },
+    )
+    .unwrap();
+    drop(client);
+    server.finish();
+    fs::remove_dir_all(&state).unwrap();
+
+    assert_eq!(
+        rows[5],
+        row(6, Fate::Failed, Some("claude could not start"))
+    );
+    assert_eq!(rows[7].outcome, Fate::Resumed, "{:?}", rows[7]);
+    assert_eq!(rows[7].block, block(8));
+    assert_eq!(tried, [1, 6, 7, 8].map(block));
 }
 
 #[test]
@@ -243,7 +288,7 @@ fn a_binary_path_rawr_cannot_paste_skips_every_pane_that_would_have_taken_it() {
         let reason = row.reason.as_deref().unwrap();
         assert_eq!(row.outcome, Fate::Skipped, "{}: {reason}", row.block);
         assert!(
-            reason.contains("/Users/dev/My Tools/rawr") == !matches!(index, 1 | 2),
+            reason.contains("/Users/dev/My Tools/rawr") != (index == 2),
             "{index}: {reason}"
         );
     }
