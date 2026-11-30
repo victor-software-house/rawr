@@ -54,19 +54,20 @@ fn state(name: &str, folder: &str) -> PathBuf {
                 "transcript": "/work/old.jsonl",
             }));
         }
-        let file = format!("0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f0{number}.json");
-        fs::write(
-            dir.join(file),
-            serde_json::json!({ "entries": entries }).to_string(),
-        )
-        .unwrap();
+        let index = serde_json::json!({ "entries": entries });
+        fs::write(index_file(&dir, number), index.to_string()).unwrap();
     }
     dir
 }
 
+/// The index file of pane `number` in `state`.
+fn index_file(state: &Path, number: usize) -> PathBuf {
+    state.join(format!("0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f0{number}.json"))
+}
+
 fn row(number: usize, outcome: Fate, reason: Option<&str>) -> Row {
     Row {
-        session: SESSIONS[number - 1].to_owned(),
+        session: Some(SESSIONS[number - 1].to_owned()),
         block: block(number),
         outcome,
         reason: reason.map(str::to_owned),
@@ -150,6 +151,71 @@ fn every_pane_is_resumed_or_skipped_with_its_reason_and_one_failure_does_not_sto
     assert_eq!(
         resumed,
         [1, 6, 7, 8].map(|number| (SESSIONS[number - 1].to_owned(), block(number)))
+    );
+}
+
+#[test]
+fn a_corrupt_index_is_a_failed_row_and_a_session_newest_in_two_panes_resumes_once() {
+    let folder = env::temp_dir();
+    let state = state("corrupt", folder.to_str().unwrap());
+    fs::write(index_file(&state, 3), "{ not json").unwrap();
+    // Pane 8's newest session is pane 6's.
+    let index = serde_json::json!({ "entries": [{
+        "session_id": SESSIONS[5], "cwd": folder, "transcript": "/work/t.jsonl",
+    }] });
+    fs::write(index_file(&state, 8), index.to_string()).unwrap();
+    let live = HashSet::from([SESSIONS[1].to_owned()]);
+    let server = FakeServer::start("resume-all-corrupt", &[HANDSHAKE, LISTING, PANES]);
+    let mut client = Client::connect(&server.endpoint).unwrap();
+    let mut resumed = Vec::new();
+    let rows = run(
+        &mut client,
+        &state,
+        &live,
+        Path::new(EXE),
+        |session, block| {
+            resumed.push((session.to_string(), block.rex_id()));
+            Ok(pane_resumed(session, block))
+        },
+    )
+    .unwrap();
+    drop(client);
+    server.finish();
+    fs::remove_dir_all(&state).unwrap();
+
+    assert_eq!(rows.len(), 8, "a block whose ID is no block ID has no row");
+    let outcomes: Vec<Fate> = rows.iter().map(|row| row.outcome).collect();
+    assert_eq!(
+        outcomes,
+        [
+            Fate::Resumed,
+            Fate::Resumed,
+            Fate::Failed,
+            Fate::Skipped,
+            Fate::Failed,
+            Fate::Resumed,
+            Fate::Resumed,
+            Fate::Skipped,
+        ]
+    );
+    assert_eq!(rows[2].session, None);
+    assert_eq!(rows[2].block, block(3));
+    assert!(rows[2].reason.as_deref().unwrap().contains("parse"));
+    assert_eq!(
+        rows[7],
+        Row {
+            session: Some(SESSIONS[5].to_owned()),
+            block: block(8),
+            outcome: Fate::Skipped,
+            reason: Some("resumed in another pane by this run".to_owned()),
+        }
+    );
+    assert_eq!(
+        resumed
+            .iter()
+            .filter(|(session, _)| session == SESSIONS[5])
+            .count(),
+        1
     );
 }
 

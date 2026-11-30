@@ -631,7 +631,7 @@ mod tests {
     fn resume_all_fails_when_any_pane_failed_and_lists_each_pane_as_json() {
         use super::resume::all::{Fate, Row};
         let row = |outcome, reason: Option<&str>| Row {
-            session: "0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10".to_owned(),
+            session: Some("0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10".to_owned()),
             block: "block:01a1d2ce-9e06-715b-a2fb-e1fcb3c7f67e".to_owned(),
             outcome,
             reason: reason.map(str::to_owned),

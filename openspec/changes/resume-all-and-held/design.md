@@ -20,11 +20,14 @@
 3. Otherwise it calls `resume::run` with `Asked::PaneOnly(block)` and `Focus::Keep`.
    `PaneOnly` is `Pane` that fails instead of opening a tab.
    The foreground test is the one `resume` types behind: `shell_at`, which `type_into` also calls, so the two cannot differ.
-4. One pane's failure is reported and the others go on.
+4. A session that is newest in two panes resumes once: the run keeps the sessions it resumed, and the second pane is skipped with the reason `resumed in another pane by this run`.
+5. A block ID that is no block ID is skipped, as `session_of` skips it.
+   A pane index that cannot be read is a `failed` row with the error and no session, so one corrupt file does not stop the panes after it.
+6. One pane's failure is reported and the others go on.
    The output is a list of rows, each with the session, the block, an outcome of `resumed`, `skipped` or `failed`, and a reason for the last two.
    Like `rawr status`, the list sits under a `panes` key in the JSON.
    The command exits non-zero when any row failed.
-5. `resume::run` reads the foreground again before each key it types.
+7. `resume::run` reads the foreground again before each key it types.
    With `PaneOnly`, a shell that left its prompt after the check makes `run` fail with a `PaneOnlyRefused` error, and `--all` reports the row as `skipped` with that reason.
    Keys sent before the shell left, such as Ctrl-E, stay in the pane.
 

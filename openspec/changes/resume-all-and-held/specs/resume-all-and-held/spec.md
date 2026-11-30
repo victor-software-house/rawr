@@ -11,7 +11,7 @@
 
 ### Requirement: A pane that cannot take its resume is skipped
 
-`rawr resume --all` SHALL skip a pane, type nothing into it and report why, when a running Claude holds its session, its folder is gone, or its own shell is not in the foreground, or leaves its prompt while rawr types.
+`rawr resume --all` SHALL skip a pane, type nothing into it and report why, when a running Claude holds its session, its folder is gone, its own shell is not in the foreground or leaves its prompt while rawr types, or an earlier pane of the run resumed the same session.
 
 #### Scenario: A live session
 
@@ -23,6 +23,11 @@
 - **WHEN** block `block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f04` runs `vim`
 - **THEN** its row reads `skipped`, and no tab opens
 
+#### Scenario: A session newest in two panes
+
+- **WHEN** blocks `block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f06` and `block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f08` both list session `5e81bf64-90d2-4375-8fa6-72bed1409355` first, and both show a prompt
+- **THEN** the first pane resumes it, and the second row reads `skipped` with the reason `resumed in another pane by this run`
+
 #### Scenario: The shell leaves its prompt midway
 
 - **WHEN** block `block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f04` shows a prompt at the check, then runs `vim` before rawr has typed the command
@@ -31,6 +36,11 @@
 ### Requirement: One failure does not stop the others
 
 `rawr resume --all` SHALL report every pane as resumed, skipped or failed, go on after a failed pane, and exit non-zero when any pane failed.
+
+#### Scenario: A corrupt index file
+
+- **WHEN** the index file of block `block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f03` is not JSON, between two panes with good files
+- **THEN** its row reads `failed` with the parse error and no session, and the panes after it are resumed
 
 #### Scenario: The Rex server refuses one pane
 
