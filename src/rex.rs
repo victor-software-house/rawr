@@ -12,6 +12,7 @@ mod client;
 mod control;
 #[cfg(test)]
 pub(crate) mod fake;
+pub(crate) mod module;
 // Block and session events are read by the daemon, which a later slice adds;
 // this slice's verbs only list and read.
 #[cfg_attr(

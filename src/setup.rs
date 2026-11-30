@@ -1,11 +1,12 @@
 //! `setup claude`: add the `SessionStart` hook that runs `rawr record` to
-//! Claude Code's user settings, once, and only when asked.
+//! Claude Code's user settings, once, and only when asked. `setup rex`:
+//! write `rawr.lua` beside Rex's `init.lua`, and require it there once.
 
 use std::fs::{self, OpenOptions, Permissions};
 use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::process;
+use std::{env, process};
 
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
@@ -68,8 +69,101 @@ pub(crate) fn claude(path: &Path, mode: Mode) -> Result<Change> {
     starts.push(json!({
         "hooks": [{ "type": "command", "command": RECORD, "timeout": 10 }]
     }));
-    write(path, &settings)?;
+    let mut text = serde_json::to_string_pretty(&settings).context("encode the settings")?;
+    text.push('\n');
+    write(path, &text)?;
     Ok(Change::Added)
+}
+
+/// The line `setup rex` adds to `init.lua`.
+pub(crate) const REQUIRE: &str = "require(\"rawr\")";
+
+/// Rex's configuration file: `REX_CONFIG`, else `rex/init.lua` under
+/// `$XDG_CONFIG_HOME` or `~/.config`.
+///
+/// # Errors
+///
+/// Fails when neither variable is set and there is no home directory.
+pub(crate) fn rex_init() -> Result<PathBuf> {
+    if let Some(path) = env::var_os("REX_CONFIG").filter(|path| !path.is_empty()) {
+        return Ok(PathBuf::from(path));
+    }
+    let base = match env::var_os("XDG_CONFIG_HOME") {
+        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
+        _ => env::home_dir()
+            .context("no home directory")?
+            .join(".config"),
+    };
+    Ok(base.join("rex/init.lua"))
+}
+
+/// The module `setup rex` writes, beside `init`, where Lua's `require`
+/// finds it.
+pub(crate) fn rex_module(init: &Path) -> PathBuf {
+    init.with_file_name("rawr.lua")
+}
+
+/// Writes `lua` to `rawr.lua` beside `init` unless it holds that text, and
+/// appends [`REQUIRE`] to `init` unless a line already requires `rawr`.
+/// Missing files are created.
+///
+/// # Errors
+///
+/// Fails when either file cannot be read or written.
+pub(crate) fn rex(init: &Path, lua: &str, mode: Mode) -> Result<Change> {
+    let module = rex_module(init);
+    let current = read_optional(&module)?;
+    let config = read_optional(init)?.unwrap_or_default();
+    let fresh = current.as_deref() == Some(lua);
+    let required = config.lines().any(requires_rawr);
+    if fresh && required {
+        return Ok(Change::Unchanged);
+    }
+    if mode == Mode::DryRun {
+        return Ok(Change::WouldAdd);
+    }
+    if !fresh {
+        write(&module, lua)?;
+    }
+    if !required {
+        let mut text = config;
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(REQUIRE);
+        text.push('\n');
+        write(init, &text)?;
+    }
+    Ok(Change::Added)
+}
+
+/// The text of `path`, or `None` when it does not exist.
+fn read_optional(path: &Path) -> Result<Option<String>> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("read {}", path.display())),
+    }
+}
+
+/// Whether a Lua line requires the module `rawr`, in any of the call forms
+/// Lua allows, outside a comment.
+fn requires_rawr(line: &str) -> bool {
+    let code: String = line
+        .split("--")
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    [
+        "require(\"rawr\")",
+        "require\"rawr\"",
+        "require('rawr')",
+        "require'rawr'",
+    ]
+    .iter()
+    .any(|form| code.contains(form))
 }
 
 /// The `hooks.SessionStart` list, created empty when missing.
@@ -104,20 +198,20 @@ fn runs_record(entry: &Value) -> bool {
         })
 }
 
-/// Writes `settings` beside the file `path` resolves to and renames it over
+/// Writes `text` beside the file `path` resolves to and renames it over
 /// that file, so a reader never sees half a file. A symlink at `path`, as
 /// dotfile managers make, stays a symlink, and the file keeps its
 /// permissions.
-fn write(path: &Path, settings: &Value) -> Result<()> {
+fn write(path: &Path, text: &str) -> Result<()> {
     let target = resolve(path)?;
     if let Some(dir) = target.parent() {
         fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
     }
-    let mut text = serde_json::to_string_pretty(settings).context("encode the settings")?;
-    text.push('\n');
     let mode = fs::metadata(&target).map_or(0o600, |meta| meta.permissions().mode() & 0o7777);
-    let staged = target.with_extension(format!("json.rawr-{}", process::id()));
-    let written = stage(&staged, &text, mode).and_then(|()| {
+    let mut staged = target.file_name().unwrap_or_default().to_os_string();
+    staged.push(format!(".rawr-{}", process::id()));
+    let staged = target.with_file_name(staged);
+    let written = stage(&staged, text, mode).and_then(|()| {
         fs::rename(&staged, &target).with_context(|| format!("replace {}", target.display()))
     });
     if written.is_err() {
@@ -280,5 +374,60 @@ mod tests {
         assert!(claude(&path, Mode::Write).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), r#"{"hooks": []}"#);
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn setup_rex_writes_the_module_and_requires_it_once() {
+        let dir = env::temp_dir().join(format!("rawr-setup-rex-{}", process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let init = dir.join("init.lua");
+        fs::write(&init, "rex.set(\"theme\", \"dark\")").unwrap();
+        assert_eq!(
+            rex(&init, "-- one\n", Mode::DryRun).unwrap(),
+            Change::WouldAdd
+        );
+        assert!(!rex_module(&init).exists());
+
+        assert_eq!(rex(&init, "-- one\n", Mode::Write).unwrap(), Change::Added);
+        assert_eq!(fs::read_to_string(rex_module(&init)).unwrap(), "-- one\n");
+        assert_eq!(
+            fs::read_to_string(&init).unwrap(),
+            "rex.set(\"theme\", \"dark\")\nrequire(\"rawr\")\n"
+        );
+        assert_eq!(
+            rex(&init, "-- one\n", Mode::Write).unwrap(),
+            Change::Unchanged
+        );
+
+        assert_eq!(rex(&init, "-- two\n", Mode::Write).unwrap(), Change::Added);
+        assert_eq!(fs::read_to_string(rex_module(&init)).unwrap(), "-- two\n");
+        assert_eq!(
+            fs::read_to_string(&init).unwrap().matches("rawr").count(),
+            1
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn setup_rex_creates_a_missing_init_and_counts_any_require_form() {
+        let dir = env::temp_dir().join(format!("rawr-setup-rex-new-{}", process::id()));
+        let init = dir.join("rex/init.lua");
+        assert_eq!(rex(&init, "-- one\n", Mode::Write).unwrap(), Change::Added);
+        assert_eq!(fs::read_to_string(&init).unwrap(), "require(\"rawr\")\n");
+        for line in [
+            "require 'rawr'",
+            "local r = require \"rawr\"",
+            "  require( \"rawr\" )",
+        ] {
+            assert!(requires_rawr(line), "{line}");
+        }
+        for line in [
+            "-- require(\"rawr\")",
+            "require(\"rawrx\")",
+            "print(\"rawr\")",
+        ] {
+            assert!(!requires_rawr(line), "{line}");
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
