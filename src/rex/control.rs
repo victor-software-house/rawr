@@ -281,8 +281,7 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Fails when the server refuses the call or opens a window with no
-    /// block.
+    /// Fails when the server refuses the call.
     pub(crate) fn open_tab(
         &mut self,
         session_id: &str,
@@ -304,13 +303,7 @@ impl Client {
                 } },
             }),
         )?;
-        let block_id = created
-            .block_ids
-            .into_iter()
-            .flatten()
-            .flatten()
-            .next()
-            .context("Rex opened the tab with no block")?;
+        let block_id = created.block_ids.into_iter().flatten().flatten().next();
         Ok(NewTab {
             window_id: created.window_id,
             block_id,
@@ -350,7 +343,9 @@ struct NewWindow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NewTab {
     pub(crate) window_id: String,
-    pub(crate) block_id: String,
+    /// The tab's block; `None` when the server sent no ID for it, which
+    /// the schema allows.
+    pub(crate) block_id: Option<String>,
 }
 
 /// The processes of a terminal, from `com.superlogical.terminal.process`.

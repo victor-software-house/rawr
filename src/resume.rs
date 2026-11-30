@@ -415,10 +415,16 @@ fn open_tab(
         let near = env::var("REX_SESSION").unwrap_or_else(|_| rex_session.to_owned());
         client.show_new_tab(&near, rex_session, &tab.window_id)?;
     }
+    let block = tab.block_id.with_context(|| {
+        format!(
+            "Rex opened the tab {} with no block ID, so rawr cannot name the block the session runs in",
+            tab.window_id
+        )
+    })?;
     Ok(Resumed {
         session: session.to_string(),
         rex_session: rex_session.to_owned(),
-        block: tab.block_id,
+        block,
         into: Place::Tab,
     })
 }
