@@ -330,7 +330,21 @@ queue:
       - Every task in the go-search-show change is checked off with evidence.
     plan: openspec/changes/go-search-show/proposal.md
     notes:
-      - 2026-11-30, the command line is the headless twin of the app: an operation that reaches outside the window runs the same function from its key and from a command (operator, 2026-11-30).
+      - '2026-11-30, the command line is the headless twin of the app: an operation that reaches outside the window runs the same function from its key and from a command (operator, 2026-11-30).'
+
+  - id: RAWR-042
+    title: Admit daemon clients by protocol version, not by binary
+    scope: daemon
+    outcome: >-
+      A release no longer refuses the windows and commands of the release before it;
+      the daemon admits a client by protocol version, a newer client replaces an older
+      daemon, and an older client never stops a newer one.
+    blocked_by: []
+    acceptance:
+      - Every task in the daemon-protocol change is checked off with evidence.
+    plan: openspec/changes/daemon-protocol/proposal.md
+    notes:
+      - 2026-11-30, a protocol version replaces the exact build check, which every release broke for every running window (operator, 2026-11-30).
 archive:
   - id: RAWR-021
     title: Draw the picker search box at the bottom

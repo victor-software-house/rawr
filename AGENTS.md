@@ -34,6 +34,10 @@ The README describes the behaviour; this file holds the rules for changing it.
    The daemon never reads `REX_SESSION` or `REX_BLOCK`, and `link::spawn` removes both from its environment.
 5. The repository is public.
    Examples, fixtures and docs use invented session titles, folders and IDs, never ones taken from a real machine.
+6. The daemon admits a client by `PROTOCOL` in `src/daemon.rs`, never by its binary: a client with the daemon's protocol is admitted whatever build it runs, so a release that changes no message leaves every running window in place.
+   Bump `PROTOCOL` in the same change whenever a `ToDaemon` or `FromDaemon` message changes shape or meaning, or the daemon stops doing something a client relies on.
+   A client with a newer protocol replaces the daemon; one with an older protocol never stops it, and its window shows a notice to restart.
+   The shape test in `src/daemon.rs` compares `hello` and `refused` with `testdata/daemon/`, so a shape change without a bump shows in review as a fixture change beside an unchanged constant.
 
 ## Development
 
