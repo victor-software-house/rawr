@@ -185,12 +185,12 @@ pub(crate) fn locate(state: &Path, claude: &Path, session: &SessionId) -> Result
     })
 }
 
-/// Refuses `session` when a live Claude process holds it, naming the block
-/// that recorded it when one did.
+/// Refuses `session` when a running Claude process has it open, naming the
+/// block that recorded it when one did.
 ///
 /// # Errors
 ///
-/// Fails when `live` holds the session.
+/// Fails when `live` contains the session.
 pub(crate) fn refuse_live(
     session: &SessionId,
     live: &HashSet<String>,
@@ -262,8 +262,8 @@ pub(crate) fn command_line(exe: &Path, session: &SessionId) -> Option<String> {
 ///
 /// # Errors
 ///
-/// Fails when the session is not found, a live process holds it, its folder
-/// is gone, or `claude` cannot start.
+/// Fails when the session is not found, a running process has it open, its
+/// folder is gone, or `claude` cannot start.
 pub(crate) fn exec(session: &SessionId) -> Result<Infallible> {
     let state = index::state_dir()?;
     let recorded = locate(&state, &session::claude_dir()?, session)?;
@@ -326,7 +326,7 @@ pub(crate) fn run(session: &SessionId, asked: &Asked, focus: Focus) -> Result<Re
     let rex_session = match pane {
         Some((_, home)) => home.id,
         None => env::var("REX_SESSION").context(
-            "no pane of the Rex server holds the session and REX_SESSION is not set, so rawr has no Rex session to open a tab in",
+            "no pane of the Rex server has the session and REX_SESSION is not set, so rawr has no Rex session to open a tab in",
         )?,
     };
     open_tab(&mut client, session, &recorded, &rex_session, focus)

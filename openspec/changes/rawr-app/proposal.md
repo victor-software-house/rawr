@@ -14,7 +14,7 @@ Nobody learns four verbs to answer two questions: which Claude needs me, and how
    It lists every Rex pane that has a Claude session, with what that Claude is doing, kept current from Rex's event stream.
    The selected pane shows its sessions and the session's overview, conversation, activity and files; `ctrl+f` searches every local session.
    From the app the user goes to a pane in the Rex app, or resumes a session in the terminal that ran `rawr` or in a new tab.
-2. Panes that need the user come first, then Failed, Done, Working, Idle and Stopped, then the sessions no open pane holds.
+2. Panes that need the user come first, then Failed, Done, Working, Idle and Stopped, then the sessions no open pane lists.
 3. The app always draws something.
    With no Rex server it says so and still offers search; with no sessions anywhere it says that.
 4. `rawr pick` and `rawr find` go.

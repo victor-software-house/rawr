@@ -69,7 +69,7 @@ fn holds_all(text: &str, terms: &[String]) -> bool {
 }
 
 /// The sessions under `claude` that still have a transcript and that no
-/// process in `live` holds, newest prompt first.
+/// process in `live` has open, newest prompt first.
 ///
 /// # Errors
 ///

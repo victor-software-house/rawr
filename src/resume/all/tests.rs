@@ -120,7 +120,11 @@ fn every_pane_is_resumed_or_skipped_with_its_reason_and_one_failure_does_not_sto
         rows[..4],
         [
             row(1, Fate::Resumed, None),
-            row(2, Fate::Skipped, Some("a running Claude holds the session")),
+            row(
+                2,
+                Fate::Skipped,
+                Some("a running Claude has the session open")
+            ),
             row(
                 3,
                 Fate::Skipped,
@@ -299,18 +303,22 @@ fn a_binary_path_rawr_cannot_paste_skips_every_pane_that_would_have_taken_it() {
 fn the_rows_print_as_a_table_and_as_json_with_no_reason_when_there_is_none() {
     let rows = vec![
         row(1, Fate::Resumed, None),
-        row(2, Fate::Skipped, Some("a running Claude holds the session")),
+        row(
+            2,
+            Fate::Skipped,
+            Some("a running Claude has the session open"),
+        ),
     ];
     let json = serde_json::to_value(&rows).unwrap();
     assert_eq!(json[0]["outcome"], "resumed");
     assert_eq!(json[0]["block"], block(1));
     assert!(json[0].get("reason").is_none());
     assert_eq!(json[1]["outcome"], "skipped");
-    assert_eq!(json[1]["reason"], "a running Claude holds the session");
+    assert_eq!(json[1]["reason"], "a running Claude has the session open");
     let text = Document::new()
         .table(table(&rows))
         .render(RenderOptions::new(ColorMode::Never).width(200));
-    for cell in [SESSIONS[0], "Resumed", "Skipped", "a running Claude holds"] {
+    for cell in [SESSIONS[0], "Resumed", "Skipped", "a running Claude has"] {
         assert!(text.contains(cell), "{cell} is missing from {text}");
     }
 }

@@ -2,7 +2,7 @@
 
 ## Context
 
-`open_hit` in `src/app/state.rs` turns Enter on a result, or a click on the selected result, into `Action::GoTo` when a live Claude holds the session, and into `Action::Resume` otherwise.
+`open_hit` in `src/app/state.rs` turns Enter on a result, or a click on the selected result, into `Action::GoTo` when a running Claude has the session open, and into `Action::Resume` otherwise.
 The panes list comes from the daemon through `set_panes`, sorted by attention, with closed panes last under Closed.
 A closed pane already draws as this change needs an opened one to: its session view has Resume and no Go to pane.
 

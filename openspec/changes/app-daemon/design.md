@@ -17,7 +17,7 @@ rawr is smaller: one binary is both sides, and every message fits in one line.
 ## Decisions
 
 1. **One daemon holds what every window shares, and acts in Rex for it.**
-   - `rawr daemon` keeps the Rex connection and the pane list built from it, the sessions no open pane holds, what it has read of each transcript, and the search catalog.
+   - `rawr daemon` keeps the Rex connection and the pane list built from it, the sessions no open pane lists, what it has read of each transcript, and the search catalog.
    - It also runs the window's actions in Rex: going to a pane, handing a floating window over to a copy in another tab, and resuming a session in a tab of its own.
      The window only asks, and the daemon answers with a `notice` when an action fails.
    - A resume in the window's own pane is the one action the window does itself: the daemon answers `exec`, and the window gives the terminal back and becomes `rawr <agent>` with the resume arguments and the recorded flags ([agent-launcher][agent-launcher] decision 4).
@@ -98,11 +98,11 @@ rawr is smaller: one binary is both sides, and every message fits in one line.
    - Considered: reading forward to the end before sending anything.
      It lost: a 288 MB transcript took about 3 seconds to show anything, and a second click waited for the first read.
 
-9. **Sessions no pane holds are listed too.**
+9. **Sessions in no pane are listed too.**
    - Every 15 seconds, on its own thread, the daemon lists the transcripts written in the last day, newest first, up to 40, leaving out scripted runs started in a temporary folder.
-   - Each one no open pane holds joins `panes` as a closed pane, after the open ones.
+   - Each one no open pane lists joins `panes` as a closed pane, after the open ones.
    - A Rex event never waits for this listing: `panes` goes out with the last closed list the thread found.
-   - Considered: listing only what the pane index holds.
+   - Considered: listing only the sessions the pane index records.
      It lost: a session whose pane closed vanished from the app, though its transcript was still there to resume.
 
 10. **The caches go with the last client.**

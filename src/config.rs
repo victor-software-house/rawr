@@ -60,7 +60,7 @@ pub(crate) struct Config {
 #[derive(Debug, Clone, Deserialize, Validate)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct History {
-    /// The most sessions one pane's index holds.
+    /// The most sessions one pane's index keeps.
     #[garde(custom(at_least_one))]
     pub(crate) per_pane: usize,
 }

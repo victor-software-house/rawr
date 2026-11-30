@@ -76,8 +76,8 @@ pub(crate) fn table(rows: &[Row]) -> Table {
 /// pane index under `state` lists one, in the server's order, through
 /// `resume`, which types into the block.
 ///
-/// A pane is skipped, and nothing is typed, when a live Claude holds the
-/// session (`live`), the session's folder is gone, the binary at `exe` has
+/// A pane is skipped, and nothing is typed, when a running Claude has the
+/// session open (`live`), the session's folder is gone, the binary at `exe` has
 /// no path rawr can paste, or the pane's own shell is not in the foreground.
 /// A pane whose shell leaves its prompt while `resume` types is skipped too,
 /// since `resume` opens no tab. A pane whose resume fails is reported, and
@@ -149,7 +149,7 @@ pub(crate) fn run(
 /// What every pane is checked against before rawr types into it.
 #[derive(Debug)]
 struct Checks<'a> {
-    /// The sessions a live Claude holds.
+    /// The sessions a running Claude has open.
     live: &'a HashSet<String>,
     /// The rawr binary, whose path goes into the pane.
     exe: &'a Path,
@@ -176,7 +176,7 @@ fn attempt(
     let Checks { live, exe } = checks;
     let session: SessionId = newest.session_id.parse()?;
     if live.contains(session.as_str()) {
-        return Ok(skipped("a running Claude holds the session"));
+        return Ok(skipped("a running Claude has the session open"));
     }
     if !newest.cwd.is_dir() {
         return Ok(skipped(format!(

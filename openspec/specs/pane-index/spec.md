@@ -17,7 +17,7 @@ Record which Claude Code sessions started in which Rex pane, so a restored pane 
 
 ### Requirement: Keep the five newest sessions
 
-A pane index SHALL hold at most five sessions, newest first, with no session listed twice.
+A pane index SHALL keep at most five sessions, newest first, with no session listed twice.
 
 #### Scenario: A sixth session starts
 

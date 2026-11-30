@@ -18,7 +18,7 @@ rawr SHALL drop an entry whose `transcript_seen` is set and whose transcript fil
 
 ### Requirement: Bound each pane by config
 
-A pane index SHALL hold at most `history.per_pane` sessions, newest first.
+A pane index SHALL keep at most `history.per_pane` sessions, newest first.
 
 #### Scenario: A smaller bound
 

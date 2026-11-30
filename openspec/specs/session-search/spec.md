@@ -8,7 +8,7 @@ Let the picker find any resumable local Claude Code session by the words the use
 
 ### Requirement: Search every resumable local session
 
-The picker SHALL search the sessions named in `~/.claude/history.jsonl` whose transcript exists under `~/.claude/projects/` and which no running Claude Code process holds.
+The picker SHALL search the sessions named in `~/.claude/history.jsonl` whose transcript exists under `~/.claude/projects/` and which no running Claude Code process has open.
 
 #### Scenario: A session whose transcript is gone
 

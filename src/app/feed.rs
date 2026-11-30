@@ -35,11 +35,11 @@ pub(crate) struct Pane {
     pub(crate) progress: Option<u8>,
     /// The deciding record's line: what Claude is doing or waits for.
     pub(crate) msg: Option<String>,
-    /// The pane's sessions, newest first, each marked when a live Claude
-    /// holds it.
+    /// The pane's sessions, newest first, each marked when a running Claude
+    /// has it open.
     pub(crate) sessions: Vec<(Agent, bool)>,
     /// Whether the pane is gone: a session written lately that no open
-    /// pane holds, listed so it can be resumed.
+    /// pane lists, shown so it can be resumed.
     #[serde(default)]
     pub(crate) closed: bool,
     /// Whether the pane stands for a session chosen from the search that no
@@ -230,11 +230,11 @@ fn view(panes: &BTreeMap<String, Tracked>, dir: &Path, titles: &mut Titles) -> V
 }
 
 /// The open panes, then a closed pane for each of `closed` that no open
-/// pane holds.
+/// pane lists.
 pub(crate) fn with_closed(open: &[Pane], closed: &[Agent]) -> Vec<Pane> {
     let live = session::live_sessions().unwrap_or_default();
     let mut listed = open.to_vec();
-    let held: HashSet<String> = listed
+    let open_ids: HashSet<String> = listed
         .iter()
         .flat_map(|pane| {
             pane.sessions
@@ -245,7 +245,7 @@ pub(crate) fn with_closed(open: &[Pane], closed: &[Agent]) -> Vec<Pane> {
     listed.extend(
         closed
             .iter()
-            .filter(|agent| !held.contains(&agent.session_id))
+            .filter(|agent| !open_ids.contains(&agent.session_id))
             .map(|agent| Pane {
                 session_id: String::new(),
                 block_id: format!("closed:{}", agent.session_id),
@@ -318,8 +318,8 @@ fn pane(
     let sessions: Vec<(Agent, bool)> = session::resumable(index.entries(), &HashSet::new(), titles)
         .into_iter()
         .map(|agent| {
-            let held = live.contains(&agent.session_id);
-            (agent, held)
+            let running = live.contains(&agent.session_id);
+            (agent, running)
         })
         .collect();
     if sessions.is_empty() {

@@ -1,5 +1,5 @@
-//! What the picker knows about a Claude session: whether a live process holds
-//! it, its title, and how long ago it was active.
+//! What the picker knows about a Claude session: whether a running process has
+//! it open, its title, and how long ago it was active.
 
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
@@ -102,7 +102,7 @@ fn is_alive(pid: i32) -> bool {
     })
 }
 
-/// Session IDs that a live Claude process holds now.
+/// Session IDs that a running Claude process has open now.
 pub(crate) fn live_sessions() -> Result<HashSet<String>> {
     let dir = claude_dir()?.join("sessions");
     let entries = match fs::read_dir(&dir) {

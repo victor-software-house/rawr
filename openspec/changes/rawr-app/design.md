@@ -54,7 +54,7 @@ The `gh` CLI is the counter-example: dozens of verbs, each printing once, and no
    | Idle | `○` | dim |
    | Stopped | `·` | dim |
 
-   - Panes sort by that order, then by the newest session's age, and the sessions no open pane holds come last.
+   - Panes sort by that order, then by the newest session's age, and the sessions no open pane lists come last.
    - Status colours are roles in `theme.rs` set to ANSI slots, so the terminal's palette shows through, as herdr's explorer does.
    - The words are the ones `rawr status` prints.
 
@@ -84,7 +84,7 @@ The `gh` CLI is the counter-example: dozens of verbs, each printing once, and no
      That is a client action, which needs Remote Control turned on in the app; when the app refuses, the status line shows the app's message.
    - `enter` on a session, or `r`, resumes it.
      In a window tiled in its tab, the terminal is given back and rawr becomes `claude --resume`; a floating window opens the resume in a new tab of the pane's session.
-     A session a live Claude holds is not offered.
+     A session a running Claude has open is not offered.
    - `/` filters what has focus; `ctrl+f` searches every local session through the daemon.
    - `1` and `2` focus a column, `tab` walks the columns, and `←` `→` or `[` `]` walk the session's tabs.
    - `?` shows the keys; `esc` goes back to the panes and `q`, `esc` there, or `ctrl+c` quits.
