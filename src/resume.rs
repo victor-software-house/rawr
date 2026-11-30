@@ -1,7 +1,8 @@
 //! `rawr resume <session>`: resumes a Claude session by its ID with no
-//! terminal. It types the resume into the pane that recorded the session
-//! when that pane's own shell waits at its prompt, else it opens a new tab
-//! that takes no focus.
+//! terminal. It resumes in the pane that recorded the session: typed into
+//! its own shell when that waits at its prompt, or by the rawr window that
+//! runs there, which replaces itself. A pane that runs another program, or
+//! is gone, gets a new tab that takes no focus.
 
 use std::collections::HashSet;
 use std::convert::Infallible;
@@ -16,8 +17,10 @@ use std::{env, error, fmt, fs, process, thread};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::Serialize;
 
+use crate::daemon::link;
 use crate::index::{self, BlockId};
 use crate::rex::{Client, Endpoint, Input, Key, Processes, Session, session_is_gone};
+use crate::session::Agent;
 use crate::{catalog, session};
 
 /// The shells whose prompt rawr types into.
@@ -83,8 +86,8 @@ pub(crate) enum Asked {
     Recorded,
     /// This pane, else a new tab in its Rex session.
     Pane(BlockId),
-    /// This pane only: a pane that cannot take the typing is an error, and
-    /// no tab opens.
+    /// This pane only: a pane that takes neither the typing nor a rawr
+    /// window's resume is an error, and no tab opens.
     PaneOnly(BlockId),
     /// A new tab, whatever pane recorded the session.
     Tab,
@@ -103,7 +106,8 @@ pub(crate) enum Focus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Place {
-    /// Typed into a pane's own shell.
+    /// In the pane: typed into its own shell, or started by the rawr window
+    /// that ran there.
     Pane,
     /// A new tab.
     Tab,
@@ -287,12 +291,22 @@ pub(crate) fn exec(session: &SessionId) -> Result<Infallible> {
 
 /// Resumes `session` where `asked` says, and reports where it went.
 ///
+/// `near` is the Rex session of the caller: a new tab opens in it when no
+/// pane of the Rex server has the session, and the app that shows the tab is
+/// the one connected to it. The command line passes its own `REX_SESSION`, and
+/// the daemon passes the session of the window that asked.
+///
 /// # Errors
 ///
 /// Fails when the session is not found or already runs, its folder is gone,
 /// the Rex server refuses a call, no Rex session can take a new tab, or
 /// the agent did not take the pane rawr typed into.
-pub(crate) fn run(session: &SessionId, asked: &Asked, focus: Focus) -> Result<Resumed> {
+pub(crate) fn run(
+    session: &SessionId,
+    asked: &Asked,
+    focus: Focus,
+    near: Option<&str>,
+) -> Result<Resumed> {
     let state = index::state_dir()?;
     // Held until this call returns, through the wait for the agent.
     let _lock = lock_session(&state, session)?;
@@ -313,8 +327,16 @@ pub(crate) fn run(session: &SessionId, asked: &Asked, focus: Focus) -> Result<Re
         let exe = env::current_exe().context("find the rawr binary")?;
         // Rex reports executables with symlinks resolved.
         let rawr = fs::canonicalize(&exe).with_context(|| format!("resolve {}", exe.display()))?;
-        match try_pane(&mut client, home, block, session, &state, (&exe, &rawr))? {
-            Tried::Typed(resumed) => return Ok(resumed),
+        let tried = try_place(
+            &mut client,
+            (home, block),
+            (session, &recorded),
+            &state,
+            (&exe, &rawr),
+            |agent, marker| link::exec_in(&block.rex_id(), agent, marker),
+        )?;
+        match tried {
+            Tried::Resumed(resumed) => return Ok(resumed),
             Tried::Refused(reason) => refusal = Some(reason.to_owned()),
         }
     } else if let Asked::PaneOnly(block) = asked {
@@ -323,13 +345,24 @@ pub(crate) fn run(session: &SessionId, asked: &Asked, focus: Focus) -> Result<Re
     if let (Asked::PaneOnly(_), Some(reason)) = (asked, refusal) {
         return Err(PaneOnlyRefused(reason).into());
     }
-    let rex_session = match pane {
-        Some((_, home)) => home.id,
-        None => env::var("REX_SESSION").context(
-            "no pane of the Rex server has the session and REX_SESSION is not set, so rawr has no Rex session to open a tab in",
-        )?,
-    };
-    open_tab(&mut client, session, &recorded, &rex_session, focus)
+    let rex_session = tab_session(pane.map(|(_, home)| home), near)?;
+    open_tab(&mut client, session, &recorded, &rex_session, (focus, near))
+}
+
+/// The Rex session a new tab opens in: the pane's own, else the caller's,
+/// `near`. Nothing else names one, and the environment is not read.
+///
+/// # Errors
+///
+/// Fails when no pane has the session and the caller names no Rex session.
+fn tab_session(home: Option<Session>, near: Option<&str>) -> Result<String> {
+    match (home, near) {
+        (Some(home), _) => Ok(home.id),
+        (None, Some(near)) => Ok(near.to_owned()),
+        (None, None) => bail!(
+            "no pane of the Rex server has the session and no Rex session is known to open a tab in"
+        ),
+    }
 }
 
 /// A `Asked::PaneOnly` resume that the pane could not take, so rawr opened
@@ -349,9 +382,74 @@ impl error::Error for PaneOnlyRefused {}
 #[derive(Debug, PartialEq, Eq)]
 enum Tried {
     /// The agent took the pane.
-    Typed(Resumed),
-    /// Nothing was typed, or the typing stopped; why.
+    Resumed(Resumed),
+    /// Nothing was typed and no window was asked, or the typing stopped; why.
     Refused(&'static str),
+}
+
+/// Resumes in `block`, a pane of `home`, and waits for the agent to take it:
+/// by typing when the pane's own shell is in the foreground, else by asking
+/// the rawr window that runs there, through `ask_window`, to replace itself.
+/// `ask_window` is given the agent and the marker the window leaves its pid
+/// in, and says whether a window took the request. `binaries` is the rawr
+/// binary as the shell runs it, and as Rex reports it.
+///
+/// A pane that runs another program, with no rawr window, is refused.
+///
+/// # Errors
+///
+/// Fails when the Rex server refuses a call, `ask_window` fails, or the
+/// agent did not take the pane.
+fn try_place(
+    client: &mut Client,
+    pane: (&Session, &BlockId),
+    resume: (&SessionId, &Recorded),
+    state: &Path,
+    binaries: (&Path, &Path),
+    ask_window: impl FnOnce(&Agent, &Path) -> Result<bool>,
+) -> Result<Tried> {
+    let (home, block) = pane;
+    let (session, recorded) = resume;
+    if shell_at(client, &home.id, &block.rex_id())?.is_some() {
+        return try_pane(client, home, block, session, state, binaries);
+    }
+    let marker = marker_path(state, session, block);
+    remove_marker(&marker)?;
+    if !ask_window(&window_agent(session, recorded)?, &marker)? {
+        return Ok(Tried::Refused(
+            "the pane runs a program that is neither its own shell nor a rawr window",
+        ));
+    }
+    wait_for_agent(
+        client,
+        &home.id,
+        &block.rex_id(),
+        &marker,
+        binaries.1,
+        Via::Window,
+    )?;
+    Ok(Tried::Resumed(Resumed {
+        session: session.to_string(),
+        rex_session: home.id.clone(),
+        block: block.rex_id(),
+        into: Place::Pane,
+    }))
+}
+
+/// The session as a window starts it: its folder, and its title as a new tab
+/// would show it.
+fn window_agent(session: &SessionId, recorded: &Recorded) -> Result<Agent> {
+    let cwd = recorded
+        .cwd
+        .to_str()
+        .with_context(|| format!("{} is not UTF-8", recorded.cwd.display()))?;
+    Ok(Agent {
+        session_id: session.to_string(),
+        cwd: cwd.to_owned(),
+        title: tab_label(recorded),
+        idle: None,
+        transcript: recorded.transcript.clone(),
+    })
 }
 
 /// Types the resume into `block`, a pane of `home`, and waits for the agent
@@ -383,8 +481,8 @@ fn try_pane(
             "the pane's own shell left its prompt while rawr typed",
         ));
     }
-    wait_for_agent(client, &home.id, &block.rex_id(), &marker, rawr)?;
-    Ok(Tried::Typed(Resumed {
+    wait_for_agent(client, &home.id, &block.rex_id(), &marker, rawr, Via::Typed)?;
+    Ok(Tried::Resumed(Resumed {
         session: session.to_string(),
         rex_session: home.id.clone(),
         block: block.rex_id(),
@@ -491,7 +589,7 @@ pub(crate) fn marker_path(state: &Path, session: &SessionId, block: &BlockId) ->
 
 /// Writes this process's pid to `marker` through a temporary file, so a
 /// reader never sees a partial one.
-fn write_marker(marker: &Path) -> Result<()> {
+pub(crate) fn write_marker(marker: &Path) -> Result<()> {
     let dir = marker.parent().context("the marker has no folder")?;
     fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
     let name = marker.file_name().context("the marker has no name")?;
@@ -548,6 +646,15 @@ pub(crate) fn confirmed(marker: Option<u32>, processes: &Processes, rawr: &Path)
             .is_some_and(|path| Path::new(path) != rawr)
 }
 
+/// How rawr asked the agent into a pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Via {
+    /// It typed the resume into the pane's own shell.
+    Typed,
+    /// It asked the rawr window that runs in the pane to replace itself.
+    Window,
+}
+
 /// Waits up to [`START`] for the agent to take `block` (see [`confirmed`]),
 /// then removes the marker, whether or not it came.
 ///
@@ -555,13 +662,14 @@ pub(crate) fn confirmed(marker: Option<u32>, processes: &Processes, rawr: &Path)
 ///
 /// Fails when the Rex server refuses a call, the marker cannot be read, or
 /// the agent did not take the pane by the deadline: `--exec` refused, never
-/// ran, or its exec failed.
+/// ran, or its exec failed, or the window's exec failed.
 pub(crate) fn wait_for_agent(
     client: &mut Client,
     rex_session: &str,
     block: &str,
     marker: &Path,
     rawr: &Path,
+    via: Via,
 ) -> Result<()> {
     let until = Instant::now() + START;
     let outcome = loop {
@@ -577,10 +685,16 @@ pub(crate) fn wait_for_agent(
             break Ok(());
         }
         if Instant::now() >= until {
-            break Err(anyhow!(
-                "rawr typed the resume into pane {block}, and the agent did not start there within {} seconds; input may be left in the pane",
-                START.as_secs()
-            ));
+            break Err(match via {
+                Via::Typed => anyhow!(
+                    "rawr typed the resume into pane {block}, and the agent did not start there within {} seconds; input may be left in the pane",
+                    START.as_secs()
+                ),
+                Via::Window => anyhow!(
+                    "rawr asked the rawr window in pane {block} to resume, and the agent did not start there within {} seconds",
+                    START.as_secs()
+                ),
+            });
         }
         thread::sleep(LOOK);
     };
@@ -595,8 +709,9 @@ fn open_tab(
     session: &SessionId,
     recorded: &Recorded,
     rex_session: &str,
-    focus: Focus,
+    show: (Focus, Option<&str>),
 ) -> Result<Resumed> {
+    let (focus, near) = show;
     let cwd = recorded
         .cwd
         .to_str()
@@ -613,8 +728,7 @@ fn open_tab(
         false,
     )?;
     if focus == Focus::Show {
-        let near = env::var("REX_SESSION").unwrap_or_else(|_| rex_session.to_owned());
-        client.show_new_tab(&near, rex_session, &tab.window_id)?;
+        client.show_new_tab(near.unwrap_or(rex_session), rex_session, &tab.window_id)?;
     }
     let block = tab.block_id.with_context(|| {
         format!(

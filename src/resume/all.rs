@@ -9,8 +9,8 @@ use ctl_core::prelude::*;
 use serde::Serialize;
 
 use crate::index::{BlockId, Entry, PaneIndex};
-use crate::resume::{PaneOnlyRefused, Resumed, SessionId, command_line, shell_at};
-use crate::rex::{Client, Session, session_is_gone};
+use crate::resume::{PaneOnlyRefused, Resumed, SessionId};
+use crate::rex::{Client, session_is_gone};
 
 /// What became of one pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -74,13 +74,15 @@ pub(crate) fn table(rows: &[Row]) -> Table {
 
 /// Resumes the newest session of each terminal block of the Rex server whose
 /// pane index under `state` lists one, in the server's order, through
-/// `resume`, which types into the block.
+/// `resume`, which types into the block or asks the rawr window that runs
+/// there to replace itself.
 ///
 /// A pane is skipped, and nothing is typed, when a running Claude has the
-/// session open (`live`), the session's folder is gone, the binary at `exe` has
-/// no path rawr can paste, or the pane's own shell is not in the foreground.
-/// A pane whose shell leaves its prompt while `resume` types is skipped too,
-/// since `resume` opens no tab. A pane whose resume fails is reported, and
+/// session open (`live`) or the session's folder is gone. A pane that
+/// `resume` cannot take is skipped too, since `resume` opens no tab: one that
+/// runs a program that is neither its own shell nor a rawr window, one whose
+/// shell leaves its prompt while `resume` types, or one whose shell needs a
+/// binary path rawr cannot paste. A pane whose resume fails is reported, and
 /// the others go on.
 ///
 /// # Errors
@@ -91,10 +93,8 @@ pub(crate) fn run(
     client: &mut Client,
     state: &Path,
     live: &HashSet<String>,
-    exe: &Path,
     mut resume: impl FnMut(&SessionId, &BlockId) -> Result<Resumed>,
 ) -> Result<Vec<Row>> {
-    let checks = Checks { live, exe };
     let mut resumed = HashSet::new();
     let mut rows = Vec::new();
     for home in client.sessions()? {
@@ -125,13 +125,8 @@ pub(crate) fn run(
             let Some(newest) = pane.entries().first() else {
                 continue;
             };
-            let (outcome, reason) = match attempt(
-                client,
-                (&home, &block, newest),
-                &checks,
-                &mut resumed,
-                &mut resume,
-            ) {
+            let (outcome, reason) = match attempt((&block, newest), live, &mut resumed, &mut resume)
+            {
                 Ok(done) => done,
                 Err(error) => (Fate::Failed, Some(format!("{error:#}"))),
             };
@@ -146,15 +141,6 @@ pub(crate) fn run(
     Ok(rows)
 }
 
-/// What every pane is checked against before rawr types into it.
-#[derive(Debug)]
-struct Checks<'a> {
-    /// The sessions a running Claude has open.
-    live: &'a HashSet<String>,
-    /// The rawr binary, whose path goes into the pane.
-    exe: &'a Path,
-}
-
 /// What became of one pane, and why when it was not a plain resume.
 type Done = (Fate, Option<String>);
 
@@ -162,18 +148,16 @@ fn skipped(reason: impl Into<String>) -> Done {
     (Fate::Skipped, Some(reason.into()))
 }
 
-/// Resumes `newest` in `block`, a pane of `home`, or says why it did not.
+/// Resumes `newest` in `block`, or says why it did not.
 /// A session it resumes joins `resumed`, so a session that is newest in two
 /// panes resumes once.
 fn attempt(
-    client: &mut Client,
-    pane: (&Session, &BlockId, &Entry),
-    checks: &Checks<'_>,
+    pane: (&BlockId, &Entry),
+    live: &HashSet<String>,
     resumed: &mut HashSet<String>,
     resume: &mut impl FnMut(&SessionId, &BlockId) -> Result<Resumed>,
 ) -> Result<Done> {
-    let (home, block, newest) = pane;
-    let Checks { live, exe } = checks;
+    let (block, newest) = pane;
     let session: SessionId = newest.session_id.parse()?;
     if live.contains(session.as_str()) {
         return Ok(skipped("a running Claude has the session open"));
@@ -184,15 +168,6 @@ fn attempt(
             newest.cwd.display()
         )));
     }
-    if command_line(exe, &session).is_none() {
-        return Ok(skipped(format!(
-            "{} has a character a shell could read as syntax, so rawr cannot type its path",
-            exe.display()
-        )));
-    }
-    if shell_at(client, &home.id, &block.rex_id())?.is_none() {
-        return Ok(skipped("the pane's own shell is not at its prompt"));
-    }
     if resumed.contains(session.as_str()) {
         return Ok(skipped("resumed in another pane by this run"));
     }
@@ -201,7 +176,7 @@ fn attempt(
             resumed.insert(session.to_string());
             Ok((Fate::Resumed, None))
         }
-        // The pane's shell left its prompt after the check above.
+        // The pane took neither the typing nor a rawr window's resume.
         Err(error) if error.is::<PaneOnlyRefused>() => Ok(skipped(error.to_string())),
         Err(error) => Err(error),
     }

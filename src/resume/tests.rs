@@ -9,9 +9,14 @@ use crate::rex::fake::FakeServer;
 const HANDSHAKE: &str = include_str!("../../testdata/rex/handshake.jsonl");
 const PANE: &str = include_str!("../../testdata/rex/resume-pane.jsonl");
 const CHANGED: &str = include_str!("../../testdata/rex/resume-changed.jsonl");
+const WINDOW: &str = include_str!("../../testdata/rex/resume-window.jsonl");
+const OTHER_PROGRAM: &str = include_str!("../../testdata/rex/resume-other-program.jsonl");
+const PLACE_SHELL: &str = include_str!("../../testdata/rex/resume-place-shell.jsonl");
+const TAB_NEAR: &str = include_str!("../../testdata/rex/resume-tab-near.jsonl");
 
 const SESSION: &str = "0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10";
 const REX_SESSION: &str = "session:0190a000-0000-7000-8000-00000000000a";
+const NEAR_SESSION: &str = "session:0190a000-0000-7000-8000-00000000000b";
 const BLOCK: &str = "block:01a1d2ce-9e06-715b-a2fb-e1fcb3c7f67e";
 
 fn session() -> SessionId {
@@ -28,6 +33,21 @@ fn processes(name: &str) -> Processes {
         env!("CARGO_MANIFEST_DIR")
     );
     serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn home() -> Session {
+    Session {
+        id: REX_SESSION.to_owned(),
+        label: "work".to_owned(),
+    }
+}
+
+fn recorded(cwd: &Path) -> Recorded {
+    Recorded {
+        cwd: cwd.to_path_buf(),
+        transcript: cwd.join("t.jsonl"),
+        block: Some(block(BLOCK)),
+    }
 }
 
 /// An empty folder of its own.
@@ -218,7 +238,7 @@ fn a_shell_at_its_prompt_gets_the_line_and_return_and_the_agent_starts() {
     fs::create_dir_all(marker.parent().unwrap()).unwrap();
     fs::write(&marker, "41600").unwrap();
     let rawr = Path::new("/opt/rawr/bin/rawr");
-    wait_for_agent(&mut client, REX_SESSION, BLOCK, &marker, rawr).unwrap();
+    wait_for_agent(&mut client, REX_SESSION, BLOCK, &marker, rawr, Via::Typed).unwrap();
     assert!(!marker.exists(), "the marker is removed after it is read");
     drop(client);
     server.finish();
@@ -285,6 +305,176 @@ fn a_binary_path_rawr_cannot_paste_is_refused_before_anything_is_typed() {
     server.finish();
     fs::remove_dir_all(&state).unwrap();
     assert!(matches!(tried.unwrap(), Tried::Refused(_)));
+}
+
+#[test]
+fn a_pane_that_shows_a_rawr_window_is_resumed_by_that_window_and_opens_no_tab() {
+    let server = FakeServer::start("resume-window", &[HANDSHAKE, WINDOW]);
+    let mut client = Client::connect(&server.endpoint).unwrap();
+    let state = folder("window");
+    let cwd = folder("window-cwd");
+    let rawr = Path::new("/opt/rawr/bin/rawr");
+    let marker = marker_path(&state, &session(), &block(BLOCK));
+    let mut asked = Vec::new();
+    let tried = try_place(
+        &mut client,
+        (&home(), &block(BLOCK)),
+        (&session(), &recorded(&cwd)),
+        &state,
+        (rawr, rawr),
+        |agent, at| {
+            asked.push((agent.clone(), at.to_path_buf()));
+            // The window leaves its pid before it replaces itself.
+            fs::create_dir_all(at.parent().unwrap())?;
+            fs::write(at, "41600")?;
+            Ok(true)
+        },
+    );
+    drop(client);
+    server.finish();
+    let marker_left = marker.exists();
+    fs::remove_dir_all(&state).unwrap();
+    fs::remove_dir_all(&cwd).unwrap();
+    assert_eq!(
+        tried.unwrap(),
+        Tried::Resumed(Resumed {
+            session: SESSION.to_owned(),
+            rex_session: REX_SESSION.to_owned(),
+            block: BLOCK.to_owned(),
+            into: Place::Pane,
+        })
+    );
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].0.session_id, SESSION);
+    assert_eq!(asked[0].0.cwd, cwd.to_str().unwrap());
+    assert_eq!(asked[0].1, marker);
+    assert!(!marker_left, "the marker is removed after it is read");
+}
+
+#[test]
+fn a_pane_that_shows_a_rawr_window_is_resumed_even_when_the_binary_path_cannot_be_pasted() {
+    let server = FakeServer::start("resume-window-path", &[HANDSHAKE, WINDOW]);
+    let mut client = Client::connect(&server.endpoint).unwrap();
+    let state = folder("window-path");
+    let cwd = folder("window-path-cwd");
+    // Rex reports the binary by this path; the shell would run it by one that
+    // a line typed into a pane could not carry.
+    let rawr = Path::new("/opt/rawr/bin/rawr");
+    let exe = Path::new("/Users/dev/My Tools/rawr");
+    let tried = try_place(
+        &mut client,
+        (&home(), &block(BLOCK)),
+        (&session(), &recorded(&cwd)),
+        &state,
+        (exe, rawr),
+        |_, at| {
+            fs::create_dir_all(at.parent().unwrap())?;
+            fs::write(at, "41600")?;
+            Ok(true)
+        },
+    );
+    drop(client);
+    server.finish();
+    fs::remove_dir_all(&state).unwrap();
+    fs::remove_dir_all(&cwd).unwrap();
+    assert!(matches!(tried.unwrap(), Tried::Resumed(_)));
+}
+
+#[test]
+fn a_fallback_tab_opens_in_the_given_session_and_shows_in_the_app_near_it() {
+    let server = FakeServer::start("resume-tab-near", &[HANDSHAKE, TAB_NEAR]);
+    let mut client = Client::connect(&server.endpoint).unwrap();
+    let recorded = Recorded {
+        cwd: PathBuf::from("/work/shop"),
+        transcript: PathBuf::from("/work/t.jsonl"),
+        block: None,
+    };
+    // The tab belongs to the Rex session of the pane, while the app that
+    // shows it is the one connected to the asking window's session.
+    let resumed = open_tab(
+        &mut client,
+        &session(),
+        &recorded,
+        REX_SESSION,
+        (Focus::Show, Some(NEAR_SESSION)),
+    );
+    drop(client);
+    server.finish();
+    assert_eq!(
+        resumed.unwrap(),
+        Resumed {
+            session: SESSION.to_owned(),
+            rex_session: REX_SESSION.to_owned(),
+            block: "block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c2a02".to_owned(),
+            into: Place::Tab,
+        }
+    );
+}
+
+#[test]
+fn a_fallback_tab_opens_in_the_panes_session_else_the_callers_and_never_a_guess() {
+    assert_eq!(
+        tab_session(Some(home()), Some(NEAR_SESSION)).unwrap(),
+        REX_SESSION
+    );
+    assert_eq!(tab_session(None, Some(NEAR_SESSION)).unwrap(), NEAR_SESSION);
+    let error = tab_session(None, None).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "no pane of the Rex server has the session and no Rex session is known to open a tab in"
+    );
+}
+
+#[test]
+fn a_pane_that_runs_another_program_is_refused_when_no_window_runs_in_it() {
+    let server = FakeServer::start("resume-other-program", &[HANDSHAKE, OTHER_PROGRAM]);
+    let mut client = Client::connect(&server.endpoint).unwrap();
+    let state = folder("other-program");
+    let cwd = folder("other-program-cwd");
+    let rawr = Path::new("/opt/rawr/bin/rawr");
+    let tried = try_place(
+        &mut client,
+        (&home(), &block(BLOCK)),
+        (&session(), &recorded(&cwd)),
+        &state,
+        (rawr, rawr),
+        |_, _| Ok(false),
+    );
+    drop(client);
+    server.finish();
+    fs::remove_dir_all(&state).unwrap();
+    fs::remove_dir_all(&cwd).unwrap();
+    assert_eq!(
+        tried.unwrap(),
+        Tried::Refused("the pane runs a program that is neither its own shell nor a rawr window")
+    );
+}
+
+#[test]
+fn a_shell_at_its_prompt_is_typed_into_and_no_window_is_asked() {
+    let server = FakeServer::start("resume-place-shell", &[HANDSHAKE, PLACE_SHELL]);
+    let mut client = Client::connect(&server.endpoint).unwrap();
+    let state = folder("place-shell");
+    let cwd = folder("place-shell-cwd");
+    let rawr = Path::new("/opt/rawr/bin/rawr");
+    let tried = try_place(
+        &mut client,
+        (&home(), &block(BLOCK)),
+        (&session(), &recorded(&cwd)),
+        &state,
+        (rawr, rawr),
+        |_, _| bail!("no window is asked"),
+    );
+    drop(client);
+    server.finish();
+    fs::remove_dir_all(&state).unwrap();
+    fs::remove_dir_all(&cwd).unwrap();
+    // The shell leaves its prompt after the first key, as in the changed
+    // foreground above; the answer is the typing's, not a window's.
+    assert_eq!(
+        tried.unwrap(),
+        Tried::Refused("the pane's own shell left its prompt while rawr typed")
+    );
 }
 
 #[test]

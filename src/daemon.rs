@@ -45,11 +45,19 @@ pub(crate) enum ToDaemon {
         block: String,
         carry: Carry,
     },
-    /// Resume a session: in a tab of `session` when the window floats, or
-    /// in the window itself, which the daemon answers with `exec`.
+    /// Resume a session: in its recorded pane or a tab when the window
+    /// floats, or in the window itself, which the daemon answers with
+    /// `exec`.
     Resume {
         agent: Agent,
-        session: Option<String>,
+    },
+    /// Make the window that runs in the pane `block` become `claude --resume`
+    /// for `agent`, after it writes its pid to `marker`. The daemon answers
+    /// `execed`. The sender is no window: its hello names no pane.
+    ExecIn {
+        block: String,
+        agent: Agent,
+        marker: PathBuf,
     },
     /// The facts of one transcript.
     Facts {
@@ -101,9 +109,17 @@ pub(crate) enum FromDaemon {
         view: u64,
         carry: Option<Carry>,
     },
-    /// The window should become `claude --resume` for `agent`.
+    /// The window should become `claude --resume` for `agent`, after it
+    /// writes its pid to `marker` when there is one: a `rawr resume` waits
+    /// for that pid to become the agent.
     Exec {
         agent: Agent,
+        marker: Option<PathBuf>,
+    },
+    /// The answer to `exec_in`: whether a window runs in the pane and was
+    /// told to become the agent.
+    Execed {
+        sent: bool,
     },
     /// One line for the window's status bar, such as why an action failed.
     Notice {

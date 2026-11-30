@@ -1,16 +1,14 @@
 //! What the daemon does in Rex for a window: going to a pane, handing a
-//! floating window over to a copy in another tab, and resuming a session in
-//! a tab of its own. The window only asks; nothing here runs in it.
+//! floating window over to a copy in another tab. The window only asks;
+//! nothing here runs in it.
 
 use std::env;
-use std::path::Path;
 
 use anyhow::{Context, Result};
 
 use super::Here;
 use crate::app::state::Carry;
 use crate::rex::{Client, Endpoint};
-use crate::session::Agent;
 
 /// What going to a pane needs from the daemon afterwards.
 pub(super) enum Went {
@@ -97,31 +95,6 @@ pub(super) fn floats(here: &Here) -> Result<bool> {
         .view(&here.session)?
         .find(&here.block)
         .is_some_and(|(_, _, layer)| layer.floats()))
-}
-
-/// Resumes `agent` in a new tab of `session_id`, or of the window's session,
-/// named by its title, and shows that tab.
-pub(super) fn resume_in_tab(here: &Here, agent: &Agent, session_id: Option<&str>) -> Result<()> {
-    anyhow::ensure!(
-        Path::new(&agent.cwd).is_dir(),
-        "{} no longer exists",
-        agent.cwd
-    );
-    let session = session_id.unwrap_or(&here.session);
-    let mut client = connect()?;
-    let label: String = agent.title.chars().take(128).collect();
-    let tab = client.open_tab(
-        session,
-        &label,
-        &agent.cwd,
-        &[
-            "claude".to_owned(),
-            "--resume".to_owned(),
-            agent.session_id.clone(),
-        ],
-        true,
-    )?;
-    client.show_new_tab(&here.session, session, &tab.window_id)
 }
 
 /// Brings `block_id` into view in its session: its window active, no other
