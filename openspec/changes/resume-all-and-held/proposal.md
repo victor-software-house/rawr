@@ -11,7 +11,7 @@ A tool that prunes Claude Code's session files has no way to learn which session
 1. `rawr resume --all` resumes the newest session of every pane that has one, each in its own pane, and opens no tab.
 2. `rawr held` prints every session in every pane index, newest first per pane, with its block ID and transcript path, from the state folder alone.
 3. `rawr status` colours its status words and mutes the placeholder title.
-4. The placeholder for a session with no title is `Untitled`, one constant in the code.
+4. The placeholder for a session with no title is `-`, one constant in the code.
 5. `rawr.lua` gains `rawr_held` and the `all` argument of `rawr_resume`, since it renders from the Clap command tree.
 
 ## Capabilities

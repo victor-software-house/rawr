@@ -20,7 +20,7 @@ use serde::Deserialize;
 use crate::index::Entry;
 
 /// The title of a session that has none.
-pub(crate) const UNTITLED: &str = "Untitled";
+pub(crate) const UNTITLED: &str = "-";
 
 /// A session the picker can offer.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, Deserialize)]

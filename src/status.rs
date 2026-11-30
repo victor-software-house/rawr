@@ -120,8 +120,7 @@ impl Status {
             Self::Failed => Role::Error,
             Self::Done => Role::Value,
             Self::Working => Role::Success,
-            Self::Idle => Role::Plain,
-            Self::Stopped => Role::Muted,
+            Self::Idle | Self::Stopped => Role::Muted,
         }
     }
 }
@@ -382,7 +381,7 @@ mod tests {
             (Status::NeedsInput, Role::Warning),
             (Status::Failed, Role::Error),
             (Status::Done, Role::Value),
-            (Status::Idle, Role::Plain),
+            (Status::Idle, Role::Muted),
             (Status::Stopped, Role::Muted),
         ];
         let row = |title: &str, status| Row {

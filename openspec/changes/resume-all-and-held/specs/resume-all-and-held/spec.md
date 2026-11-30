@@ -57,16 +57,16 @@
 #### Scenario: Roles of the status words
 
 - **WHEN** `rawr status` lists a Working, a Needs permission, a Failed, a Done, an Idle and a Stopped pane
-- **THEN** their words carry the roles Success, Warning, Error, Value, Plain and Muted
+- **THEN** their words carry the roles Success, Warning, Error, Value, Muted and Muted
 
-### Requirement: A session with no title is Untitled
+### Requirement: A session with no title shows a hyphen
 
-A session with no title SHALL be named `Untitled` everywhere rawr shows or compares a title.
+A session with no title SHALL be named `-` everywhere rawr shows or compares a title.
 
 #### Scenario: A transcript with no title
 
 - **WHEN** `rawr status` lists a pane whose newest transcript holds no title row
-- **THEN** the title column reads `Untitled`
+- **THEN** the title column reads `-`, muted
 
 ### Requirement: The Rex actions follow the new commands
 

@@ -7,6 +7,6 @@
 - [ ] 1.2 `rawr held` (decision 2).
   Done when the scenario of "rawr held lists the sessions rawr holds" passes in CI.
 - [ ] 1.3 The colours of `rawr status` and the `UNTITLED` constant (decisions 3 and 4).
-  Done when the scenarios of "rawr status colours its words" and "A session with no title is Untitled" pass in CI.
+  Done when the scenarios of "rawr status colours its words" and "A session with no title shows a hyphen" pass in CI.
 - [ ] 1.4 The Rex actions `rawr_held` and `all` (decision 5).
   Done when the scenario of "The Rex actions follow the new commands" passes in CI, and the golden `rawr.lua` holds both.

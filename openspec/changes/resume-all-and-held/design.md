@@ -53,15 +53,14 @@ The status word and the placeholder title are `Text` spans with a role, and the 
 | Needs permission, Needs an answer, Needs login, Needs input | `Warning` |
 | Failed | `Error` |
 | Done | `Value` |
-| Idle | `Plain` |
-| Stopped | `Muted` |
-| Title `Untitled` | `Muted` |
+| Idle, Stopped | `Muted` |
+| Title `-` | `Muted` |
 
 Piped and JSON output carry no colour, as ctl-core already decides.
 
 ### 4. One placeholder constant
 
-`session::UNTITLED` is `Untitled`.
+`session::UNTITLED` is `-`, a single hyphen, which a table cell and an app list show muted or as a plain dash.
 Every producer and every comparison uses it, so no code matches a literal.
 
 ### 5. The Rex actions follow the Clap tree
