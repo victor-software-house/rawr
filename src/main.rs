@@ -102,16 +102,8 @@ enum Command {
 struct ResumeArgs {
     /// The session to resume, by its ID.
     session: Option<resume::SessionId>,
-    /// Type the resume into this pane, by Rex block ID, instead of the one
-    /// that recorded the session.
-    #[arg(long, value_name = "BLOCK", value_parser = BlockId::try_new, requires = "session")]
-    pane: Option<BlockId>,
-    /// Open a new tab, whatever pane recorded the session.
-    #[arg(long, conflicts_with = "pane", requires = "session")]
-    tab: bool,
-    /// Bring a new tab into view.
-    #[arg(long, requires = "session", conflicts_with = "all")]
-    show: bool,
+    #[command(flatten)]
+    placement: Placement,
     /// Resume the newest session of every pane that has one, each in its own
     /// pane and never in a tab. A pane is skipped when a running Claude holds
     /// its session, its folder is gone, or its shell is not at its prompt;
@@ -124,6 +116,22 @@ struct ResumeArgs {
     exec: bool,
     #[command(flatten)]
     output: FormatArgs,
+}
+
+// Where `rawr resume <session>` runs the resume. A plain comment, since a doc
+// comment on a flattened struct could replace the command's own help.
+#[derive(Debug, Args)]
+struct Placement {
+    /// Type the resume into this pane, by Rex block ID, instead of the one
+    /// that recorded the session.
+    #[arg(long, value_name = "BLOCK", value_parser = BlockId::try_new, requires = "session")]
+    pane: Option<BlockId>,
+    /// Open a new tab, whatever pane recorded the session.
+    #[arg(long, conflicts_with = "pane", requires = "session")]
+    tab: bool,
+    /// Bring a new tab into view.
+    #[arg(long, requires = "session", conflicts_with = "all")]
+    show: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -358,12 +366,12 @@ fn resume_session(args: ResumeArgs) -> Result<Outcome> {
     if args.exec {
         match resume::exec(&session)? {}
     }
-    let asked = match (args.pane, args.tab) {
+    let asked = match (args.placement.pane, args.placement.tab) {
         (_, true) => resume::Asked::Tab,
         (Some(block), false) => resume::Asked::Pane(block),
         (None, false) => resume::Asked::Recorded,
     };
-    let focus = if args.show {
+    let focus = if args.placement.show {
         resume::Focus::Show
     } else {
         resume::Focus::Keep
@@ -565,7 +573,7 @@ mod tests {
             panic!("resume is the resume verb");
         };
         assert_eq!(args.session.expect("a session").as_str(), session);
-        assert_eq!(args.pane.expect("a pane").rex_id(), block);
+        assert_eq!(args.placement.pane.expect("a pane").rex_id(), block);
         for argv in [
             &["rawr", "resume", "not-a-uuid"][..],
             &["rawr", "resume", session, "--pane", "nonsense"],
