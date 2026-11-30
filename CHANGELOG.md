@@ -1,5 +1,19 @@
 # Changelog
 
+## rawr 0.0.5
+
+### Breaking
+
+- `rawr resume <session>` resumes a Claude Code session by its ID with no terminal.
+  It types the resume into the pane that recorded the session when that pane's own shell waits at its prompt, else it opens a new tab that takes no focus.
+  `--pane` names the pane, `--tab` always opens a tab, and `--show` brings the tab into view.
+  It reports the session, the Rex session and the block it runs in, and fails when an agent already holds the session or another resume of it is running.
+  Each `rawr status` row now names its session ID and block ID ([`e2e299c`](https://github.com/victor-software-house/rawr/commit/e2e299ce637d3dfb7ed761a187e4d9df10954ebc)).
+- `rawr setup rex` writes `rawr.lua` beside Rex's `init.lua` and adds `require("rawr")` to it.
+  The module defines the Rex actions `rawr_resume` and `rawr_status`, rendered from the commands' own arguments, so `rex do rawr_resume session=<id>` takes what `rawr resume` takes and fails the same way ([`e2e299c`](https://github.com/victor-software-house/rawr/commit/e2e299ce637d3dfb7ed761a187e4d9df10954ebc)).
+- `rawr status` wraps a long title inside its column instead of cutting it to `…`, on ctl-core 0.8.
+  Output that goes to a pipe now uses ctl-core's piped format instead of the pretty table ([`e2e299c`](https://github.com/victor-software-house/rawr/commit/e2e299ce637d3dfb7ed761a187e4d9df10954ebc)).
+
 ## rawr 0.0.4
 
 ### Breaking
