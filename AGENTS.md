@@ -19,6 +19,9 @@ The README describes the behaviour; this file holds the rules for changing it.
    On a resume in their own pane they restore the terminal, then replace their own process with `claude --resume <session id>` in the session's folder.
    `rawr --startup` prints nothing and exits 0 when the pane has nothing to resume, because it runs in every new shell.
    `rawr resume <session>`, `rawr resume --all` and `rawr status --sessions` run with no terminal and write their result to stdout.
+   So do `rawr go <session>`, `rawr search <words>...` and `rawr show <session>`, the command-line versions of the app's go-to, search box and session panel.
+   An app operation that reaches outside the window runs the same function from its key and from its command: `go::show_pane`, the `catalog` functions and `app::facts`.
+   `app::commands::command` names the command for each app `Action`, so a new action does not compile until it is mapped.
 4. The binary talks to the Rex server over its control protocol instead of starting `rex`.
    It starts three programs and nothing else: its own `rawr daemon`, `claude` on a resume, and `/usr/bin/open` (`xdg-open` off macOS) for a file the user clicks.
    Nothing resumes and nothing opens without the user's choice.
