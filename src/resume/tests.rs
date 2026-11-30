@@ -1,0 +1,180 @@
+//! `rawr resume` against recorded process results under
+//! `testdata/process/` and a fake Rex server.
+
+use std::{env, fs, process};
+
+use super::*;
+use crate::rex::fake::FakeServer;
+
+const HANDSHAKE: &str = include_str!("../../testdata/rex/handshake.jsonl");
+const PANE: &str = include_str!("../../testdata/rex/resume-pane.jsonl");
+const CHANGED: &str = include_str!("../../testdata/rex/resume-changed.jsonl");
+
+const SESSION: &str = "0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10";
+const REX_SESSION: &str = "session:0190a000-0000-7000-8000-00000000000a";
+const BLOCK: &str = "block:01a1d2ce-9e06-715b-a2fb-e1fcb3c7f67e";
+
+fn session() -> SessionId {
+    SESSION.parse().unwrap()
+}
+
+fn block(raw: &str) -> BlockId {
+    BlockId::try_new(raw).unwrap()
+}
+
+fn processes(name: &str) -> Processes {
+    let path = format!(
+        "{}/testdata/process/{name}.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// An empty folder of its own.
+fn folder(name: &str) -> PathBuf {
+    let dir = env::temp_dir().join(format!("rawr-resume-{name}-{}", process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn a_session_id_is_a_canonical_uuid() {
+    assert_eq!(session().as_str(), SESSION);
+    let upper: SessionId = SESSION.to_uppercase().parse().unwrap();
+    assert_eq!(upper, session());
+    for bad in [
+        "",
+        "not-a-uuid",
+        "0f3c2a9e1d4b4c8e9a715b6d2e8f4c10",
+        "0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c1",
+        "0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c100",
+        "0f3c2a9g-1d4b-4c8e-9a71-5b6d2e8f4c10",
+        "{0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10}",
+        "0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10;ls",
+        "0f3c2a9e-1d4b-4c8e-9a71-5b6d-2e8f4c10",
+    ] {
+        assert_eq!(bad.parse::<SessionId>(), Err(ParseSessionIdError), "{bad}");
+    }
+}
+
+#[test]
+fn the_target_is_the_named_pane_else_the_recorded_one_unless_a_tab_is_asked() {
+    let recorded = block(BLOCK);
+    let named = block("block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f08");
+    assert_eq!(
+        target(&Asked::Recorded, Some(&recorded)),
+        Some(recorded.clone())
+    );
+    assert_eq!(target(&Asked::Recorded, None), None);
+    assert_eq!(
+        target(&Asked::Pane(named.clone()), Some(&recorded)),
+        Some(named)
+    );
+    assert_eq!(target(&Asked::Tab, Some(&recorded)), None);
+}
+
+#[test]
+fn a_live_session_is_refused_and_names_its_block() {
+    let live = HashSet::from([SESSION.to_owned()]);
+    let error = refuse_live(&session(), &live, Some(&block(BLOCK))).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!("session {SESSION} already runs, in block {BLOCK}; rawr started nothing")
+    );
+    assert!(refuse_live(&session(), &live, None).is_err());
+    assert!(refuse_live(&session(), &HashSet::new(), Some(&block(BLOCK))).is_ok());
+}
+
+#[test]
+fn only_a_plain_binary_path_is_pasted() {
+    let line = command_line(Path::new("/opt/homebrew/bin/rawr"), &session());
+    assert_eq!(
+        line.as_deref(),
+        Some(format!("/opt/homebrew/bin/rawr resume --exec {SESSION}").as_str())
+    );
+    assert!(command_line(Path::new("/home/dev/.cargo/bin/rawr_0.1+x-y"), &session()).is_some());
+    for path in [
+        "/Users/dev/My Tools/rawr",
+        "/opt/rawr's/rawr",
+        "/opt/$HOME/rawr",
+        "/opt/rawr;ls",
+        "/opt/r\u{e9}sum\u{e9}/rawr",
+        "/opt/`id`/rawr",
+        "",
+    ] {
+        assert_eq!(command_line(Path::new(path), &session()), None, "{path}");
+    }
+}
+
+#[test]
+fn only_the_panes_own_shell_takes_typing() {
+    assert_eq!(own_shell(&processes("shell")), Some(41000));
+    assert_eq!(own_shell(&processes("login-shell")), Some(41001));
+    for name in [
+        "script-shell",
+        "script-first",
+        "nested-shell",
+        "vim",
+        "claude",
+    ] {
+        assert_eq!(own_shell(&processes(name)), None, "{name}");
+    }
+    let foreground = processes("claude").foreground.unwrap();
+    assert_eq!(foreground.label(), "claude");
+    assert_eq!(processes("login-shell").foreground.unwrap().label(), "zsh");
+}
+
+#[test]
+fn the_newest_index_entry_wins_over_older_ones_and_the_transcript() {
+    let state = folder("state");
+    let claude = folder("claude");
+    for (block, cwd, at) in [
+        ("01a1d2ce-9e06-715b-a2fb-e1fcb3c7f67e", "/work/shop", 200),
+        ("0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f08", "/work/old", 100),
+    ] {
+        let index = serde_json::json!({ "entries": [{
+            "session_id": SESSION, "cwd": cwd, "transcript": "/work/t.jsonl", "recorded_at": at,
+        }] });
+        fs::write(state.join(format!("{block}.json")), index.to_string()).unwrap();
+    }
+    let found = locate(&state, &claude, &session()).unwrap();
+    assert_eq!(found.cwd, PathBuf::from("/work/shop"));
+    assert_eq!(found.block, Some(block(BLOCK)));
+    fs::remove_dir_all(&state).unwrap();
+
+    let error = locate(&state, &claude, &session()).unwrap_err();
+    assert!(error.to_string().contains(SESSION), "{error}");
+    let project = claude.join("projects/-work-shop");
+    fs::create_dir_all(&project).unwrap();
+    fs::write(
+        project.join(format!("{SESSION}.jsonl")),
+        "{\"type\":\"user\",\"cwd\":\"/work/shop\"}\n",
+    )
+    .unwrap();
+    let found = locate(&state, &claude, &session()).unwrap();
+    fs::remove_dir_all(&claude).unwrap();
+    assert_eq!(found.cwd, PathBuf::from("/work/shop"));
+    assert_eq!(found.block, None);
+}
+
+#[test]
+fn a_shell_at_its_prompt_gets_the_line_and_return_and_claude_starts() {
+    let server = FakeServer::start("resume-pane", &[HANDSHAKE, PANE]);
+    let mut client = Client::connect(&server.endpoint).unwrap();
+    let line = command_line(Path::new("/opt/rawr/bin/rawr"), &session()).unwrap();
+    let typed = type_into(&mut client, REX_SESSION, BLOCK, &line).unwrap();
+    drop(client);
+    server.finish();
+    assert_eq!(typed, Typed::Resumed);
+}
+
+#[test]
+fn a_foreground_that_changes_midway_sends_nothing_more() {
+    let server = FakeServer::start("resume-changed", &[HANDSHAKE, CHANGED]);
+    let mut client = Client::connect(&server.endpoint).unwrap();
+    let line = command_line(Path::new("/opt/rawr/bin/rawr"), &session()).unwrap();
+    let typed = type_into(&mut client, REX_SESSION, BLOCK, &line).unwrap();
+    drop(client);
+    server.finish();
+    assert_eq!(typed, Typed::Declined);
+}

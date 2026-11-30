@@ -2,9 +2,8 @@
 //! floating window over to a copy in another tab, and resuming a session in
 //! a tab of its own. The window only asks; nothing here runs in it.
 
+use std::env;
 use std::path::Path;
-use std::time::Duration;
-use std::{env, thread};
 
 use anyhow::{Context, Result};
 
@@ -111,7 +110,7 @@ pub(super) fn resume_in_tab(here: &Here, agent: &Agent, session_id: Option<&str>
     let session = session_id.unwrap_or(&here.session);
     let mut client = connect()?;
     let label: String = agent.title.chars().take(128).collect();
-    let window = client.open_tab(
+    let tab = client.open_tab(
         session,
         &label,
         &agent.cwd,
@@ -120,13 +119,9 @@ pub(super) fn resume_in_tab(here: &Here, agent: &Agent, session_id: Option<&str>
             "--resume".to_owned(),
             agent.session_id.clone(),
         ],
+        true,
     )?;
-    // The app learns of the new tab a moment after the server makes it, and
-    // a request to show a tab it has not heard of yet does nothing; asking
-    // once more after that moment lands either way.
-    client.show(&here.session, session, &window)?;
-    thread::sleep(Duration::from_millis(200));
-    client.show(&here.session, session, &window)
+    client.show_new_tab(&here.session, session, &tab.window_id)
 }
 
 /// Brings `block_id` into view in its session: its window active, no other

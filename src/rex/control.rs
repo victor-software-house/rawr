@@ -1,11 +1,16 @@
 //! The calls that move the user around Rex: a session's windows and layers,
-//! focusing a block, asking the Rex app to show a session, and moving or
-//! floating a block.
+//! focusing a block, asking the Rex app to show a session, moving or
+//! floating a block, and reading and typing into a terminal.
+
+use std::ffi::OsStr;
+use std::path::Path;
+use std::thread;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::client::Client;
 
@@ -273,25 +278,27 @@ impl Client {
 impl Client {
     /// Opens a tab in `session_id`, labelled `label`, that runs `command` in
     /// `cwd` through the user's login shell, so it finds what their own
-    /// terminals find. The tab becomes the session's active one. Returns
-    /// its window.
+    /// terminals find. With `focus` the tab becomes the session's active
+    /// one; without it the user's view stays where it is.
     ///
     /// # Errors
     ///
-    /// Fails when the server refuses the call.
+    /// Fails when the server refuses the call or opens a window with no
+    /// block.
     pub(crate) fn open_tab(
         &mut self,
         session_id: &str,
         label: &str,
         cwd: &str,
         command: &[String],
-    ) -> Result<String> {
+        focus: bool,
+    ) -> Result<NewTab> {
         let created: NewWindow = self.call(
             "session.new_window",
             &json!({
                 "session_id": session_id,
                 "window_label": label,
-                "focus": true,
+                "focus": focus,
                 "layout": { "block": {
                     "flavor": "com.superlogical.terminal.shell",
                     "label": "claude",
@@ -299,11 +306,176 @@ impl Client {
                 } },
             }),
         )?;
-        Ok(created.window_id)
+        let block_id = created
+            .block_ids
+            .into_iter()
+            .flatten()
+            .flatten()
+            .next()
+            .context("Rex opened the tab with no block")?;
+        Ok(NewTab {
+            window_id: created.window_id,
+            block_id,
+        })
+    }
+
+    /// Asks the Rex app near `near` to show the tab `window_id` that
+    /// [`Self::open_tab`] just opened in `session_id`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when no app is connected or the app refuses.
+    pub(crate) fn show_new_tab(
+        &mut self,
+        near: &str,
+        session_id: &str,
+        window_id: &str,
+    ) -> Result<()> {
+        // The app learns of the new tab a moment after the server makes it,
+        // and a request to show a tab it has not heard of yet does nothing;
+        // asking once more after that moment lands either way.
+        self.show(near, session_id, window_id)?;
+        thread::sleep(Duration::from_millis(200));
+        self.show(near, session_id, window_id)
     }
 }
 
 #[derive(Debug, Deserialize)]
 struct NewWindow {
     window_id: String,
+    /// The schema allows `null` for the list and for each ID.
+    #[serde(default)]
+    block_ids: Option<Vec<Option<String>>>,
+}
+
+/// A tab [`Client::open_tab`] opened: its window and its one block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NewTab {
+    pub(crate) window_id: String,
+    pub(crate) block_id: String,
+}
+
+/// The processes of a terminal, from `com.superlogical.terminal.process`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub(crate) struct Processes {
+    /// The process in the foreground: the shell at its prompt, or the
+    /// command it runs.
+    #[serde(default)]
+    pub(crate) foreground: Option<Process>,
+    /// The process the terminal started, usually a shell, or `login` above
+    /// one.
+    #[serde(default)]
+    pub(crate) child: Option<Process>,
+    /// The processes between `foreground` and `child`, nearest first and
+    /// ending with `child`; absent when `foreground` is `child`.
+    #[serde(default)]
+    pub(crate) ancestors: Option<Vec<Process>>,
+}
+
+/// One process of a terminal.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub(crate) struct Process {
+    pub(crate) pid: u32,
+    /// The file name of the executable, such as `zsh`.
+    pub(crate) name: String,
+    /// The first argument as the process shows it, such as `-zsh`.
+    #[serde(default)]
+    pub(crate) argv0: Option<String>,
+    /// The script an interpreter such as `node` runs.
+    #[serde(default)]
+    pub(crate) script: Option<String>,
+}
+
+impl Process {
+    /// What the process is, as Rex labels it: the file name of its script,
+    /// else of its first argument, else its executable's name, without the
+    /// `-` a login shell's first argument starts with.
+    pub(crate) fn label(&self) -> &str {
+        let raw = self
+            .script
+            .as_deref()
+            .or(self.argv0.as_deref())
+            .unwrap_or(&self.name);
+        Path::new(raw)
+            .file_name()
+            .and_then(OsStr::to_str)
+            .unwrap_or(raw)
+            .trim_start_matches('-')
+    }
+}
+
+/// A key rawr presses in a pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Key {
+    /// Ctrl-E: the end of the input line.
+    CtrlE,
+    /// Ctrl-U: delete the input line before the cursor.
+    CtrlU,
+    Enter,
+}
+
+impl Key {
+    /// The key as `block.event` takes it: the physical key, its modifiers,
+    /// and the code point it types without shift.
+    fn payload(self) -> Value {
+        let (key, mods, codepoint) = match self {
+            Self::CtrlE => ("key_e", "ctrl", 'e'),
+            Self::CtrlU => ("key_u", "ctrl", 'u'),
+            Self::Enter => ("enter", "", '\r'),
+        };
+        json!({
+            "key": key,
+            "mods": mods,
+            "consumed_mods": "",
+            "text": "",
+            "unshifted_codepoint": u32::from(codepoint),
+            "composing": false,
+            "action": "press",
+        })
+    }
+}
+
+/// An input event rawr sends to a pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Input<'a> {
+    Key(Key),
+    /// Text pasted as one piece.
+    Paste(&'a str),
+}
+
+impl Client {
+    /// The foreground process of the terminal `block_id` and the processes
+    /// below it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the server refuses the call.
+    pub(crate) fn processes(&mut self, session_id: &str, block_id: &str) -> Result<Processes> {
+        self.call(
+            "com.superlogical.terminal.process",
+            &json!({ "session_id": session_id, "block_id": block_id, "args": {} }),
+        )
+    }
+
+    /// Sends `input` straight to `block_id`, past any key binding.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the server refuses the call.
+    pub(crate) fn send_input(
+        &mut self,
+        session_id: &str,
+        block_id: &str,
+        input: Input<'_>,
+    ) -> Result<()> {
+        let event = match input {
+            Input::Key(key) => json!({ "type": "key", "payload": key.payload() }),
+            Input::Paste(text) => json!({ "type": "paste", "payload": { "text": text } }),
+        };
+        self.call::<_, IgnoredAny>(
+            "block.event",
+            &json!({ "session_id": session_id, "block_id": block_id, "event": event }),
+        )?;
+        Ok(())
+    }
 }

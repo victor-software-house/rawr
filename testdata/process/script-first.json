@@ -1,0 +1,20 @@
+{
+  "foreground": {
+    "pid": 41500,
+    "user_id": 501,
+    "name": "bash",
+    "argv0": "bash",
+    "script": "/work/shop/deploy.sh",
+    "cwd": "/work/shop",
+    "path": "/bin/bash"
+  },
+  "child": {
+    "pid": 41500,
+    "user_id": 501,
+    "name": "bash",
+    "argv0": "bash",
+    "script": "/work/shop/deploy.sh",
+    "path": "/bin/bash"
+  },
+  "last_exit": null
+}
