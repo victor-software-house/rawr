@@ -1,0 +1,75 @@
+# Design
+
+## Context
+
+`rawr resume` is planned in [agent-launcher][agent-launcher] as the stand-in's command, which needs a terminal.
+The daemon already opens a tab that runs `claude --resume <id>` for the app ([actions.rs][actions]).
+Rex runs an action `init.lua` defines with `rex.action` through `rex do <name> key=value`, checks each argument against the action's `args`, and prints what `run` returns ([actions][rex-actions]).
+ctl-core 0.8 fills a command's arguments from a document with `--input` and `--input-format`, and Clap checks each value ([input document][input-document]).
+
+## Rex behaviour this design relies on
+
+A second Rex server, 0.1.0-preview.25 with its own state folder, socket and `init.lua`, ran a probe action on 2026-11-30.
+Its `args` was `{ session = "string", fail = "boolean?", tags = "array?" }`, and `run` passed `rex.json.encode(args)` to `rex.exec` on stdin.
+
+1. A good call exited 0 and printed the decoded result; `--json` printed it indented.
+2. `error(message, 0)` in `run` made `rex do` exit 1 with `Error: <message>`.
+3. An unknown name and a wrong type exited 2 before the action ran, naming the argument.
+4. A missing required argument still ran the action.
+5. `session.new_window` takes `focus: false`; `block.event` sends a `paste` or a `key` to a block.
+
+## Decisions
+
+### 1. `rawr resume <session>` works with no terminal
+
+`rawr resume` takes an optional session ID, `--pane <block>`, `--tab` and `--show`, and prints its result in ctl-core's formats.
+Without a session ID, in a terminal, it is the stand-in.
+
+1. The target is the pane `--pane` names, else the pane whose index records the session, else a new tab; `--tab` always opens a new tab.
+2. A pane whose shell waits at its prompt, with no program status record and its terminal off the alternate screen, gets the command as a `paste` and Return as a `key` through `block.event`.
+   The pane keeps its block ID, so its index file stays its own.
+3. A pane that runs a program is never typed into; the resume opens a new tab instead.
+4. A new tab is `session.new_window` with `focus: false` in the target pane's Rex session, else `REX_SESSION`, so the user's view does not move; `--show` brings it into view.
+5. A session that a running agent holds is refused, naming its block.
+6. The result names the session, the Rex session and block it runs in, and whether it went into a pane or a tab.
+7. The command is `claude --resume <id>` in the session's folder; agent-launcher later makes it `rawr claude --resume <id>` with the recorded flags.
+
+Each `rawr status` row also names its session ID and block ID, so a caller finds what to resume without a terminal.
+
+Alternative: always open a new tab.
+It lost: rawr brings an agent back into its own pane, and a restored pane is usually still open.
+
+Alternative: close the pane and create a block with the command in its place.
+It lost: the new block gets a new ID, and the pane's index file would no longer match it.
+
+### 2. One declaration for the commands and the Rex actions
+
+rawr's Clap command tree, which ctl-core's `App` runs, is the only declaration of what a command takes.
+A list in rawr names the commands that are also Rex actions: `resume` and `status`.
+The binary renders `rawr.lua` from `ctl_core::surface::Surface::new::<Cli>()`, so the actions cannot drift from the commands.
+
+1. Each listed command becomes one `rex.action` named `rawr_` and the command path joined by `_`, titled with the command's `about`.
+2. Its `args` has one entry per argument the input document accepts: the long name, or a positional's id.
+   An argument that takes no value is `boolean`, one that takes several values is `array`, any other is `string`, and one Clap does not require ends in `?`.
+3. Its `run` calls `rex.exec` on the binary with the command path, `--input -`, `--input-format json` and `--format json`, with `rex.json.encode(args)` on stdin and `REX_SESSION` and `REX_BLOCK` set from `ctx`.
+4. On success it returns the decoded result; on failure it raises the message of ctl-core's JSON error, so `rex do` exits 1 with it.
+5. Clap checks every value and every required argument, so the action and the command refuse the same input.
+   Rex checks only names and types first, because ctl-core's `SurfaceArgument` carries no value type or choices.
+6. The file is never committed: `rawr setup rex` writes it beside `init.lua` and adds `require("rawr")`.
+   A test renders it from the Surface and checks each action's arguments against the Clap command.
+
+Alternative: write the Lua by hand.
+It lost: every change to a command would need a second edit, and nothing would catch a missed one.
+
+Alternative: add value types and choices to ctl-core's Surface first.
+It lost for now: the input document already checks every value with Clap's own parsers, and the change would wait on a ctl-core release.
+
+## Repository rules that change
+
+1. Rule 3: `rawr resume <session>` runs with no terminal and writes its result to stdout.
+2. Rule 4: a resume asked for by session ID, from the command line or a Rex action, is the user's choice.
+
+[agent-launcher]: ../agent-launcher/design.md
+[actions]: ../../../src/daemon/actions.rs
+[rex-actions]: https://www.superlogical.com/rex/docs/customize/actions
+[input-document]: https://github.com/victor-software-house/ctl-core/tree/main/openspec/changes/input-document
