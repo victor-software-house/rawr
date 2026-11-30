@@ -10,7 +10,7 @@ use clap::{Arg, ArgAction, Command};
 use ctl_core::prelude::formatdoc;
 
 /// The commands that are also Rex actions, by their path under `rawr`.
-pub(crate) const ACTIONS: &[&str] = &["resume", "status"];
+pub(crate) const ACTIONS: &[&str] = &["resume", "status", "held"];
 
 /// The arguments no action declares: help and version, the input document's
 /// own flags, and ctl-core's output flags, which the action sets itself.

@@ -7,6 +7,8 @@ The README describes the behaviour; this file holds the rules for changing it.
 
 1. The pane index format is owned here: one JSON file per Rex block ID under `$XDG_STATE_HOME/rawr/` (default `~/.local/state/rawr/`).
    `record` is the only writer; the app and the daemon only read.
+   A tool outside rawr reads the index only through `rawr held`, which prints every session ID in every index file, newest first per pane, with its block ID and transcript path.
+   `rawr held` reads only this folder and calls no Rex server, so it works with Rex down; an outside tool that prunes Claude Code's session files calls it to keep those sessions.
    Files under `resume/` in the same folder belong to `rawr resume`.
    `<session id>.lock` is the lock one `rawr resume` of a session holds until it returns; `rawr resume` creates it and never removes it.
    `<session id>.<block id>.pid` holds the pid of a `rawr resume --exec` about to become the agent: that `--exec` process writes it, and the `rawr resume` that typed the line reads and removes it.
@@ -15,11 +17,12 @@ The README describes the behaviour; this file holds the rules for changing it.
 3. Bare `rawr` and `rawr --startup` draw on the terminal through stderr and write nothing to stdout.
    On a resume in their own pane they restore the terminal, then replace their own process with `claude --resume <session id>` in the session's folder.
    `rawr --startup` prints nothing and exits 0 when the pane has nothing to resume, because it runs in every new shell.
-   `rawr resume <session>` runs with no terminal and writes its result to stdout.
+   `rawr resume <session>`, `rawr resume --all` and `rawr held` run with no terminal and write their result to stdout.
 4. The binary talks to the Rex server over its control protocol instead of starting `rex`.
    It starts three programs and nothing else: its own `rawr daemon`, `claude` on a resume, and `/usr/bin/open` (`xdg-open` off macOS) for a file the user clicks.
    Nothing resumes and nothing opens without the user's choice.
    A resume asked for by session ID, from the command line or a Rex action, is the user's choice.
+   So is `rawr resume --all`, asked for from the command line or a Rex action, which opens no tab.
    It types into a pane only while that pane's own shell is in the foreground, and it types only the path of the running binary, `resume --exec` and the checked session ID.
 5. The repository is public.
    Examples, fixtures and docs use invented session titles, folders and IDs, never ones taken from a real machine.

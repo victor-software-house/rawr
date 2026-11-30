@@ -111,15 +111,16 @@ impl Status {
         deciding(&claude).map_or((None, None), |record| (record.progress, record.msg.clone()))
     }
 
-    /// The word, in the colour that says whether the pane needs someone.
-    fn cell(self) -> Text {
+    /// The role of the word, which tells whether the pane needs someone.
+    const fn role(self) -> Role {
         match self {
             Self::NeedsPermission | Self::NeedsAnswer | Self::NeedsLogin | Self::NeedsInput => {
-                Text::new().warning(self.word())
+                Role::Warning
             }
-            Self::Failed => Text::new().error(self.word()),
-            Self::Done | Self::Working => Text::plain(self.word()),
-            Self::Idle | Self::Stopped => Text::new().muted(self.word()),
+            Self::Failed => Role::Error,
+            Self::Done => Role::Value,
+            Self::Working => Role::Success,
+            Self::Idle | Self::Stopped => Role::Muted,
         }
     }
 }
@@ -173,7 +174,7 @@ impl Row {
                 name(&block.label, &block.id)
             ),
             title: session::transcript_title(&newest.transcript).map_or_else(
-                || "Untitled session".to_owned(),
+                || session::UNTITLED.to_owned(),
                 |title| session::sanitize(&title),
             ),
             folder: newest.cwd.display().to_string(),
@@ -193,18 +194,27 @@ pub(crate) fn name(label: &str, id: &str) -> String {
     bare.chars().take(8).collect()
 }
 
+/// The cells of a row. The status word takes the role of its status, and the
+/// placeholder for an untitled session is muted.
+fn cells(row: &Row) -> [Text; 4] {
+    let title = if row.title == session::UNTITLED {
+        Text::new().muted(row.title.as_str())
+    } else {
+        Text::plain(row.title.as_str())
+    };
+    [
+        Text::plain(row.pane.as_str()),
+        title,
+        Text::plain(row.folder.as_str()),
+        Text::new().span(row.status.role(), row.status.word()),
+    ]
+}
+
 /// The table of rows, which `rawr status` prints.
 pub(crate) fn table(rows: &[Row]) -> Table {
     rows.iter().fold(
         Table::new(["Pane", "Title", "Folder", "Status"]),
-        |table, row| {
-            table.row([
-                Text::plain(row.pane.as_str()),
-                Text::plain(row.title.as_str()),
-                Text::plain(row.folder.as_str()),
-                row.status.cell(),
-            ])
-        },
+        |table, row| table.row(cells(row)),
     )
 }
 
@@ -362,6 +372,41 @@ mod tests {
     }
 
     #[test]
+    fn the_status_and_an_untitled_session_carry_their_roles() {
+        let roles = [
+            (Status::Working, Role::Success),
+            (Status::NeedsPermission, Role::Warning),
+            (Status::NeedsAnswer, Role::Warning),
+            (Status::NeedsLogin, Role::Warning),
+            (Status::NeedsInput, Role::Warning),
+            (Status::Failed, Role::Error),
+            (Status::Done, Role::Value),
+            (Status::Idle, Role::Muted),
+            (Status::Stopped, Role::Muted),
+        ];
+        let row = |title: &str, status| Row {
+            pane: "work/shell".to_owned(),
+            title: title.to_owned(),
+            folder: "/work/shop".to_owned(),
+            status,
+            session: "6f1c2a90-3b7e-4d21-9c55-0a8e4f7b1d33".to_owned(),
+            block: "block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f08".to_owned(),
+        };
+        for (status, role) in roles {
+            let made = cells(&row("Fix checkout", status));
+            let [status_span] = made[3].spans() else {
+                panic!("the status cell is one span");
+            };
+            assert_eq!(status_span.role(), role, "{status:?}");
+            assert_eq!(status_span.value(), status.word());
+        }
+        let titled = cells(&row("Fix checkout", Status::Idle));
+        assert_eq!(titled[1].spans()[0].role(), Role::Plain);
+        let untitled = cells(&row(session::UNTITLED, Status::Idle));
+        assert_eq!(untitled[1].spans()[0].role(), Role::Muted);
+    }
+
+    #[test]
     fn a_pane_without_a_label_shows_its_short_id() {
         assert_eq!(name("work", "session:0190a000-0000"), "work");
         assert_eq!(name("", "block:0190f3a2-7c41-7e10"), "0190f3a2");
@@ -419,7 +464,7 @@ mod tests {
                 ),
                 row(
                     "work/0190f3a2",
-                    "Untitled session",
+                    session::UNTITLED,
                     Status::Stopped,
                     "0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f09"
                 ),

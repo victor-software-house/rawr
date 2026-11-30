@@ -61,10 +61,12 @@ fn each_listed_command_declares_the_arguments_its_document_takes() {
         ("pane", "string?"),
         ("tab", "boolean?"),
         ("show", "boolean?"),
+        ("all", "boolean?"),
     ]
     .map(|(key, kind)| (key.to_owned(), kind.to_owned()));
     assert_eq!(declared, expected);
     assert_eq!(slots(command.find_subcommand("status").unwrap()), []);
+    assert_eq!(slots(command.find_subcommand("held").unwrap()), []);
 }
 
 #[test]

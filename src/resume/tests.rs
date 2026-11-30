@@ -68,9 +68,13 @@ fn the_target_is_the_named_pane_else_the_recorded_one_unless_a_tab_is_asked() {
     assert_eq!(target(&Asked::Recorded, None), None);
     assert_eq!(
         target(&Asked::Pane(named.clone()), Some(&recorded)),
-        Some(named)
+        Some(named.clone())
     );
     assert_eq!(target(&Asked::Tab, Some(&recorded)), None);
+    assert_eq!(
+        target(&Asked::PaneOnly(named.clone()), Some(&recorded)),
+        Some(named)
+    );
 }
 
 #[test]
@@ -230,4 +234,63 @@ fn a_foreground_that_changes_midway_sends_nothing_more() {
     drop(client);
     server.finish();
     assert_eq!(typed, Typed::Declined);
+}
+
+#[test]
+fn a_pane_whose_shell_leaves_its_prompt_while_rawr_types_is_refused_with_a_reason() {
+    let server = FakeServer::start("resume-pane-only", &[HANDSHAKE, CHANGED]);
+    let mut client = Client::connect(&server.endpoint).unwrap();
+    let home = Session {
+        id: REX_SESSION.to_owned(),
+        label: "work".to_owned(),
+    };
+    let state = folder("pane-only");
+    let rawr = Path::new("/opt/rawr/bin/rawr");
+    let tried = try_pane(
+        &mut client,
+        &home,
+        &block(BLOCK),
+        &session(),
+        &state,
+        (rawr, rawr),
+    );
+    drop(client);
+    server.finish();
+    fs::remove_dir_all(&state).unwrap();
+    assert_eq!(
+        tried.unwrap(),
+        Tried::Refused("the pane's own shell left its prompt while rawr typed")
+    );
+}
+
+#[test]
+fn a_binary_path_rawr_cannot_paste_is_refused_before_anything_is_typed() {
+    let server = FakeServer::start("resume-pane-only-path", &[HANDSHAKE]);
+    let mut client = Client::connect(&server.endpoint).unwrap();
+    let home = Session {
+        id: REX_SESSION.to_owned(),
+        label: "work".to_owned(),
+    };
+    let state = folder("pane-only-path");
+    let exe = Path::new("/Users/dev/My Tools/rawr");
+    let tried = try_pane(
+        &mut client,
+        &home,
+        &block(BLOCK),
+        &session(),
+        &state,
+        (exe, exe),
+    );
+    drop(client);
+    server.finish();
+    fs::remove_dir_all(&state).unwrap();
+    assert!(matches!(tried.unwrap(), Tried::Refused(_)));
+}
+
+#[test]
+fn a_refused_pane_only_resume_is_an_error_a_caller_can_tell_apart() {
+    let error: anyhow::Error = PaneOnlyRefused("no prompt".to_owned()).into();
+    assert!(error.is::<PaneOnlyRefused>());
+    assert_eq!(error.to_string(), "no prompt");
+    assert!(!anyhow!("claude could not start").is::<PaneOnlyRefused>());
 }
