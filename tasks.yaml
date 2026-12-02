@@ -359,6 +359,18 @@ queue:
     plan: openspec/changes/clickable-paths/proposal.md
     notes:
       - 2026-11-30, links come from ctl-core 0.8.0-rc.4 (operator, 2026-11-30).
+
+  - id: RAWR-044
+    title: Suspend idle Claude Code panes into rawr stand-ins on demand and automatically
+    scope: supervisor
+    outcome: >-
+      rawr suspend replaces idle Claude Code panes with rawr --startup stand-ins on
+      demand, and optional config.yaml suspend.after lets rawr daemon reclaim idle panes
+      automatically
+    blocked_by: []
+    acceptance:
+      - Every task in openspec/changes/suspend-idle-sessions/tasks.md passes CI and openspec validate --strict
+    plan: openspec/changes/suspend-idle-sessions/proposal.md
 archive:
   - id: RAWR-021
     title: Draw the picker search box at the bottom
