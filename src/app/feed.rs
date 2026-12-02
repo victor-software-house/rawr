@@ -6,10 +6,11 @@
 //! An event can only replace a record or remove a pane, so one that the
 //! listing already holds changes nothing.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Result;
 
@@ -17,9 +18,13 @@ use crate::app::state;
 use crate::catalog;
 use crate::index::{self, BlockId, PaneIndex};
 use crate::rex::events::Event;
-use crate::rex::{Block, Client, Endpoint, Session, StatusRecord, session_is_gone};
+use crate::rex::{Block, Client, Endpoint, Session, StatusRecord, View, session_is_gone};
 use crate::session::{self, Agent, Titles};
 use crate::status::{self, Status};
+
+/// Maximum time `LiveCache` reuses `live_sessions()` while the sessions
+/// directory modification time is unchanged.
+const LIVE_TTL: Duration = Duration::from_secs(5);
 
 /// One Rex pane whose index lists a Claude session.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -60,8 +65,12 @@ impl Pane {
 /// What the feed sends.
 #[derive(Debug)]
 pub(crate) enum Update {
-    /// Every pane, as it is now.
-    Panes(Vec<Pane>),
+    /// Every pane, as it is now, plus the set of blocks currently focused in
+    /// their Rex session's active window.
+    Panes {
+        panes: Vec<Pane>,
+        focused: HashSet<String>,
+    },
     /// Rex could not be reached; the text says why.
     Offline(String),
     /// The event stream ended after the panes were listed.
@@ -75,6 +84,71 @@ struct Tracked {
     records: Vec<StatusRecord>,
     /// The tab that holds the block: its label, else its place from 1.
     tab: String,
+    /// Whether this block was the active window's focused block when listed.
+    focused: bool,
+}
+
+/// Caches `session::live_sessions()` by directory modification time and TTL.
+#[derive(Default)]
+struct LiveCache {
+    dir_modified: Option<SystemTime>,
+    checked_at: Option<Instant>,
+    live: HashSet<String>,
+}
+
+impl LiveCache {
+    fn current(
+        &mut self,
+        sessions_dir: Option<&Path>,
+        now: Instant,
+        load: impl FnOnce() -> HashSet<String>,
+    ) -> &HashSet<String> {
+        let modified = sessions_dir
+            .and_then(|dir| fs::metadata(dir).ok())
+            .and_then(|meta| meta.modified().ok());
+        let valid = self
+            .checked_at
+            .is_some_and(|at| now.saturating_duration_since(at) < LIVE_TTL)
+            && self.dir_modified == modified;
+        if !valid {
+            self.live = load();
+            self.dir_modified = modified;
+            self.checked_at = Some(now);
+        }
+        &self.live
+    }
+}
+
+/// Caches parsed `PaneIndex` files by file modification time and byte length.
+#[derive(Default)]
+struct IndexCache {
+    entries: HashMap<String, (Option<(SystemTime, u64)>, PaneIndex)>,
+}
+
+impl IndexCache {
+    fn load(&mut self, dir: &Path, block: &BlockId) -> Option<PaneIndex> {
+        let path = dir.join(block.file_name());
+        let stamp = fs::metadata(&path)
+            .ok()
+            .and_then(|meta| Some((meta.modified().ok()?, meta.len())));
+        if let Some((cached_stamp, index)) = self.entries.get(block.as_str())
+            && *cached_stamp == stamp
+        {
+            return Some(index.clone());
+        }
+        let loaded = PaneIndex::load(dir, block).ok()?;
+        self.entries
+            .insert(block.as_str().to_owned(), (stamp, loaded.clone()));
+        Some(loaded)
+    }
+
+    fn retain_blocks(&mut self, live_blocks: &BTreeMap<String, Tracked>) {
+        self.entries.retain(|key, _| {
+            live_blocks
+                .keys()
+                .any(|block_id| block_id.strip_prefix("block:").unwrap_or(block_id) == key)
+        });
+    }
 }
 
 /// Runs the feed until the event stream ends or the receiver is gone.
@@ -103,13 +177,23 @@ fn follow(updates: &Sender<Update>) -> Result<()> {
         }
     };
     let dir = index::state_dir()?;
+    let sessions_dir = session::claude_dir().ok().map(|root| root.join("sessions"));
     let mut panes = BTreeMap::new();
     let mut titles = Titles::default();
+    let mut live_cache = LiveCache::default();
+    let mut index_cache = IndexCache::default();
     for session in &watch.sessions {
         list_session(&mut lister, session, &mut panes)?;
     }
     if updates
-        .send(Update::Panes(view(&panes, &dir, &mut titles)))
+        .send(build_update(
+            &panes,
+            &dir,
+            sessions_dir.as_deref(),
+            &mut titles,
+            &mut live_cache,
+            &mut index_cache,
+        ))
         .is_err()
     {
         return Ok(());
@@ -143,13 +227,40 @@ fn follow(updates: &Sender<Update>) -> Result<()> {
         };
         if changed
             && updates
-                .send(Update::Panes(view(&panes, &dir, &mut titles)))
+                .send(build_update(
+                    &panes,
+                    &dir,
+                    sessions_dir.as_deref(),
+                    &mut titles,
+                    &mut live_cache,
+                    &mut index_cache,
+                ))
                 .is_err()
         {
             return Ok(());
         }
     }
     Ok(())
+}
+
+fn build_update(
+    panes: &BTreeMap<String, Tracked>,
+    dir: &Path,
+    sessions_dir: Option<&Path>,
+    titles: &mut Titles,
+    live_cache: &mut LiveCache,
+    index_cache: &mut IndexCache,
+) -> Update {
+    let focused = panes
+        .values()
+        .filter(|tracked| tracked.focused)
+        .map(|tracked| tracked.block.id.clone())
+        .collect();
+    let listed = view(panes, dir, sessions_dir, titles, live_cache, index_cache);
+    Update::Panes {
+        panes: listed,
+        focused,
+    }
 }
 
 /// Puts `record` in place of the record with its ID, or adds it.
@@ -172,6 +283,10 @@ fn list_session(
         Err(error) => return Err(error),
     };
     let view = lister.view(&session.id).ok();
+    let focused_block = view
+        .as_ref()
+        .and_then(View::focused_block)
+        .map(str::to_owned);
     for block in blocks.into_iter().filter(Block::is_terminal) {
         let Some(records) = lister.program_status(session, &block)? else {
             continue;
@@ -185,6 +300,7 @@ fn list_session(
                 }
                 _ => format!("tab {index}"),
             });
+        let focused = focused_block.as_deref() == Some(block.id.as_str());
         panes.insert(
             block.id.clone(),
             Tracked {
@@ -192,6 +308,7 @@ fn list_session(
                 block,
                 records,
                 tab,
+                focused,
             },
         );
     }
@@ -217,13 +334,24 @@ fn relist(
 }
 
 /// The panes whose index lists a session, with each pane's sessions read
-/// again, so a session recorded since the last update shows. `titles` keeps
-/// a title from being read again while its transcript is unchanged.
-fn view(panes: &BTreeMap<String, Tracked>, dir: &Path, titles: &mut Titles) -> Vec<Pane> {
-    let live = session::live_sessions().unwrap_or_default();
+/// when its index file changed, so a session recorded since the last update
+/// shows. `titles` keeps a title from being read again while its transcript is
+/// unchanged.
+fn view(
+    panes: &BTreeMap<String, Tracked>,
+    dir: &Path,
+    sessions_dir: Option<&Path>,
+    titles: &mut Titles,
+    live_cache: &mut LiveCache,
+    index_cache: &mut IndexCache,
+) -> Vec<Pane> {
+    let live = live_cache.current(sessions_dir, Instant::now(), || {
+        session::live_sessions().unwrap_or_default()
+    });
+    index_cache.retain_blocks(panes);
     let listed = panes
         .values()
-        .filter_map(|tracked| pane(tracked, dir, &live, titles))
+        .filter_map(|tracked| pane(tracked, dir, live, titles, index_cache))
         .collect();
     titles.sweep();
     listed
@@ -311,9 +439,10 @@ fn pane(
     dir: &Path,
     live: &HashSet<String>,
     titles: &mut Titles,
+    index_cache: &mut IndexCache,
 ) -> Option<Pane> {
     let block = BlockId::try_new(&tracked.block.id).ok()?;
-    let mut index = PaneIndex::load(dir, &block).ok()?;
+    let mut index = index_cache.load(dir, &block)?;
     index.prune_missing(index::unix_now());
     let sessions: Vec<(Agent, bool)> = session::resumable(index.entries(), &HashSet::new(), titles)
         .into_iter()
@@ -347,5 +476,42 @@ fn pane_name(session: &Session, block: &Block) -> String {
     match block.label.as_str() {
         "" | "shell" => session_name,
         label => format!("{session_name}/{label}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{env, process};
+
+    use super::*;
+
+    #[test]
+    fn live_cache_reuses_within_ttl_and_refreshes_past_ttl() {
+        let dir = env::temp_dir().join(format!("rawr-feed-live-{}", process::id()));
+        fs::create_dir_all(&dir).expect("create temp sessions dir");
+        let mut cache = LiveCache::default();
+        let t0 = Instant::now();
+        let mut calls = 0_usize;
+        let first = cache.current(Some(&dir), t0, || {
+            calls += 1;
+            HashSet::from(["s1".to_owned()])
+        });
+        assert!(first.contains("s1"));
+        assert_eq!(calls, 1);
+
+        let second = cache.current(Some(&dir), t0 + Duration::from_secs(1), || {
+            calls += 1;
+            HashSet::from(["s2".to_owned()])
+        });
+        assert!(second.contains("s1"));
+        assert_eq!(calls, 1);
+
+        let third = cache.current(Some(&dir), t0 + LIVE_TTL + Duration::from_secs(1), || {
+            calls += 1;
+            HashSet::from(["s2".to_owned()])
+        });
+        assert!(third.contains("s2"));
+        assert_eq!(calls, 2);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

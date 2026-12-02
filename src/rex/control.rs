@@ -32,6 +32,9 @@ pub(crate) struct Window {
     /// The block drawn over the whole window, when one is zoomed.
     #[serde(default)]
     pub(crate) zoomed_block_id: Option<String>,
+    /// The window's focused block, which receives typing while active.
+    #[serde(default)]
+    pub(crate) focused_block_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -79,6 +82,15 @@ impl View {
                 .find(|layer| layer.holds(block_id))
                 .map(|layer| (index + 1, window, layer))
         })
+    }
+
+    /// The focused block of this session's active window, when known.
+    pub(crate) fn focused_block(&self) -> Option<&str> {
+        let active = self.active_window_id.as_deref()?;
+        self.windows
+            .iter()
+            .find(|window| window.id == active)
+            .and_then(|window| window.focused_block_id.as_deref())
     }
 }
 

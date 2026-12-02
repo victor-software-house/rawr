@@ -189,6 +189,9 @@ impl Screen {
     /// alternate screen and last drawn pixels intact in the terminal emulator.
     pub(crate) fn hibernate(&mut self) {
         self.terminal = None;
+        // `ratatui::Terminal::drop` calls `show_cursor()`; re-hide it so
+        // hibernating panes do not show a stray cursor.
+        let _ = execute!(io::stderr(), Hide);
     }
 
     /// Draws one frame and writes it whole, inside a synchronized update,

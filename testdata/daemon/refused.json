@@ -5,5 +5,5 @@
     "size": 4096,
     "modified": { "secs_since_epoch": 1764460800, "nanos_since_epoch": 0 }
   },
-  "protocol": 1
+  "protocol": 2
 }

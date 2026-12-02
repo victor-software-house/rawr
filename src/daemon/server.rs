@@ -1,32 +1,54 @@
 //! The daemon's side: the lock, the socket, the Rex feed shared by every
-//! client, and one reader, one writer and two workers per client.
+//! client, a single `poll` socket multiplexer, and a constant set of shared
+//! workers regardless of how many windows are connected.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, ErrorKind, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{process, thread};
 
 use anyhow::{Context, Error, Result, anyhow, bail};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::io::Errno;
 use rustix::process::setsid;
 
-use super::{Build, FromDaemon, Here, PROTOCOL, Reach, ToDaemon, actions, folder, socket};
-use crate::app::facts::{self, EntryId, List, Reading, Way};
+use super::cache::{ClosedGate, FactsCache};
+use super::{
+    Build, FromDaemon, Here, PROTOCOL, Reach, Role, ToDaemon, Visibility, actions, folder, socket,
+};
+use crate::app::facts::{self, EntryId, List, Way};
 use crate::app::feed::{self, Pane, Update};
 use crate::app::state::Carry;
 use crate::catalog::{self, Found};
+use crate::memory;
 use crate::resume::{self, Asked, Focus, Resumed, SessionId};
 use crate::session::{self, Agent};
 
-/// How many messages wait for one client before the daemon drops it.
+/// How many outbound messages wait for one client before the daemon drops it.
 const QUEUE: usize = 64;
+
+/// Maximum serialized request line accepted from a client before dropping it.
+const MAX_LINE_BYTES: usize = 1024 * 1024;
+
+/// Maximum per-connection write buffer kept allocated between flushes.
+const KEPT_WRITE_BYTES: usize = 32 * 1024;
+
+/// Maximum time a freshly connected client may wait before finishing `Hello`.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Poll interval while a handshake or refused connection awaits timeout.
+const HANDSHAKE_POLL: Timespec = Timespec {
+    tv_sec: 1,
+    tv_nsec: 0,
+};
 
 /// How long the daemon waits before following Rex again after the feed ends.
 const RETRY: Duration = Duration::from_secs(2);
@@ -38,26 +60,84 @@ const HANDOFF_WAIT: Duration = Duration::from_secs(10);
 /// How often a transcript being read sends what it has found so far.
 const SEND_EVERY: Duration = Duration::from_millis(50);
 
-/// What every client shares.
-struct Hub {
-    build: Build,
-    state: Mutex<State>,
-    /// Each transcript a window showed, as far as it is read.
-    facts: Mutex<HashMap<PathBuf, Reading>>,
-    /// The search catalog, with the modified time of `history.jsonl` it was
-    /// loaded at, so a prompt typed since loads it again.
-    catalog: Mutex<Option<Catalog>>,
-}
-
 /// A search catalog and the modified time of `history.jsonl` it was loaded
 /// at, if the file was there.
 type Catalog = (Option<SystemTime>, Arc<[Found]>);
 
+/// What every client shares.
+struct Hub {
+    build: Build,
+    state: Mutex<State>,
+    /// Bounded LRU cache of transcript readings; cleared when no active window
+    /// remains.
+    facts: Mutex<FactsCache>,
+    /// The search catalog, with the modified time of `history.jsonl` it was
+    /// loaded at, so a prompt typed since loads it again.
+    catalog: Mutex<Option<Catalog>>,
+    /// Keeps `watch_closed` asleep while zero full windows are connected.
+    closed_gate: ClosedGate,
+    /// Non-blocking write end of the mux wakeup socket pair.
+    wake: Mutex<UnixStream>,
+    /// Shared worker queues (one thread each for facts, pages, and search).
+    workers: Workers,
+}
+
+impl Hub {
+    fn wake(&self) {
+        let mut wake = hold(&self.wake);
+        let _ = wake.write(&[1_u8]);
+    }
+
+    fn send_to(&self, client_id: u64, message: FromDaemon) -> bool {
+        let ok = hold(&self.state).enqueue(client_id, message);
+        self.wake();
+        ok
+    }
+
+    fn evict_if_idle(&self, state: &State) {
+        if !state.has_active_clients() {
+            hold(&self.facts).clear();
+            let mut catalog = hold(&self.catalog);
+            if catalog.take().is_some() {
+                memory::reclaim();
+            }
+        }
+    }
+}
+
+struct Workers {
+    facts: Sender<FactsJob>,
+    pages: Sender<PageJob>,
+    searches: Sender<SearchJob>,
+}
+
+struct FactsJob {
+    client_id: u64,
+    request_id: u64,
+    latest: Arc<AtomicU64>,
+    path: PathBuf,
+}
+
+struct PageJob {
+    client_id: u64,
+    job: Job,
+}
+
+struct SearchJob {
+    client_id: u64,
+    id: u64,
+    latest: Arc<AtomicU64>,
+    query: String,
+    pane: Option<String>,
+}
+
 struct State {
-    /// The open panes and then the closed ones, as windows get them.
+    /// The open panes and then the closed ones, as full windows get them.
     panes: Vec<Pane>,
     /// The open panes, as the feed last sent them.
     open: Vec<Pane>,
+    /// Blocks currently focused in their Rex session's active window.
+    focused: HashSet<String>,
     /// The sessions written lately whose pane was closed, newest first.
     closed: Vec<Agent>,
     link: (Reach, Option<String>),
@@ -70,25 +150,57 @@ struct State {
     going: HashSet<u64>,
 }
 
-/// One connected window: the queue its writer drains, its socket, which the
-/// daemon shuts to make the window reconnect, and the pane it runs in, when
-/// it runs in one.
+/// One admitted client's subscription, visibility, and bounded outbound queue.
 struct Client {
-    send: SyncSender<FromDaemon>,
-    socket: UnixStream,
+    role: Role,
+    visibility: Visibility,
     here: Option<Here>,
+    /// Last pane delivered to a `StandIn` client so unchanged updates are
+    /// skipped.
+    last_pane: Option<Pane>,
+    /// Whether a `StandIn` missed a change to its own pane while `Idle`.
+    pending_pane: bool,
+    outbound: VecDeque<FromDaemon>,
+    /// Set when `outbound` overflows `QUEUE`; the mux closes the socket and
+    /// removes the client.
+    overflowed: bool,
+}
+
+impl Client {
+    fn new(role: Role, here: Option<Here>) -> Self {
+        Self {
+            role,
+            visibility: Visibility::Active,
+            here,
+            last_pane: None,
+            pending_pane: false,
+            outbound: VecDeque::new(),
+            overflowed: false,
+        }
+    }
+
+    fn push(&mut self, message: FromDaemon) -> bool {
+        if self.overflowed {
+            return false;
+        }
+        if self.outbound.len() >= QUEUE {
+            self.overflowed = true;
+            self.outbound.clear();
+            return false;
+        }
+        self.outbound.push_back(message);
+        true
+    }
 }
 
 impl State {
     /// A daemon that has seen no feed and no client yet. IDs start at the
     /// wall clock in microseconds, so each daemon run uses its own range.
-    /// A window that reconnects after a restart keeps its old view ID, and no
-    /// new window takes it. The one exception is a clock that went back
-    /// further than the last run counted.
     fn new() -> Self {
         Self {
             panes: Vec::new(),
             open: Vec::new(),
+            focused: HashSet::new(),
             closed: Vec::new(),
             link: (Reach::Stale, Some("reading Rex".to_owned())),
             clients: HashMap::new(),
@@ -103,31 +215,110 @@ impl State {
     }
 
     /// Takes the client ID of a window that sent its hello, and returns it
-    /// with the window's view: the view the hello kept, or the new ID. A kept
-    /// view leaves `next` alone, so a hello cannot push the counter to its
-    /// end and give every later window one ID.
+    /// with the window's view: the view the hello kept, or the new ID.
     fn admit(&mut self, kept: Option<u64>) -> (u64, u64) {
         let id = self.next;
         self.next = self.next.saturating_add(1);
         (id, kept.unwrap_or(id))
     }
 
+    fn focused_for(&self, block: &str) -> Option<bool> {
+        (self.link.0 == Reach::Live).then(|| self.focused.contains(block))
+    }
+
+    fn has_active_clients(&self) -> bool {
+        self.clients
+            .values()
+            .any(|client| !client.overflowed && client.visibility == Visibility::Active)
+    }
+
+    fn enqueue(&mut self, id: u64, message: FromDaemon) -> bool {
+        self.clients
+            .get_mut(&id)
+            .is_some_and(|client| client.push(message))
+    }
+
     /// Tells the newest window that runs in the pane `block` to become
     /// `agent`, and returns whether there was one to tell.
-    fn exec_in(&self, block: &str, agent: Agent, marker: PathBuf) -> bool {
-        self.clients
+    fn exec_in(&mut self, block: &str, agent: Agent, marker: PathBuf) -> bool {
+        let target = self
+            .clients
             .iter()
-            .filter(|(_, client)| client.here.as_ref().is_some_and(|here| here.block == block))
-            .max_by_key(|(id, _)| **id)
-            .is_some_and(|(_, client)| {
-                client
-                    .send
-                    .try_send(FromDaemon::Exec {
-                        agent,
-                        marker: Some(marker),
-                    })
-                    .is_ok()
+            .filter(|(_, client)| {
+                !client.overflowed && client.here.as_ref().is_some_and(|here| here.block == block)
             })
+            .max_by_key(|(id, _)| **id)
+            .map(|(id, _)| *id);
+        target.is_some_and(|id| {
+            self.enqueue(
+                id,
+                FromDaemon::Exec {
+                    agent,
+                    marker: Some(marker),
+                },
+            )
+        })
+    }
+
+    /// Sends updated panes according to each client's `Role` and `Visibility`.
+    /// A `StandIn` receives only its own pane when it actually changed and the
+    /// stand-in is `Active`.
+    fn broadcast_panes(&mut self) {
+        let panes = &self.panes;
+        for client in self.clients.values_mut() {
+            if client.overflowed {
+                continue;
+            }
+            match &client.role {
+                Role::Full => {
+                    client.push(FromDaemon::Panes {
+                        panes: panes.clone(),
+                    });
+                }
+                Role::StandIn { block } => {
+                    let current = panes.iter().find(|pane| pane.block_id == *block);
+                    if current == client.last_pane.as_ref() {
+                        continue;
+                    }
+                    if client.visibility == Visibility::Idle {
+                        client.pending_pane = true;
+                    } else {
+                        client.last_pane = current.cloned();
+                        client.pending_pane = false;
+                        client.push(FromDaemon::Panes {
+                            panes: current.cloned().into_iter().collect(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    fn broadcast_all(&mut self, message: &FromDaemon) {
+        for client in self.clients.values_mut() {
+            client.push(message.clone());
+        }
+    }
+
+    /// Updates `id`'s visibility. When a `StandIn` transitions back to `Active`
+    /// with a deferred pane update, queues its current pane immediately.
+    fn set_visibility(&mut self, id: u64, visibility: Visibility) {
+        let panes = &self.panes;
+        let Some(client) = self.clients.get_mut(&id) else {
+            return;
+        };
+        client.visibility = visibility;
+        if visibility == Visibility::Active
+            && client.pending_pane
+            && let Role::StandIn { block } = &client.role
+        {
+            let current = panes.iter().find(|pane| pane.block_id == *block);
+            client.last_pane = current.cloned();
+            client.pending_pane = false;
+            client.push(FromDaemon::Panes {
+                panes: current.cloned().into_iter().collect(),
+            });
+        }
     }
 }
 
@@ -145,7 +336,6 @@ struct Handoff {
 
 /// Ends the hand-off of `view` made under `ticket`, and the go-to of client
 /// `id` with it, when the hand-off is still waiting. Returns whether it did.
-/// A hand-off the new copy took, or a newer go-to made, stays.
 fn expire(state: &mut State, view: u64, ticket: u64, id: u64) -> bool {
     if state
         .handoffs
@@ -159,14 +349,89 @@ fn expire(state: &mut State, view: u64, ticket: u64, id: u64) -> bool {
     true
 }
 
-fn notice(send: &SyncSender<FromDaemon>, error: &anyhow::Error) {
-    let _ = send.try_send(FromDaemon::Notice {
-        text: format!("{error:#}"),
-    });
+fn notice(hub: &Hub, client_id: u64, error: &anyhow::Error) {
+    let _ = hub.send_to(
+        client_id,
+        FromDaemon::Notice {
+            text: format!("{error:#}"),
+        },
+    );
 }
 
 fn hold<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn start_hub(build: Build) -> Result<(Arc<Hub>, UnixStream)> {
+    let (wake_rx, wake_tx) = UnixStream::pair().context("create daemon wakeup pair")?;
+    wake_rx
+        .set_nonblocking(true)
+        .context("set wakeup reader non-blocking")?;
+    wake_tx
+        .set_nonblocking(true)
+        .context("set wakeup writer non-blocking")?;
+    let (facts_tx, facts_rx) = mpsc::channel::<FactsJob>();
+    let (pages_tx, pages_rx) = mpsc::channel::<PageJob>();
+    let (searches_tx, searches_rx) = mpsc::channel::<SearchJob>();
+    let hub = Arc::new(Hub {
+        build,
+        state: Mutex::new(State::new()),
+        facts: Mutex::new(FactsCache::default()),
+        catalog: Mutex::new(None),
+        closed_gate: ClosedGate::default(),
+        wake: Mutex::new(wake_tx),
+        workers: Workers {
+            facts: facts_tx,
+            pages: pages_tx,
+            searches: searches_tx,
+        },
+    });
+    spawn_shared_workers(&hub, facts_rx, pages_rx, searches_rx);
+    Ok((hub, wake_rx))
+}
+
+fn spawn_shared_workers(
+    hub: &Arc<Hub>,
+    facts_rx: Receiver<FactsJob>,
+    pages_rx: Receiver<PageJob>,
+    searches_rx: Receiver<SearchJob>,
+) {
+    {
+        let hub = Arc::clone(hub);
+        thread::spawn(move || {
+            for job in facts_rx {
+                if job.latest.load(Ordering::Acquire) != job.request_id {
+                    continue;
+                }
+                read_facts(&hub, job.client_id, &job.latest, (job.request_id, job.path));
+            }
+        });
+    }
+    {
+        let hub = Arc::clone(hub);
+        thread::spawn(move || {
+            for job in pages_rx {
+                let answer = answer_page(job.job);
+                let _ = hub.send_to(job.client_id, answer);
+            }
+        });
+    }
+    {
+        let hub = Arc::clone(hub);
+        thread::spawn(move || {
+            for job in searches_rx {
+                if job.latest.load(Ordering::Acquire) != job.id {
+                    continue;
+                }
+                search(
+                    &hub,
+                    job.client_id,
+                    &job.latest,
+                    (job.id, job.query, job.pane),
+                );
+            }
+        });
+    }
 }
 
 /// Runs the daemon until a client asks it to shut down.
@@ -192,31 +457,26 @@ pub(crate) fn run() -> Result<()> {
     let listener = UnixListener::bind(&path).with_context(|| format!("bind {}", path.display()))?;
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
         .with_context(|| format!("restrict {}", path.display()))?;
-    let hub = Arc::new(Hub {
-        build: Build::current()?,
-        state: Mutex::new(State::new()),
-        facts: Mutex::new(HashMap::new()),
-        catalog: Mutex::new(None),
-    });
+    listener
+        .set_nonblocking(true)
+        .context("set daemon listener non-blocking")?;
+    let (hub, wake_rx) = start_hub(Build::current()?)?;
     {
         let hub = Arc::clone(&hub);
         thread::spawn(move || follow(&hub));
     }
     {
-        // The closed sessions come from the transcripts, read on a thread
-        // of their own so the open panes never wait for them.
+        // Closed sessions are scanned only while at least one full window is
+        // connected; stand-ins never display closed sessions.
         let hub = Arc::clone(&hub);
         thread::spawn(move || watch_closed(&hub));
     }
     let mut out = io::stdout();
     writeln!(out, "ready").context("say ready")?;
     out.flush().context("say ready")?;
-    for stream in listener.incoming() {
-        let Ok(stream) = stream else { continue };
-        let hub = Arc::clone(&hub);
-        let path = path.clone();
-        thread::spawn(move || serve(&hub, stream, &path));
-    }
+    let (_admit_tx, admit_rx) = mpsc::channel();
+    let mut mux = Mux::new(hub, path, Some(listener), wake_rx, admit_rx);
+    mux.run();
     drop(lock);
     Ok(())
 }
@@ -228,22 +488,24 @@ fn follow(hub: &Hub) {
         let feed = thread::spawn(move || feed::run(&send));
         for update in receive {
             match update {
-                Update::Panes(open) => {
+                Update::Panes {
+                    panes: open,
+                    focused,
+                } => {
                     let mut state = hold(&hub.state);
                     state.open = open;
-                    let panes = feed::with_closed(&state.open, &state.closed);
-                    state.panes.clone_from(&panes);
+                    state.focused = focused;
+                    state.panes = feed::with_closed(&state.open, &state.closed);
                     if state.link.0 != Reach::Live {
                         state.link = (Reach::Live, None);
-                        broadcast(
-                            &mut state,
-                            &FromDaemon::Link {
-                                state: Reach::Live,
-                                reason: None,
-                            },
-                        );
+                        state.broadcast_all(&FromDaemon::Link {
+                            state: Reach::Live,
+                            reason: None,
+                        });
                     }
-                    broadcast(&mut state, &FromDaemon::Panes { panes });
+                    state.broadcast_panes();
+                    drop(state);
+                    hub.wake();
                 }
                 Update::Offline(why) => set_link(hub, Reach::Offline, why),
                 Update::Stale(why) => set_link(hub, Reach::Stale, why),
@@ -254,10 +516,11 @@ fn follow(hub: &Hub) {
     }
 }
 
-/// Reads the sessions whose pane was closed every [`feed::CLOSED_EVERY`],
-/// and sends the panes again when they changed.
+/// Reads the sessions whose pane was closed every [`feed::CLOSED_EVERY`] while
+/// at least one full client is connected, and sleeps indefinitely otherwise.
 fn watch_closed(hub: &Hub) {
     loop {
+        hub.closed_gate.wait_until_needed();
         let closed = feed::recent().unwrap_or_default();
         {
             let mut state = hold(&hub.state);
@@ -268,145 +531,504 @@ fn watch_closed(hub: &Hub) {
                     .all(|(new, old)| new.session_id == old.session_id && new.title == old.title);
             if !same {
                 state.closed = closed;
-                let panes = feed::with_closed(&state.open, &state.closed);
-                state.panes.clone_from(&panes);
+                state.panes = feed::with_closed(&state.open, &state.closed);
                 if state.link.0 == Reach::Live {
-                    broadcast(&mut state, &FromDaemon::Panes { panes });
+                    state.broadcast_panes();
+                    drop(state);
+                    hub.wake();
                 }
             }
         }
-        thread::sleep(feed::CLOSED_EVERY);
+        let _ = hub.closed_gate.wait_interval(feed::CLOSED_EVERY);
     }
 }
 
 fn set_link(hub: &Hub, reach: Reach, why: String) {
     let mut state = hold(&hub.state);
     state.link = (reach, Some(why.clone()));
-    broadcast(
-        &mut state,
-        &FromDaemon::Link {
-            state: reach,
-            reason: Some(why),
-        },
-    );
+    state.broadcast_all(&FromDaemon::Link {
+        state: reach,
+        reason: Some(why),
+    });
+    drop(state);
+    hub.wake();
 }
 
-/// Queues `message` for every client, and drops a client whose queue is full.
-///
-/// The queue itself never closes while the client's workers and pager hold
-/// its sender, so a full queue also shuts the client's socket. That ends the
-/// window's reader, and its link reconnects with the same view. On
-/// reconnecting, the app requests its facts and runs its search again, so
-/// nothing is lost.
-fn broadcast(state: &mut State, message: &FromDaemon) {
-    state
-        .clients
-        .retain(|_, client| match client.send.try_send(message.clone()) {
-            Ok(()) => true,
-            Err(TrySendError::Full(_)) => {
-                let _ = client.socket.shutdown(Shutdown::Both);
-                false
-            }
-            Err(TrySendError::Disconnected(_)) => false,
-        });
+/// Lifecycle phase of a multiplexed client socket.
+enum Phase {
+    Handshake {
+        accepted_at: Instant,
+    },
+    Refused {
+        peer_newer: bool,
+        refused_at: Instant,
+    },
+    Admitted {
+        id: u64,
+        view: u64,
+        here: Option<Here>,
+        role: Role,
+        asked: Arc<AtomicU64>,
+        generation: Arc<AtomicU64>,
+    },
 }
 
-/// One client: the handshake, then its requests until it goes.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one loop over every request a client sends, with an arm for each"
-)]
-fn serve(hub: &Arc<Hub>, stream: UnixStream, socket: &Path) {
-    let Ok(writer) = stream.try_clone() else {
-        return;
-    };
-    let Ok(closer) = stream.try_clone() else {
-        return;
-    };
-    let mut lines = BufReader::new(stream);
-    let (send, queue) = mpsc::sync_channel::<FromDaemon>(QUEUE);
-    thread::spawn(move || write_all(writer, &queue));
-    let mut line = String::new();
-    let Ok(ToDaemon::Hello {
-        protocol,
-        view,
-        here,
-        ..
-    }) = read(&mut lines, &mut line)
-    else {
-        return;
-    };
-    if protocol != PROTOCOL {
-        let _ = send.try_send(FromDaemon::Refused {
-            build: hub.build.clone(),
-            protocol: PROTOCOL,
-        });
-        // A client with a newer protocol may ask the daemon to stop. One with
-        // an older protocol is the old code, and never stops the daemon the
-        // windows of the new code run on.
-        if protocol > PROTOCOL
-            && let Ok(ToDaemon::Shutdown) = read(&mut lines, &mut line)
-        {
-            shut_down(socket);
+struct Conn {
+    stream: UnixStream,
+    read_buf: Vec<u8>,
+    write_buf: Vec<u8>,
+    write_pos: usize,
+    phase: Phase,
+    closed: bool,
+}
+
+impl Conn {
+    fn new(stream: UnixStream) -> Self {
+        Self {
+            stream,
+            read_buf: Vec::new(),
+            write_buf: Vec::new(),
+            write_pos: 0,
+            phase: Phase::Handshake {
+                accepted_at: Instant::now(),
+            },
+            closed: false,
         }
-        return;
     }
-    let (id, view) = {
-        let mut state = hold(&hub.state);
-        let (id, view) = state.admit(view);
-        let carry = state
-            .handoffs
-            .get(&view)
-            .map(|handoff| handoff.carry.clone());
-        let (reach, reason) = state.link.clone();
-        let _ = send.try_send(FromDaemon::Welcome { view, carry });
-        // The panes before the link, so a window never draws a live link with
-        // no panes.
-        if reach == Reach::Live {
-            let _ = send.try_send(FromDaemon::Panes {
-                panes: state.panes.clone(),
-            });
+
+    const fn has_pending_write(&self) -> bool {
+        self.write_pos < self.write_buf.len()
+    }
+
+    fn queue_message(&mut self, message: &FromDaemon) {
+        if serde_json::to_writer(&mut self.write_buf, message).is_ok() {
+            self.write_buf.push(b'\n');
         }
-        let _ = send.try_send(FromDaemon::Link {
-            state: reach,
-            reason,
-        });
-        state.clients.insert(
-            id,
-            Client {
-                send: send.clone(),
-                socket: closer,
-                here: here.clone(),
-            },
-        );
-        (id, view)
-    };
-    // The transcript this window asked for last; a read of another stops.
-    let asked = Arc::new(AtomicU64::new(0));
-    let facts = {
-        let asked = Arc::clone(&asked);
-        worker(hub, send.clone(), move |hub, send, job| {
-            read_facts(hub, send, &asked, job);
-        })
-    };
-    let pages = pager(send.clone());
-    let generation = Arc::new(AtomicU64::new(0));
-    let searches = {
-        let generation = Arc::clone(&generation);
-        worker(
+    }
+
+    fn flush_writes(&mut self) {
+        while self.write_pos < self.write_buf.len() {
+            match self.stream.write(&self.write_buf[self.write_pos..]) {
+                Ok(0) => {
+                    self.closed = true;
+                    return;
+                }
+                Ok(written) => self.write_pos += written,
+                Err(error) if error.kind() == ErrorKind::WouldBlock => return,
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(_) => {
+                    self.closed = true;
+                    return;
+                }
+            }
+        }
+        if self.write_pos == self.write_buf.len() {
+            self.write_pos = 0;
+            if self.write_buf.capacity() > KEPT_WRITE_BYTES {
+                self.write_buf = Vec::new();
+            } else {
+                self.write_buf.clear();
+            }
+        }
+    }
+
+    fn read_lines(&mut self) -> Vec<Vec<u8>> {
+        let mut lines = Vec::new();
+        let mut chunk = [0_u8; 4096];
+        loop {
+            match self.stream.read(&mut chunk) {
+                Ok(0) => {
+                    self.closed = true;
+                    break;
+                }
+                Ok(read) => {
+                    self.read_buf.extend_from_slice(&chunk[..read]);
+                    while let Some(newline) = self.read_buf.iter().position(|&byte| byte == b'\n') {
+                        let line: Vec<u8> = self.read_buf.drain(..=newline).collect();
+                        lines.push(line);
+                    }
+                    if self.read_buf.len() > MAX_LINE_BYTES {
+                        self.closed = true;
+                        break;
+                    }
+                }
+                Err(error) if error.kind() == ErrorKind::WouldBlock => break,
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(_) => {
+                    self.closed = true;
+                    break;
+                }
+            }
+        }
+        if self.read_buf.is_empty() && self.read_buf.capacity() > KEPT_WRITE_BYTES {
+            self.read_buf = Vec::new();
+        }
+        lines
+    }
+}
+
+/// Single-threaded `poll` multiplexer for all client connections.
+struct Mux {
+    hub: Arc<Hub>,
+    socket_path: PathBuf,
+    listener: Option<UnixListener>,
+    wake_rx: UnixStream,
+    admit_rx: Receiver<UnixStream>,
+    conns: Vec<Conn>,
+}
+
+impl Mux {
+    const fn new(
+        hub: Arc<Hub>,
+        socket_path: PathBuf,
+        listener: Option<UnixListener>,
+        wake_rx: UnixStream,
+        admit_rx: Receiver<UnixStream>,
+    ) -> Self {
+        Self {
             hub,
-            send.clone(),
-            move |hub, send, job: (u64, String, Option<String>)| {
-                search(hub, send, &generation, job);
-            },
-        )
-    };
-    while let Ok(request) = read(&mut lines, &mut line) {
+            socket_path,
+            listener,
+            wake_rx,
+            admit_rx,
+            conns: Vec::new(),
+        }
+    }
+
+    fn run(&mut self) {
+        loop {
+            self.drain_wake();
+            self.accept_injected();
+            self.drain_outbound();
+            self.flush_and_prune();
+
+            let has_transient = self
+                .conns
+                .iter()
+                .any(|conn| matches!(conn.phase, Phase::Handshake { .. } | Phase::Refused { .. }));
+            let timeout = has_transient.then_some(HANDSHAKE_POLL);
+            let (ready_listener, events) = self.poll_once(timeout.as_ref());
+            if ready_listener {
+                self.accept_listener();
+            }
+            for (index, revents) in events.into_iter().enumerate() {
+                if index >= self.conns.len() {
+                    break;
+                }
+                if revents.contains(PollFlags::OUT) {
+                    self.conns[index].flush_writes();
+                }
+                if revents.intersects(PollFlags::IN | PollFlags::HUP | PollFlags::ERR) {
+                    let lines = self.conns[index].read_lines();
+                    for line in lines {
+                        self.handle_line(index, &line);
+                        if self.conns[index].closed {
+                            break;
+                        }
+                    }
+                }
+                if revents.intersects(PollFlags::ERR | PollFlags::NVAL) {
+                    self.conns[index].closed = true;
+                }
+            }
+            self.expire_transients();
+        }
+    }
+
+    fn drain_wake(&mut self) {
+        let mut scratch = [0_u8; 64];
+        loop {
+            match self.wake_rx.read(&mut scratch) {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(error)
+                    if error.kind() == ErrorKind::WouldBlock
+                        || error.kind() == ErrorKind::Interrupted =>
+                {
+                    break;
+                }
+                Err(_) => break,
+            }
+        }
+    }
+
+    fn accept_injected(&mut self) {
+        while let Ok(stream) = self.admit_rx.try_recv() {
+            if stream.set_nonblocking(true).is_ok() {
+                self.conns.push(Conn::new(stream));
+            }
+        }
+    }
+
+    fn accept_listener(&mut self) {
+        let Some(listener) = &self.listener else {
+            return;
+        };
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    if stream.set_nonblocking(true).is_ok() {
+                        self.conns.push(Conn::new(stream));
+                    }
+                }
+                Err(error) if error.kind() == ErrorKind::WouldBlock => break,
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
+        }
+    }
+
+    fn drain_outbound(&mut self) {
+        let mut state = hold(&self.hub.state);
+        for conn in &mut self.conns {
+            let Phase::Admitted { id, .. } = conn.phase else {
+                continue;
+            };
+            let Some(client) = state.clients.get_mut(&id) else {
+                conn.closed = true;
+                continue;
+            };
+            if client.overflowed {
+                conn.closed = true;
+                continue;
+            }
+            while conn.write_buf.len() < KEPT_WRITE_BYTES
+                && let Some(message) = client.outbound.pop_front()
+            {
+                conn.queue_message(&message);
+            }
+        }
+    }
+
+    fn flush_and_prune(&mut self) {
+        let mut dropped = Vec::new();
+        for (index, conn) in self.conns.iter_mut().enumerate() {
+            if !conn.closed {
+                conn.flush_writes();
+            }
+            if matches!(
+                conn.phase,
+                Phase::Refused {
+                    peer_newer: false,
+                    ..
+                }
+            ) && !conn.has_pending_write()
+            {
+                conn.closed = true;
+            }
+            if conn.closed {
+                dropped.push(index);
+            }
+        }
+        if dropped.is_empty() {
+            return;
+        }
+        for index in dropped.into_iter().rev() {
+            let conn = self.conns.swap_remove(index);
+            let _ = conn.stream.shutdown(Shutdown::Both);
+            if let Phase::Admitted { id, role, .. } = conn.phase {
+                let mut state = hold(&self.hub.state);
+                state.clients.remove(&id);
+                state.going.remove(&id);
+                if matches!(role, Role::Full) {
+                    self.hub.closed_gate.leave_full();
+                }
+                self.hub.evict_if_idle(&state);
+            }
+        }
+    }
+
+    fn expire_transients(&mut self) {
+        let now = Instant::now();
+        for conn in &mut self.conns {
+            match conn.phase {
+                Phase::Handshake { accepted_at }
+                    if now.saturating_duration_since(accepted_at) >= HANDSHAKE_TIMEOUT =>
+                {
+                    conn.closed = true;
+                }
+                Phase::Refused { refused_at, .. }
+                    if now.saturating_duration_since(refused_at) >= HANDSHAKE_TIMEOUT =>
+                {
+                    conn.closed = true;
+                }
+                Phase::Handshake { .. } | Phase::Refused { .. } | Phase::Admitted { .. } => {}
+            }
+        }
+    }
+
+    fn poll_once(&self, timeout: Option<&Timespec>) -> (bool, Vec<PollFlags>) {
+        let listener_offset = usize::from(self.listener.is_some());
+        let mut fds = Vec::with_capacity(1 + listener_offset + self.conns.len());
+        fds.push(PollFd::new(&self.wake_rx, PollFlags::IN));
+        if let Some(listener) = &self.listener {
+            fds.push(PollFd::new(listener, PollFlags::IN));
+        }
+        for conn in &self.conns {
+            let mut flags = PollFlags::IN;
+            if conn.has_pending_write() {
+                flags |= PollFlags::OUT;
+            }
+            fds.push(PollFd::new(&conn.stream, flags));
+        }
+        loop {
+            match poll(&mut fds, timeout) {
+                Ok(_) => break,
+                Err(Errno::INTR) => {}
+                Err(_) => return (false, Vec::new()),
+            }
+        }
+        let ready_listener = self
+            .listener
+            .as_ref()
+            .is_some_and(|_| fds[1].revents().contains(PollFlags::IN));
+        let conn_events = fds
+            .into_iter()
+            .skip(1 + listener_offset)
+            .map(|fd| fd.revents())
+            .collect();
+        (ready_listener, conn_events)
+    }
+
+    fn handle_line(&mut self, index: usize, line: &[u8]) {
+        let Ok(request) = serde_json::from_slice::<ToDaemon>(line) else {
+            self.conns[index].closed = true;
+            return;
+        };
+        match &self.conns[index].phase {
+            Phase::Handshake { .. } => self.handle_handshake(index, request),
+            Phase::Refused { peer_newer, .. } => {
+                if *peer_newer && matches!(request, ToDaemon::Shutdown) {
+                    shut_down(&self.socket_path);
+                }
+                self.conns[index].closed = true;
+            }
+            Phase::Admitted {
+                id,
+                view,
+                here,
+                asked,
+                generation,
+                ..
+            } => {
+                let id = *id;
+                let view = *view;
+                let here = here.clone();
+                let asked = Arc::clone(asked);
+                let generation = Arc::clone(generation);
+                self.handle_request(id, view, here, &asked, &generation, request);
+            }
+        }
+    }
+
+    fn handle_handshake(&mut self, index: usize, request: ToDaemon) {
+        let ToDaemon::Hello {
+            protocol,
+            view,
+            here,
+            role,
+            ..
+        } = request
+        else {
+            self.conns[index].closed = true;
+            return;
+        };
+        if protocol != PROTOCOL {
+            self.conns[index].queue_message(&FromDaemon::Refused {
+                build: self.hub.build.clone(),
+                protocol: PROTOCOL,
+            });
+            self.conns[index].phase = Phase::Refused {
+                peer_newer: protocol > PROTOCOL,
+                refused_at: Instant::now(),
+            };
+            return;
+        }
+        let (id, view) = {
+            let mut state = hold(&self.hub.state);
+            let (id, view) = state.admit(view);
+            let carry = state
+                .handoffs
+                .get(&view)
+                .map(|handoff| handoff.carry.clone());
+            let focused = here
+                .as_ref()
+                .and_then(|location| state.focused_for(&location.block));
+            let (reach, reason) = state.link.clone();
+            let mut client = Client::new(role.clone(), here.clone());
+            client.push(FromDaemon::Welcome {
+                view,
+                carry,
+                focused,
+            });
+            if reach == Reach::Live {
+                match &role {
+                    Role::Full => {
+                        client.push(FromDaemon::Panes {
+                            panes: state.panes.clone(),
+                        });
+                    }
+                    Role::StandIn { block } => {
+                        let own = state.panes.iter().find(|pane| pane.block_id == *block);
+                        client.last_pane = own.cloned();
+                        client.push(FromDaemon::Panes {
+                            panes: own.cloned().into_iter().collect(),
+                        });
+                    }
+                }
+            }
+            client.push(FromDaemon::Link {
+                state: reach,
+                reason,
+            });
+            state.clients.insert(id, client);
+            (id, view)
+        };
+        if matches!(role, Role::Full) {
+            self.hub.closed_gate.enter_full();
+        }
+        self.conns[index].phase = Phase::Admitted {
+            id,
+            view,
+            here,
+            role,
+            asked: Arc::new(AtomicU64::new(0)),
+            generation: Arc::new(AtomicU64::new(0)),
+        };
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "dispatch table with one arm per ToDaemon request variant"
+    )]
+    fn handle_request(
+        &self,
+        id: u64,
+        view: u64,
+        here: Option<Here>,
+        asked: &Arc<AtomicU64>,
+        generation: &Arc<AtomicU64>,
+        request: ToDaemon,
+    ) {
         match request {
             ToDaemon::Hello { .. } => {}
+            ToDaemon::Visibility { visibility } => {
+                let mut state = hold(&self.hub.state);
+                state.set_visibility(id, visibility);
+                self.hub.evict_if_idle(&state);
+                drop(state);
+                if visibility == Visibility::Active {
+                    self.hub.wake();
+                }
+            }
             ToDaemon::Facts { path } => {
-                let id = asked.fetch_add(1, Ordering::AcqRel) + 1;
-                let _ = facts.send((id, path));
+                let request_id = asked.fetch_add(1, Ordering::AcqRel) + 1;
+                let _ = self.hub.workers.facts.send(FactsJob {
+                    client_id: id,
+                    request_id,
+                    latest: Arc::clone(asked),
+                    path,
+                });
             }
             ToDaemon::Older {
                 path,
@@ -414,12 +1036,15 @@ fn serve(hub: &Arc<Hub>, stream: UnixStream, socket: &Path) {
                 before,
                 count,
             } => {
-                let _ = pages.send(Job::Page {
-                    path,
-                    way: Way::Older,
-                    list,
-                    at: before,
-                    count,
+                let _ = self.hub.workers.pages.send(PageJob {
+                    client_id: id,
+                    job: Job::Page {
+                        path,
+                        way: Way::Older,
+                        list,
+                        at: before,
+                        count,
+                    },
                 });
             }
             ToDaemon::Newer {
@@ -428,12 +1053,15 @@ fn serve(hub: &Arc<Hub>, stream: UnixStream, socket: &Path) {
                 after,
                 count,
             } => {
-                let _ = pages.send(Job::Page {
-                    path,
-                    way: Way::Newer,
-                    list,
-                    at: after,
-                    count,
+                let _ = self.hub.workers.pages.send(PageJob {
+                    client_id: id,
+                    job: Job::Page {
+                        path,
+                        way: Way::Newer,
+                        list,
+                        at: after,
+                        count,
+                    },
                 });
             }
             ToDaemon::Around {
@@ -443,26 +1071,39 @@ fn serve(hub: &Arc<Hub>, stream: UnixStream, socket: &Path) {
                 count,
                 ask,
             } => {
-                let _ = pages.send(Job::Around {
-                    path,
-                    list,
-                    at,
-                    count,
-                    ask,
+                let _ = self.hub.workers.pages.send(PageJob {
+                    client_id: id,
+                    job: Job::Around {
+                        path,
+                        list,
+                        at,
+                        count,
+                        ask,
+                    },
                 });
             }
-            ToDaemon::Search { id, query, pane } => {
-                generation.store(id, Ordering::Release);
-                let _ = searches.send((id, query, pane));
+            ToDaemon::Search {
+                id: search_id,
+                query,
+                pane,
+            } => {
+                generation.store(search_id, Ordering::Release);
+                let _ = self.hub.workers.searches.send(SearchJob {
+                    client_id: id,
+                    id: search_id,
+                    latest: Arc::clone(generation),
+                    query,
+                    pane,
+                });
             }
             ToDaemon::Drawn => {
-                let handoff = hold(&hub.state).handoffs.remove(&view);
-                if let (Some(handoff), Some(new)) = (handoff, here.clone()) {
-                    let (hub, send) = (Arc::clone(hub), send.clone());
+                let handoff = hold(&self.hub.state).handoffs.remove(&view);
+                if let (Some(handoff), Some(new)) = (handoff, here) {
+                    let hub = Arc::clone(&self.hub);
                     thread::spawn(move || {
                         if let Err(error) = actions::take_over(&new, &handoff.target, &handoff.old)
                         {
-                            notice(&send, &error);
+                            notice(&hub, id, &error);
                         }
                         hold(&hub.state).going.remove(&handoff.from);
                     });
@@ -474,14 +1115,12 @@ fn serve(hub: &Arc<Hub>, stream: UnixStream, socket: &Path) {
                 carry,
             } => {
                 let ticket = {
-                    let mut state = hold(&hub.state);
+                    let mut state = hold(&self.hub.state);
                     if !state.going.insert(id) {
-                        continue;
+                        return;
                     }
                     let ticket = state.next;
                     state.next = state.next.saturating_add(1);
-                    // The copy may connect before the go-to returns, so the
-                    // hand-off it opens with is known before it starts.
                     if let Some(old) = here.clone() {
                         state.handoffs.insert(
                             view,
@@ -496,12 +1135,9 @@ fn serve(hub: &Arc<Hub>, stream: UnixStream, socket: &Path) {
                     }
                     ticket
                 };
-                let (hub, send, here) = (Arc::clone(hub), send.clone(), here.clone());
+                let hub = Arc::clone(&self.hub);
                 thread::spawn(move || {
                     let went = actions::go_to(here.as_ref(), &session, &block, view);
-                    // A copy that started keeps the hand-off and the go-to
-                    // until it takes over, or the wait ends; anything else
-                    // ends both here.
                     let handed = matches!(went, Ok(actions::Went::Handed));
                     if !handed {
                         let mut state = hold(&hub.state);
@@ -509,30 +1145,24 @@ fn serve(hub: &Arc<Hub>, stream: UnixStream, socket: &Path) {
                         state.going.remove(&id);
                     }
                     if let Err(error) = went {
-                        notice(&send, &error);
+                        notice(&hub, id, &error);
                     }
                     if handed {
                         thread::sleep(HANDOFF_WAIT);
                         if expire(&mut hold(&hub.state), view, ticket, id) {
-                            notice(&send, &anyhow!("the new window did not open"));
+                            notice(&hub, id, &anyhow!("the new window did not open"));
                         }
                     }
                 });
             }
             ToDaemon::Resume { agent } => {
-                let (send, here) = (send.clone(), here.clone());
+                let hub = Arc::clone(&self.hub);
                 thread::spawn(move || {
-                    // Only a window in a Rex pane can float, and `run` gets
-                    // that pane's session as `near`. A window with no pane
-                    // (`here` is None) floats nowhere and becomes the agent
-                    // itself, so no path hands `run` a missing session, and
-                    // none reads the daemon's own environment, which has no
-                    // REX_SESSION.
                     let floating = here
                         .as_ref()
                         .filter(|here| actions::floats(here).unwrap_or(false));
                     if let Some(answer) = resume_answer(floating, agent, resume::run) {
-                        let _ = send.try_send(answer);
+                        let _ = hub.send_to(id, answer);
                     }
                 });
             }
@@ -541,23 +1171,14 @@ fn serve(hub: &Arc<Hub>, stream: UnixStream, socket: &Path) {
                 agent,
                 marker,
             } => {
-                let took = hub
-                    .state
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .exec_in(&block, agent, marker);
-                let _ = send.try_send(FromDaemon::Execed { sent: took });
+                let mut state = hold(&self.hub.state);
+                let took = state.exec_in(&block, agent, marker);
+                state.enqueue(id, FromDaemon::Execed { sent: took });
+                drop(state);
+                self.hub.wake();
             }
-            ToDaemon::Shutdown => shut_down(socket),
+            ToDaemon::Shutdown => shut_down(&self.socket_path),
         }
-    }
-    let mut state = hold(&hub.state);
-    state.clients.remove(&id);
-    state.going.remove(&id);
-    if state.clients.is_empty() {
-        // The caches serve open windows only.
-        hold(&hub.facts).clear();
-        *hold(&hub.catalog) = None;
     }
 }
 
@@ -595,52 +1216,9 @@ fn resume_answer(
         })
 }
 
-fn read(lines: &mut BufReader<UnixStream>, line: &mut String) -> Result<ToDaemon> {
-    line.clear();
-    if lines.read_line(line).context("read a request")? == 0 {
-        bail!("the client left");
-    }
-    serde_json::from_str(line).context("parse a request")
-}
-
-fn write_all(mut writer: UnixStream, queue: &Receiver<FromDaemon>) {
-    for message in queue {
-        let Ok(mut line) = serde_json::to_vec(&message) else {
-            continue;
-        };
-        line.push(b'\n');
-        if writer.write_all(&line).is_err() {
-            break;
-        }
-    }
-    // The queue closed: the client was dropped or left. Closing the socket
-    // ends its reader too.
-    let _ = writer.shutdown(Shutdown::Both);
-}
-
 fn shut_down(socket: &Path) -> ! {
     let _ = fs::remove_file(socket);
     process::exit(0);
-}
-
-/// A thread that runs `work` on the newest job only: jobs that a newer one
-/// replaced before it started are dropped.
-fn worker<J: Send + 'static>(
-    hub: &Arc<Hub>,
-    send: SyncSender<FromDaemon>,
-    work: impl Fn(&Hub, &SyncSender<FromDaemon>, J) + Send + 'static,
-) -> mpsc::Sender<J> {
-    let (jobs, inbox) = mpsc::channel::<J>();
-    let hub = Arc::clone(hub);
-    thread::spawn(move || {
-        while let Ok(mut job) = inbox.recv() {
-            while let Ok(newer) = inbox.try_recv() {
-                job = newer;
-            }
-            work(&hub, &send, job);
-        }
-    });
-    jobs
 }
 
 /// One page a window asked for.
@@ -663,74 +1241,61 @@ enum Job {
     },
 }
 
-/// A thread that answers every page request, in order. It drops none, unlike
-/// [`worker`], since a window waits for the answer to each. A transcript that
-/// cannot be read is answered with a failure, so no request goes unanswered and
-/// none looks like the start of the session.
-fn pager(send: SyncSender<FromDaemon>) -> mpsc::Sender<Job> {
-    let (jobs, inbox) = mpsc::channel::<Job>();
-    thread::spawn(move || {
-        for job in inbox {
-            let answer = match job {
-                Job::Page {
-                    path,
-                    way,
-                    list,
-                    at,
-                    count,
-                } => match facts::page(&path, way, list, at, count) {
-                    Ok(page) => FromDaemon::Page {
-                        list,
-                        way,
-                        at,
-                        entries: page.entries,
-                        more: page.more,
-                        failed: None,
-                        path,
-                    },
-                    Err(error) => FromDaemon::Page {
-                        failed: Some(unreadable(&path, &error)),
-                        list,
-                        way,
-                        at,
-                        entries: Vec::new(),
-                        more: true,
-                        path,
-                    },
-                },
-                Job::Around {
-                    path,
-                    list,
-                    at,
-                    count,
-                    ask,
-                } => match facts::around(&path, list, at, count) {
-                    Ok(page) => FromDaemon::Around {
-                        list,
-                        ask,
-                        entries: page.entries,
-                        older: page.older,
-                        place: page.place,
-                        failed: None,
-                        path,
-                    },
-                    Err(error) => FromDaemon::Around {
-                        failed: Some(unreadable(&path, &error)),
-                        list,
-                        ask,
-                        entries: Vec::new(),
-                        older: true,
-                        place: None,
-                        path,
-                    },
-                },
-            };
-            if send.send(answer).is_err() {
-                break;
-            }
-        }
-    });
-    jobs
+fn answer_page(job: Job) -> FromDaemon {
+    match job {
+        Job::Page {
+            path,
+            way,
+            list,
+            at,
+            count,
+        } => match facts::page(&path, way, list, at, count) {
+            Ok(page) => FromDaemon::Page {
+                list,
+                way,
+                at,
+                entries: page.entries,
+                more: page.more,
+                failed: None,
+                path,
+            },
+            Err(error) => FromDaemon::Page {
+                failed: Some(unreadable(&path, &error)),
+                list,
+                way,
+                at,
+                entries: Vec::new(),
+                more: true,
+                path,
+            },
+        },
+        Job::Around {
+            path,
+            list,
+            at,
+            count,
+            ask,
+        } => match facts::around(&path, list, at, count) {
+            Ok(page) => FromDaemon::Around {
+                list,
+                ask,
+                entries: page.entries,
+                older: page.older,
+                place: page.place,
+                failed: None,
+                path,
+            },
+            Err(error) => FromDaemon::Around {
+                failed: Some(unreadable(&path, &error)),
+                list,
+                ask,
+                entries: Vec::new(),
+                older: true,
+                place: None,
+                path,
+            },
+        },
+    }
 }
 
 /// What a window is told when a page of the transcript at `path` cannot be
@@ -741,16 +1306,10 @@ fn unreadable(path: &Path, error: &io::Error) -> String {
 
 /// Reads the transcript at `path` from its newest line back, sending the
 /// facts after the first part and then every [`SEND_EVERY`], and stops as
-/// soon as the window asks for another transcript. What it read stays, so
-/// coming back to the session goes on where it stopped.
-fn read_facts(
-    hub: &Hub,
-    send: &SyncSender<FromDaemon>,
-    asked: &AtomicU64,
-    (id, path): (u64, PathBuf),
-) {
+/// soon as the window asks for another transcript or disconnects.
+fn read_facts(hub: &Hub, client_id: u64, asked: &AtomicU64, (id, path): (u64, PathBuf)) {
     let stale = || asked.load(Ordering::Acquire) != id;
-    let mut reading = hold(&hub.facts).remove(&path).unwrap_or_default();
+    let mut reading = hold(&hub.facts).take(&path);
     if reading.catch_up(&path).is_none() {
         return;
     }
@@ -759,7 +1318,7 @@ fn read_facts(
     let mut sent_at: Option<Instant> = None;
     loop {
         let whole = reading.whole();
-        let facts = || FromDaemon::Facts {
+        let build_facts = || FromDaemon::Facts {
             path: path.clone(),
             facts: {
                 let mut facts = reading.facts();
@@ -770,28 +1329,32 @@ fn read_facts(
             },
         };
         if whole {
-            let _ = send.send(facts());
+            let _ = hub.send_to(client_id, build_facts());
         } else if reading.begun() && sent_at.is_none_or(|at| at.elapsed() >= SEND_EVERY) {
-            let _ = send.try_send(facts());
+            if !hub.send_to(client_id, build_facts()) {
+                break;
+            }
             sent_at = Some(Instant::now());
         }
         if whole || stale() || reading.step_back(&path).is_none() {
             break;
         }
     }
-    hold(&hub.facts).insert(path, reading);
+    let keep = hold(&hub.state).has_active_clients();
+    if keep {
+        hold(&hub.facts).put(path, reading);
+    }
 }
 
 /// Whether a catalog loaded when `history.jsonl` was last modified at
-/// `stored` still serves, with the file last modified at `now`. A missing
-/// file has no time, so a catalog loaded without it serves until it appears.
+/// `stored` still serves, with the file last modified at `now`.
 fn fresh(stored: Option<SystemTime>, now: Option<SystemTime>) -> bool {
     stored == now
 }
 
 fn search(
     hub: &Hub,
-    send: &SyncSender<FromDaemon>,
+    client_id: u64,
     generation: &AtomicU64,
     (id, query, pane): (u64, String, Option<String>),
 ) {
@@ -818,12 +1381,15 @@ fn search(
         }
     };
     if terms.is_empty() || stale() {
-        let _ = send.try_send(FromDaemon::Hits {
-            id,
-            hits: Vec::new(),
-            read: 0,
-            total: 0,
-        });
+        let _ = hub.send_to(
+            client_id,
+            FromDaemon::Hits {
+                id,
+                hits: Vec::new(),
+                read: 0,
+                total: 0,
+            },
+        );
         return;
     }
     let first: Vec<_> = pane
@@ -847,19 +1413,17 @@ fn search(
         .map(|hit| hit.agent.session_id.clone())
         .collect();
     let total = catalog.len();
-    if send
-        .send(FromDaemon::Hits {
+    if !hub.send_to(
+        client_id,
+        FromDaemon::Hits {
             id,
             hits,
             read: 0,
             total,
-        })
-        .is_err()
-    {
+        },
+    ) {
         return;
     }
-    // A few transcripts at a time, newest first, so matches show as they
-    // are found.
     let mut read = 0;
     for chunk in catalog.chunks(4) {
         if stale() {
@@ -867,15 +1431,15 @@ fn search(
         }
         let hits = catalog::deep(chunk, &terms, &skip, stale);
         read += chunk.len();
-        if send
-            .send(FromDaemon::Hits {
+        if !hub.send_to(
+            client_id,
+            FromDaemon::Hits {
                 id,
                 hits,
                 read,
                 total,
-            })
-            .is_err()
-        {
+            },
+        ) {
             return;
         }
     }
@@ -884,17 +1448,64 @@ fn search(
 #[cfg(test)]
 mod tests {
     use std::env;
-    use std::io::Read;
+    use std::io::{BufRead, BufReader};
 
     use super::*;
+    use crate::app::facts::Reading;
     use crate::app::state::App;
+    use crate::app::state::fixtures::pane;
     use crate::resume::Place;
+    use crate::status::Status;
 
     const SESSION: &str = "0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10";
     const REX_SESSION: &str = "session:0190a000-0000-7000-8000-00000000000a";
     const NEAR_SESSION: &str = "session:0190a000-0000-7000-8000-00000000000b";
     const PANE: &str = "block:01a1d2ce-9e06-715b-a2fb-e1fcb3c7f67e";
     const OTHER_PANE: &str = "block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f08";
+
+    struct Harness {
+        hub: Arc<Hub>,
+        admit: Sender<UnixStream>,
+    }
+
+    impl Harness {
+        fn new() -> Self {
+            Self::of(Build::current().expect("the test binary has a build"))
+        }
+
+        fn of(build: Build) -> Self {
+            let (hub, wake_rx) = start_hub(build).expect("start test hub");
+            let (admit, admit_rx) = mpsc::channel();
+            let socket = env::temp_dir().join(format!("rawr-serve-{}.sock", process::id()));
+            let mux_hub = Arc::clone(&hub);
+            thread::spawn(move || {
+                let mut mux = Mux::new(mux_hub, socket, None, wake_rx, admit_rx);
+                mux.run();
+            });
+            Self { hub, admit }
+        }
+
+        fn open(&self, hello: &ToDaemon) -> (UnixStream, BufReader<UnixStream>) {
+            let (ours, theirs) = UnixStream::pair().expect("a socket pair");
+            self.admit.send(theirs).expect("mux accepts test stream");
+            self.hub.wake();
+            ours.set_read_timeout(Some(Duration::from_secs(5)))
+                .expect("a read timeout");
+            let lines = BufReader::new(ours.try_clone().expect("a second handle"));
+            let mut writer = ours.try_clone().expect("a third handle");
+            send_request(&mut writer, hello);
+            (writer, lines)
+        }
+
+        fn connect(&self, here: Option<&str>, role: Role) -> (UnixStream, BufReader<UnixStream>) {
+            let build = Build::current().expect("the test binary has a build");
+            let (writer, mut lines) = self.open(&hello(build, PROTOCOL, here, role));
+            next_message(&mut lines, |message| {
+                matches!(message, FromDaemon::Welcome { .. })
+            });
+            (writer, lines)
+        }
+    }
 
     fn agent() -> Agent {
         Agent {
@@ -906,35 +1517,7 @@ mod tests {
         }
     }
 
-    fn hub() -> Arc<Hub> {
-        hub_of(Build::current().expect("the test binary has a build"))
-    }
-
-    /// A daemon that runs the binary `build`.
-    fn hub_of(build: Build) -> Arc<Hub> {
-        Arc::new(Hub {
-            build,
-            state: Mutex::new(State::new()),
-            facts: Mutex::new(HashMap::new()),
-            catalog: Mutex::new(None),
-        })
-    }
-
-    /// A client of `hub` over a socket pair, which has sent `hello`.
-    fn open(hub: &Arc<Hub>, hello: &ToDaemon) -> (UnixStream, BufReader<UnixStream>) {
-        let (ours, theirs) = UnixStream::pair().expect("a socket pair");
-        let hub = Arc::clone(hub);
-        let socket = env::temp_dir().join(format!("rawr-serve-{}.sock", process::id()));
-        thread::spawn(move || serve(&hub, theirs, &socket));
-        ours.set_read_timeout(Some(Duration::from_secs(5)))
-            .expect("a read timeout");
-        let lines = BufReader::new(ours.try_clone().expect("a second handle"));
-        let mut writer = ours.try_clone().expect("a third handle");
-        send_request(&mut writer, hello);
-        (writer, lines)
-    }
-
-    fn hello(build: Build, protocol: u32, here: Option<&str>) -> ToDaemon {
+    fn hello(build: Build, protocol: u32, here: Option<&str>, role: Role) -> ToDaemon {
         ToDaemon::Hello {
             build,
             protocol,
@@ -943,18 +1526,8 @@ mod tests {
                 session: REX_SESSION.to_owned(),
                 block: block.to_owned(),
             }),
+            role,
         }
-    }
-
-    /// A client of `hub` over a socket pair, which has sent its hello for
-    /// `here` and read the welcome.
-    fn connect(hub: &Arc<Hub>, here: Option<&str>) -> (UnixStream, BufReader<UnixStream>) {
-        let build = Build::current().expect("the test binary has a build");
-        let (writer, mut lines) = open(hub, &hello(build, PROTOCOL, here));
-        next_message(&mut lines, |message| {
-            matches!(message, FromDaemon::Welcome { .. })
-        });
-        (writer, lines)
     }
 
     /// A build of another release: its own path, size and time.
@@ -968,26 +1541,31 @@ mod tests {
 
     #[test]
     fn clients_of_two_builds_and_the_daemons_protocol_are_both_admitted() {
-        let hub = hub();
+        let harness = Harness::new();
         let current = Build::current().expect("the test binary has a build");
         let mut windows = Vec::new();
         for build in [current, other_build()] {
-            let (client, mut lines) = open(&hub, &hello(build, PROTOCOL, None));
+            let (client, mut lines) = harness.open(&hello(build, PROTOCOL, None, Role::Full));
             let first = next_message(&mut lines, |_| true);
             assert!(matches!(first, FromDaemon::Welcome { .. }), "{first:?}");
             windows.push(client);
         }
         assert_eq!(
-            hub.state.lock().expect("the state").clients.len(),
+            harness.hub.state.lock().expect("the state").clients.len(),
             windows.len()
         );
     }
 
     #[test]
     fn a_resume_reaches_the_window_in_a_pane_though_the_daemon_runs_another_build() {
-        let hub = hub_of(other_build());
-        let (_window, mut window_lines) = connect(&hub, Some(PANE));
-        let (mut asker, mut answers) = connect(&hub, None);
+        let harness = Harness::of(other_build());
+        let (_window, mut window_lines) = harness.connect(
+            Some(PANE),
+            Role::StandIn {
+                block: PANE.to_owned(),
+            },
+        );
+        let (mut asker, mut answers) = harness.connect(None, Role::Full);
 
         send_request(&mut asker, &exec_in(PANE));
         let answer = next_message(&mut answers, |message| {
@@ -1008,11 +1586,10 @@ mod tests {
 
     #[test]
     fn a_client_of_another_protocol_is_refused_with_the_daemons() {
-        let hub = hub();
-        // A protocol newer than the daemon's, and 0, a client from before it.
+        let harness = Harness::new();
         for protocol in [PROTOCOL + 1, 0] {
             let build = Build::current().expect("the test binary has a build");
-            let (_client, mut lines) = open(&hub, &hello(build, protocol, None));
+            let (_client, mut lines) = harness.open(&hello(build, protocol, None, Role::Full));
             let first = next_message(&mut lines, |_| true);
             assert!(
                 matches!(
@@ -1025,7 +1602,103 @@ mod tests {
                 "{first:?}"
             );
         }
-        assert!(hub.state.lock().expect("the state").clients.is_empty());
+        assert!(
+            harness
+                .hub
+                .state
+                .lock()
+                .expect("the state")
+                .clients
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn idle_stand_in_receives_no_pane_broadcasts_until_active() {
+        let harness = Harness::new();
+        let (mut stand_in, mut lines) = harness.connect(
+            Some(PANE),
+            Role::StandIn {
+                block: PANE.to_owned(),
+            },
+        );
+        // Drain the initial Link message.
+        let _ = next_message(&mut lines, |message| {
+            matches!(message, FromDaemon::Link { .. })
+        });
+
+        send_request(
+            &mut stand_in,
+            &ToDaemon::Visibility {
+                visibility: Visibility::Idle,
+            },
+        );
+        // Wait briefly for the mux to apply Visibility::Idle, then push updates
+        // for both an unrelated pane and the stand-in's own pane.
+        thread::sleep(Duration::from_millis(50));
+        {
+            let mut state = hold(&harness.hub.state);
+            state.link = (Reach::Live, None);
+            state.panes = vec![
+                pane(OTHER_PANE, "other/one", Status::Working, &["Other task"]),
+                pane(PANE, "alpha/one", Status::Stopped, &["Fix checkout"]),
+            ];
+            state.broadcast_panes();
+        }
+        harness.hub.wake();
+
+        lines
+            .get_ref()
+            .set_read_timeout(Some(Duration::from_millis(120)))
+            .expect("set short read timeout");
+        let mut buf = String::new();
+        assert!(
+            lines.read_line(&mut buf).is_err(),
+            "idle stand-in should receive no broadcasts, got {buf:?}"
+        );
+
+        // Waking the stand-in delivers only its own single pane.
+        lines
+            .get_ref()
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("restore read timeout");
+        send_request(
+            &mut stand_in,
+            &ToDaemon::Visibility {
+                visibility: Visibility::Active,
+            },
+        );
+        let FromDaemon::Panes { panes } = next_message(&mut lines, |message| {
+            matches!(message, FromDaemon::Panes { .. })
+        }) else {
+            panic!("expected panes on wake");
+        };
+        assert_eq!(panes.len(), 1);
+        assert_eq!(panes[0].block_id, PANE);
+    }
+
+    #[test]
+    fn transitioning_all_clients_idle_evicts_facts_and_catalog() {
+        let harness = Harness::new();
+        let (mut client, _lines) = harness.connect(
+            Some(PANE),
+            Role::StandIn {
+                block: PANE.to_owned(),
+            },
+        );
+        hold(&harness.hub.facts).put(PathBuf::from("/work/t.jsonl"), Reading::default());
+        assert_eq!(hold(&harness.hub.facts).len(), 1);
+        send_request(
+            &mut client,
+            &ToDaemon::Visibility {
+                visibility: Visibility::Idle,
+            },
+        );
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline && hold(&harness.hub.facts).len() > 0 {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(hold(&harness.hub.facts).len(), 0);
     }
 
     fn send_request(stream: &mut UnixStream, request: &ToDaemon) {
@@ -1036,8 +1709,6 @@ mod tests {
             .expect("the daemon takes the request");
     }
 
-    /// The next message that `wanted` accepts, skipping the panes and the link
-    /// the daemon sends first.
     fn next_message(
         lines: &mut BufReader<UnixStream>,
         wanted: impl Fn(&FromDaemon) -> bool,
@@ -1067,11 +1738,11 @@ mod tests {
 
     #[test]
     fn the_newest_window_in_a_pane_is_told_to_exec_and_the_asker_hears_whether_one_was() {
-        let hub = hub();
-        let (_older, mut older_lines) = connect(&hub, Some(PANE));
-        let (_newer, mut newer_lines) = connect(&hub, Some(PANE));
-        let (_elsewhere, _elsewhere_lines) = connect(&hub, Some(OTHER_PANE));
-        let (mut asker, mut answers) = connect(&hub, None);
+        let harness = Harness::new();
+        let (_older, mut older_lines) = harness.connect(Some(PANE), Role::Full);
+        let (_newer, mut newer_lines) = harness.connect(Some(PANE), Role::Full);
+        let (_elsewhere, _elsewhere_lines) = harness.connect(Some(OTHER_PANE), Role::Full);
+        let (mut asker, mut answers) = harness.connect(None, Role::Full);
 
         send_request(&mut asker, &exec_in(PANE));
         let answer = next_message(&mut answers, |message| {
@@ -1092,7 +1763,6 @@ mod tests {
         };
         assert_eq!(told, agent());
         assert_eq!(marker, Some(PathBuf::from("/state/resume/marker.pid")));
-        // The older window in the same pane is not told.
         older_lines
             .get_ref()
             .set_read_timeout(Some(Duration::from_millis(200)))
@@ -1104,7 +1774,6 @@ mod tests {
             line.clear();
         }
 
-        // A pane no window runs in.
         send_request(
             &mut asker,
             &exec_in("block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f09"),
@@ -1174,47 +1843,50 @@ mod tests {
 
     #[test]
     fn a_full_queue_drops_the_client_and_closes_its_socket() {
-        let mut state = State::new();
-        let (send, _queue) = mpsc::sync_channel(1);
-        send.try_send(FromDaemon::Notice {
-            text: "waiting".to_owned(),
-        })
-        .expect("the queue takes one message");
-        let (socket, mut window) = UnixStream::pair().expect("a socket pair");
-        // A socket left open fails the read by timeout instead of hanging.
-        window
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .expect("a read timeout");
-        state.clients.insert(
-            7,
-            Client {
-                send,
-                socket,
-                here: None,
-            },
+        let harness = Harness::new();
+        let (_client, mut lines) = harness.connect(None, Role::Full);
+        let id = *hold(&harness.hub.state)
+            .clients
+            .keys()
+            .next()
+            .expect("connected client id");
+        {
+            let mut state = hold(&harness.hub.state);
+            for index in 0..=QUEUE {
+                state.enqueue(
+                    id,
+                    FromDaemon::Notice {
+                        text: format!("msg-{index}"),
+                    },
+                );
+            }
+            assert!(
+                state.clients.get(&id).expect("client entry").overflowed,
+                "exceeding QUEUE marks the client overflowed"
+            );
+        }
+        harness.hub.wake();
+        let mut buf = String::new();
+        while lines.read_line(&mut buf).is_ok_and(|read| read > 0) {
+            buf.clear();
+        }
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline && !hold(&harness.hub.state).clients.is_empty() {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            hold(&harness.hub.state).clients.is_empty(),
+            "overflowed client is removed and its socket closed"
         );
-        broadcast(
-            &mut state,
-            &FromDaemon::Notice {
-                text: "one too many".to_owned(),
-            },
-        );
-        assert!(state.clients.is_empty(), "the client is dropped");
-        // The window's end reads the end of the stream, as its reader does
-        // when the daemon shuts the socket.
-        let mut buffer = [0_u8; 8];
-        assert_eq!(window.read(&mut buffer).expect("the socket reads"), 0);
     }
 
     #[test]
     fn ids_start_from_the_clock_and_a_kept_view_leaves_them_alone() {
         let mut state = State::new();
-        // After 2023-11-14, in microseconds since the epoch.
         assert!(state.next > 1_700_000_000_000_000, "{}", state.next);
         let start = state.next;
         let (id, view) = state.admit(Some(u64::MAX));
         assert_eq!((id, view), (start, u64::MAX));
-        // A window with no view takes its own ID, and the next one another.
         let (other, own) = state.admit(None);
         assert_eq!((other, own), (start + 1, start + 1));
         let (third, _) = state.admit(None);
@@ -1227,7 +1899,6 @@ mod tests {
         let later = UNIX_EPOCH + Duration::from_secs(20);
         assert!(fresh(Some(earlier), Some(earlier)));
         assert!(!fresh(Some(earlier), Some(later)));
-        // A history that appeared, or went, since the catalog was loaded.
         assert!(!fresh(None, Some(earlier)));
         assert!(!fresh(Some(earlier), None));
         assert!(fresh(None, None));
@@ -1251,43 +1922,35 @@ mod tests {
         let mut state = State::new();
         state.handoffs.insert(5, handoff(10));
         state.going.insert(3);
-        // A newer go-to's hand-off, and a view with none, stay.
         assert!(!expire(&mut state, 5, 9, 3));
         assert!(!expire(&mut state, 6, 10, 3));
         assert!(state.handoffs.contains_key(&5));
         assert!(state.going.contains(&3));
-        // Its own hand-off ends, and the go-to with it.
         assert!(expire(&mut state, 5, 10, 3));
         assert!(state.handoffs.is_empty());
         assert!(state.going.is_empty());
-        // A hand-off the new copy took is gone, so nothing is left to end.
         assert!(!expire(&mut state, 5, 10, 3));
     }
 
     #[test]
     fn a_transcript_that_cannot_be_read_is_answered_with_a_failure() {
-        let (send, receive) = mpsc::sync_channel(4);
-        let jobs = pager(send);
         let path = env::temp_dir().join(format!("rawr-pager-gone-{}.jsonl", process::id()));
-        jobs.send(Job::Page {
-            path,
-            way: Way::Older,
-            list: List::Activity,
-            at: EntryId { line: 0, index: 0 },
-            count: 100,
-        })
-        .expect("the pager takes the job");
         let FromDaemon::Page {
             way,
             at,
             entries,
             failed,
             ..
-        } = receive.recv().expect("the pager answers")
+        } = answer_page(Job::Page {
+            path,
+            way: Way::Older,
+            list: List::Activity,
+            at: EntryId { line: 0, index: 0 },
+            count: 100,
+        })
         else {
             panic!("the answer is a page");
         };
-        // The answer names the request it is for.
         assert_eq!((way, at), (Way::Older, EntryId { line: 0, index: 0 }));
         assert_eq!(entries.len(), 0);
         let reason = failed.clone().unwrap_or_default();
