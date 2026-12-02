@@ -309,7 +309,7 @@ pub(crate) fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
                 Msg::Input(Event::Key(key), _) => {
                     visibility = Visibility::Active;
                     hibernate_after_first_frame = false;
-                    stand_in_idle_at = is_stand_in.then_some(woke + STAND_IN_IDLE);
+                    stand_in_idle_at = None;
                     app.on_key(key)
                 }
                 Msg::Input(Event::Mouse(mouse), at) => {
@@ -319,7 +319,9 @@ pub(crate) fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
                     } else {
                         visibility = Visibility::Active;
                         hibernate_after_first_frame = false;
-                        stand_in_idle_at = is_stand_in.then_some(woke + STAND_IN_IDLE);
+                        if mouse.kind != MouseEventKind::Moved {
+                            stand_in_idle_at = None;
+                        }
                         let action = app.on_mouse(mouse, hits.under(mouse.column, mouse.row));
                         // A held thumb draws on the clock, as the pointer's
                         // moves do.
@@ -338,21 +340,19 @@ pub(crate) fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
                 Msg::Input(Event::Paste(text), _) => {
                     visibility = Visibility::Active;
                     hibernate_after_first_frame = false;
-                    stand_in_idle_at = is_stand_in.then_some(woke + STAND_IN_IDLE);
+                    stand_in_idle_at = None;
                     app.on_paste(&text)
                 }
                 Msg::Input(Event::Resize(..), _) => {
                     if visibility == Visibility::Idle {
                         suppress_draw = true;
-                    } else {
-                        stand_in_idle_at = is_stand_in.then_some(woke + STAND_IN_IDLE);
                     }
                     Action::None
                 }
                 Msg::Input(Event::FocusGained, _) => {
                     visibility = Visibility::Active;
                     hibernate_after_first_frame = false;
-                    stand_in_idle_at = is_stand_in.then_some(woke + STAND_IN_IDLE);
+                    stand_in_idle_at = None;
                     Action::None
                 }
                 Msg::Input(Event::FocusLost, _) => {
@@ -588,6 +588,7 @@ pub(crate) fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
         }
         if visibility == Visibility::Active
             && stand_in_idle_at.is_some_and(|at| woke >= at)
+            && !app.animating()
             && !app.moving()
             && app.dragging.is_none()
         {

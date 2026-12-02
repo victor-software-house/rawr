@@ -60,6 +60,10 @@ const HANDOFF_WAIT: Duration = Duration::from_secs(10);
 /// How often a transcript being read sends what it has found so far.
 const SEND_EVERY: Duration = Duration::from_millis(50);
 
+/// Shared worker counts (constant regardless of how many windows connect).
+const FACTS_WORKERS: usize = 2;
+const SEARCH_WORKERS: usize = 2;
+
 /// A search catalog and the modified time of `history.jsonl` it was loaded
 /// at, if the file was there.
 type Catalog = (Option<SystemTime>, Arc<[Found]>);
@@ -92,6 +96,17 @@ impl Hub {
         let ok = hold(&self.state).enqueue(client_id, message);
         self.wake();
         ok
+    }
+
+    /// Offers an in-progress `Facts` snapshot without disconnecting a slow
+    /// client: coalesces with any queued `Facts` for the same path, or skips
+    /// the intermediate snapshot when the client's queue is half full.
+    fn offer_facts(&self, client_id: u64, path: &Path, message: FromDaemon) -> bool {
+        let (alive, queued) = hold(&self.state).offer_facts(client_id, path, message);
+        if queued {
+            self.wake();
+        }
+        alive
     }
 
     fn evict_if_idle(&self, state: &State) {
@@ -236,6 +251,30 @@ impl State {
         self.clients
             .get_mut(&id)
             .is_some_and(|client| client.push(message))
+    }
+
+    /// Offers an in-progress `Facts` update without triggering queue-overflow
+    /// disconnect. Returns `(client_alive, woke_needed)`.
+    fn offer_facts(&mut self, id: u64, path: &Path, message: FromDaemon) -> (bool, bool) {
+        let Some(client) = self.clients.get_mut(&id) else {
+            return (false, false);
+        };
+        if client.overflowed {
+            return (false, false);
+        }
+        if let Some(existing) = client
+            .outbound
+            .iter_mut()
+            .find(|queued| matches!(queued, FromDaemon::Facts { path: p, .. } if p == path))
+        {
+            *existing = message;
+            return (true, true);
+        }
+        if client.outbound.len() >= QUEUE / 2 {
+            return (true, false);
+        }
+        client.outbound.push_back(message);
+        (true, true)
     }
 
     /// Tells the newest window that runs in the pane `block` to become
@@ -396,10 +435,12 @@ fn spawn_shared_workers(
     pages_rx: Receiver<PageJob>,
     searches_rx: Receiver<SearchJob>,
 ) {
-    {
+    let facts_rx = Arc::new(Mutex::new(facts_rx));
+    for _ in 0..FACTS_WORKERS {
         let hub = Arc::clone(hub);
+        let rx = Arc::clone(&facts_rx);
         thread::spawn(move || {
-            for job in facts_rx {
+            while let Ok(job) = hold(&rx).recv() {
                 if job.latest.load(Ordering::Acquire) != job.request_id {
                     continue;
                 }
@@ -416,10 +457,12 @@ fn spawn_shared_workers(
             }
         });
     }
-    {
+    let searches_rx = Arc::new(Mutex::new(searches_rx));
+    for _ in 0..SEARCH_WORKERS {
         let hub = Arc::clone(hub);
+        let rx = Arc::clone(&searches_rx);
         thread::spawn(move || {
-            for job in searches_rx {
+            while let Ok(job) = hold(&rx).recv() {
                 if job.latest.load(Ordering::Acquire) != job.id {
                     continue;
                 }
@@ -699,8 +742,13 @@ impl Mux {
         loop {
             self.drain_wake();
             self.accept_injected();
-            self.drain_outbound();
-            self.flush_and_prune();
+            loop {
+                let more_queued = self.drain_outbound();
+                self.flush_and_prune();
+                if !more_queued || !self.any_ready_for_more_outbound() {
+                    break;
+                }
+            }
 
             let has_transient = self
                 .conns
@@ -778,8 +826,9 @@ impl Mux {
         }
     }
 
-    fn drain_outbound(&mut self) {
+    fn drain_outbound(&mut self) -> bool {
         let mut state = hold(&self.hub.state);
+        let mut more_queued = false;
         for conn in &mut self.conns {
             let Phase::Admitted { id, .. } = conn.phase else {
                 continue;
@@ -797,7 +846,27 @@ impl Mux {
             {
                 conn.queue_message(&message);
             }
+            if !client.outbound.is_empty() {
+                more_queued = true;
+            }
         }
+        more_queued
+    }
+
+    fn any_ready_for_more_outbound(&self) -> bool {
+        let state = hold(&self.hub.state);
+        self.conns.iter().any(|conn| {
+            !conn.closed
+                && !conn.has_pending_write()
+                && matches!(
+                    conn.phase,
+                    Phase::Admitted { id, .. }
+                        if state
+                            .clients
+                            .get(&id)
+                            .is_some_and(|client| !client.overflowed && !client.outbound.is_empty())
+                )
+        })
     }
 
     fn flush_and_prune(&mut self) {
@@ -1331,7 +1400,7 @@ fn read_facts(hub: &Hub, client_id: u64, asked: &AtomicU64, (id, path): (u64, Pa
         if whole {
             let _ = hub.send_to(client_id, build_facts());
         } else if reading.begun() && sent_at.is_none_or(|at| at.elapsed() >= SEND_EVERY) {
-            if !hub.send_to(client_id, build_facts()) {
+            if !hub.offer_facts(client_id, &path, build_facts()) {
                 break;
             }
             sent_at = Some(Instant::now());
@@ -1451,7 +1520,7 @@ mod tests {
     use std::io::{BufRead, BufReader};
 
     use super::*;
-    use crate::app::facts::Reading;
+    use crate::app::facts::{Facts, Reading};
     use crate::app::state::App;
     use crate::app::state::fixtures::pane;
     use crate::resume::Place;
@@ -1675,6 +1744,36 @@ mod tests {
         };
         assert_eq!(panes.len(), 1);
         assert_eq!(panes[0].block_id, PANE);
+    }
+
+    #[test]
+    fn offer_facts_coalesces_in_progress_updates_without_overflowing_client() {
+        let mut state = State::new();
+        let (id, _) = state.admit(None);
+        state.clients.insert(id, Client::new(Role::Full, None));
+        let path = PathBuf::from("/work/large.jsonl");
+        for prompts in 1..=(QUEUE * 2) {
+            let facts = Facts {
+                prompts,
+                ..Facts::default()
+            };
+            let (alive, _) = state.offer_facts(
+                id,
+                &path,
+                FromDaemon::Facts {
+                    path: path.clone(),
+                    facts,
+                },
+            );
+            assert!(alive);
+        }
+        let client = state.clients.get(&id).expect("client still admitted");
+        assert!(!client.overflowed);
+        assert_eq!(client.outbound.len(), 1);
+        let Some(FromDaemon::Facts { facts, .. }) = client.outbound.front() else {
+            panic!("expected coalesced Facts");
+        };
+        assert_eq!(facts.prompts, QUEUE * 2);
     }
 
     #[test]

@@ -25,6 +25,7 @@
 - **WHEN** an `Idle` or `Done` pane contains unstyled user text in Claude Code's prompt box (or its screen capture cannot be read) and `--force` is not given
 - **THEN** `rawr suspend <target>` leaves the process running and exits 1 with a message naming the unsent draft
 - **AND** `rawr suspend --idle` (including `--dry-run`) reports the pane as skipped and `rawr daemon` always skips it
+- **AND** the full app's suspend action leaves the process running and shows a notice naming the unsent draft unless the user explicitly confirms a forced suspend
 
 #### Scenario: Refuse a pane with no underlying shell
 
