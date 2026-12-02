@@ -2,10 +2,10 @@
 //! mouse reporting and a hidden cursor, all on stderr, since stdout carries
 //! only the chosen command. One guard takes the terminal and gives it back.
 
-use std::io::{self, BufWriter, Stderr, Write};
+use std::io::{self, Stderr, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-use std::{fmt, panic};
+use std::{fmt, mem, panic};
 
 use anyhow::{Context, Result};
 use ratatui::Terminal;
@@ -16,8 +16,8 @@ use ratatui::crossterm::event::{
     EnableFocusChange, EnableMouseCapture,
 };
 use ratatui::crossterm::terminal::{
-    BeginSynchronizedUpdate, EndSynchronizedUpdate, EnterAlternateScreen, LeaveAlternateScreen,
-    disable_raw_mode, enable_raw_mode,
+    BeginSynchronizedUpdate, Clear, ClearType, EndSynchronizedUpdate, EnterAlternateScreen,
+    LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
 use ratatui::crossterm::{execute, queue};
 
@@ -27,12 +27,56 @@ use super::report::{TITLE_BYTES, one_line};
 /// already on their way are not typed into the shell.
 const DRAIN: Duration = Duration::from_millis(50);
 
-/// How much of a frame the screen holds before writing it: a full frame of
-/// a large terminal, so each frame goes out in one write.
-const FRAME_BYTES: usize = 1 << 18;
+/// Largest frame buffer capacity kept between consecutive active draws; a
+/// larger burst buffer is released right after flushing so memory returns to
+/// the allocator.
+const KEPT_FRAME_BYTES: usize = 32 * 1024;
 
-/// The terminal's writer: stderr, buffered so a frame is written whole.
-type Out = CrosstermBackend<BufWriter<Stderr>>;
+/// Buffers one synchronized frame in memory and flushes it in a single write
+/// without keeping a large fixed `BufWriter` allocation across idle periods.
+struct FrameWriter<W = Stderr> {
+    out: W,
+    buffer: Vec<u8>,
+}
+
+impl FrameWriter<Stderr> {
+    fn stderr() -> Self {
+        Self::new(io::stderr())
+    }
+}
+
+impl<W> FrameWriter<W> {
+    const fn new(out: W) -> Self {
+        Self {
+            out,
+            buffer: Vec::new(),
+        }
+    }
+}
+
+impl<W: Write> Write for FrameWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.buffer.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if !self.buffer.is_empty() {
+            let result = self.out.write_all(&self.buffer);
+            if self.buffer.capacity() > KEPT_FRAME_BYTES {
+                drop(mem::take(&mut self.buffer));
+            } else {
+                self.buffer.clear();
+            }
+            result?;
+        }
+        self.out.flush()
+    }
+}
+
+/// The terminal's writer: stderr, buffered per frame so each frame writes
+/// whole.
+type Out = CrosstermBackend<FrameWriter<Stderr>>;
 
 /// Whether the app holds the terminal now. It is one per process, as the
 /// terminal is, and lets the panic hook and the guard give it back once.
@@ -78,13 +122,14 @@ impl Pointer {
 
 /// The terminal, taken over for the app; dropping it gives it back.
 pub(crate) struct Screen {
-    terminal: Terminal<Out>,
+    terminal: Option<Terminal<Out>>,
     pointer: Pointer,
 }
 
 impl fmt::Debug for Screen {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Screen")
+            .field("hibernating", &self.terminal.is_none())
             .field("pointer", &self.pointer)
             .finish_non_exhaustive()
     }
@@ -126,15 +171,11 @@ impl Screen {
                     .write_all(&title_sequence(title))
                     .context("set the pane's title")?;
             }
-            Terminal::new(CrosstermBackend::new(BufWriter::with_capacity(
-                FRAME_BYTES,
-                io::stderr(),
-            )))
-            .context("start drawing")
+            Terminal::new(CrosstermBackend::new(FrameWriter::stderr())).context("start drawing")
         });
         match taken {
             Ok(terminal) => Ok(Self {
-                terminal,
+                terminal: Some(terminal),
                 pointer: Pointer::Default,
             }),
             Err(error) => {
@@ -144,16 +185,34 @@ impl Screen {
         }
     }
 
+    /// Drops the double cell buffers and frame buffer while keeping the
+    /// alternate screen and last drawn pixels intact in the terminal emulator.
+    pub(crate) fn hibernate(&mut self) {
+        self.terminal = None;
+    }
+
     /// Draws one frame and writes it whole, inside a synchronized update,
-    /// so the terminal never shows half of one.
+    /// so the terminal never shows half of one. Recreates the terminal buffers
+    /// on demand after [`Self::hibernate`].
     ///
     /// # Errors
     ///
     /// Fails when a write to stderr fails.
     pub(crate) fn draw(&mut self, render: impl FnOnce(&mut ratatui::Frame<'_>)) -> Result<()> {
-        queue!(self.terminal.backend_mut(), BeginSynchronizedUpdate).context("start the frame")?;
-        self.terminal.draw(render).context("draw the frame")?;
-        let out = self.terminal.backend_mut();
+        let recreated = self.terminal.is_none();
+        let terminal = match &mut self.terminal {
+            Some(terminal) => terminal,
+            None => self.terminal.insert(
+                Terminal::new(CrosstermBackend::new(FrameWriter::stderr()))
+                    .context("start drawing")?,
+            ),
+        };
+        queue!(terminal.backend_mut(), BeginSynchronizedUpdate).context("start the frame")?;
+        if recreated {
+            queue!(terminal.backend_mut(), Clear(ClearType::All)).context("clear the screen")?;
+        }
+        terminal.draw(render).context("draw the frame")?;
+        let out = terminal.backend_mut();
         queue!(out, EndSynchronizedUpdate).context("end the frame")?;
         out.flush().context("write the frame")?;
         Ok(())
@@ -220,7 +279,9 @@ fn leave() {
 
 #[cfg(test)]
 mod tests {
-    use super::{STATUS_CLEAR, TITLE_CLEAR, title_sequence};
+    use std::io::Write;
+
+    use super::{FrameWriter, KEPT_FRAME_BYTES, STATUS_CLEAR, TITLE_CLEAR, title_sequence};
 
     #[test]
     fn the_clear_record_matches_the_protocol() {
@@ -236,5 +297,20 @@ mod tests {
     #[test]
     fn a_title_cannot_end_its_own_sequence() {
         assert_eq!(title_sequence("a\u{7}\u{1b}]0;b"), b"\x1b]2;a  ]0;b\x07");
+    }
+
+    #[test]
+    fn frame_writer_flushes_whole_frame_and_releases_oversized_buffers() {
+        let mut writer = FrameWriter::new(Vec::new());
+        writer.write_all(b"small frame").expect("buffer write");
+        assert!(writer.out.is_empty(), "buffered until flush");
+        writer.flush().expect("flush small frame");
+        assert_eq!(writer.out, b"small frame");
+
+        let large = vec![b'x'; KEPT_FRAME_BYTES + 1024];
+        writer.write_all(&large).expect("buffer large frame");
+        writer.flush().expect("flush large frame");
+        assert_eq!(writer.buffer.capacity(), 0);
+        assert_eq!(writer.out.len(), b"small frame".len() + large.len());
     }
 }

@@ -45,16 +45,23 @@ pub(crate) enum Incoming {
     Notice(String),
 }
 
+/// What the outbound writer thread processes.
+enum Outbound {
+    Request(ToDaemon),
+    /// Wakes the writer to exit when the reader side closes.
+    Stop,
+}
+
 /// Sends requests to the daemon. A request sent while the link is down is
 /// dropped; the window asks again on [`Incoming::Connected`].
 #[derive(Debug, Clone)]
 pub(crate) struct Link {
-    requests: Sender<ToDaemon>,
+    requests: Sender<Outbound>,
 }
 
 impl Link {
     pub(crate) fn send(&self, request: ToDaemon) {
-        let _ = self.requests.send(request);
+        let _ = self.requests.send(Outbound::Request(request));
     }
 }
 
@@ -66,8 +73,9 @@ pub(crate) fn start(
 ) -> Result<Link> {
     let build = Build::current()?;
     let path = socket()?;
-    let (requests, outbox) = mpsc::channel::<ToDaemon>();
-    thread::spawn(move || keep(&path, &build, view, &Mutex::new(outbox), &deliver));
+    let (requests, outbox) = mpsc::channel::<Outbound>();
+    let stopper = requests.clone();
+    thread::spawn(move || keep(&path, &build, view, &stopper, &Mutex::new(outbox), &deliver));
     Ok(Link { requests })
 }
 
@@ -75,7 +83,8 @@ fn keep(
     path: &Path,
     build: &Build,
     mut view: Option<u64>,
-    outbox: &Mutex<Receiver<ToDaemon>>,
+    stopper: &Sender<Outbound>,
+    outbox: &Mutex<Receiver<Outbound>>,
     deliver: &dyn Fn(Incoming) -> bool,
 ) {
     let mut wait = BACKOFF.0;
@@ -96,7 +105,7 @@ fn keep(
                 if !deliver(Incoming::Connected { carry }) {
                     return;
                 }
-                match pump(stream, outbox, deliver) {
+                match pump(stream, stopper, outbox, deliver) {
                     Some(why) => why,
                     None => return,
                 }
@@ -120,7 +129,7 @@ fn keep(
 }
 
 /// Drops the requests waiting in `outbox`.
-fn drain(outbox: &Mutex<Receiver<ToDaemon>>) {
+fn drain(outbox: &Mutex<Receiver<Outbound>>) {
     let held = outbox.lock().unwrap_or_else(PoisonError::into_inner);
     while held.try_recv().is_ok() {}
 }
@@ -129,27 +138,19 @@ fn drain(outbox: &Mutex<Receiver<ToDaemon>>) {
 /// window is gone.
 fn pump(
     stream: UnixStream,
-    outbox: &Mutex<Receiver<ToDaemon>>,
+    stopper: &Sender<Outbound>,
+    outbox: &Mutex<Receiver<Outbound>>,
     deliver: &dyn Fn(Incoming) -> bool,
 ) -> Option<String> {
     let Ok(mut writer) = stream.try_clone() else {
         return Some("copy the connection".to_owned());
     };
-    let (done, ended) = mpsc::channel::<()>();
     thread::scope(|scope| {
         scope.spawn(move || {
             let outbox = outbox.lock().unwrap_or_else(PoisonError::into_inner);
-            loop {
-                match outbox.recv_timeout(Duration::from_millis(200)) {
-                    Ok(request) => {
-                        if write(&mut writer, &request).is_err() {
-                            break;
-                        }
-                    }
-                    Err(mpsc::RecvTimeoutError::Timeout) => {}
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                }
-                if ended.try_recv().is_ok() {
+            while let Ok(Outbound::Request(request)) = outbox.recv() {
+                if write(&mut writer, &request).is_err() {
+                    let _ = writer.shutdown(Shutdown::Both);
                     break;
                 }
             }
@@ -170,8 +171,8 @@ fn pump(
                 break None;
             }
         };
-        let _ = done.send(());
         let _ = lines.get_ref().shutdown(Shutdown::Both);
+        let _ = stopper.send(Outbound::Stop);
         why
     })
 }
@@ -641,17 +642,24 @@ mod tests {
             }]],
         );
         let build = Build::current().expect("the test binary has a build");
-        let (_requests, outbox) = mpsc::channel::<ToDaemon>();
+        let (requests, outbox) = mpsc::channel::<Outbound>();
         let delivered = Mutex::new(Vec::new());
         // The first loss ends the link, so the test reads one round of it.
-        keep(&path, &build, None, &Mutex::new(outbox), &|incoming| {
-            let more = !matches!(incoming, Incoming::Lost(_));
-            delivered
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(incoming);
-            more
-        });
+        keep(
+            &path,
+            &build,
+            None,
+            &requests,
+            &Mutex::new(outbox),
+            &|incoming| {
+                let more = !matches!(incoming, Incoming::Lost(_));
+                delivered
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(incoming);
+                more
+            },
+        );
         let seen = daemon.join().expect("the fake daemon ends");
         fs::remove_dir_all(path.parent().expect("a folder")).expect("remove the folder");
         let delivered = delivered
@@ -667,6 +675,21 @@ mod tests {
         assert!(
             matches!(&seen[..], [ToDaemon::Hello { .. }]),
             "the window never asked the newer daemon to stop: {seen:?}"
+        );
+    }
+
+    #[test]
+    fn pump_exits_promptly_when_the_peer_closes_without_polling() {
+        let (client, peer) = UnixStream::pair().expect("a connected socket pair");
+        let (sender, outbox) = mpsc::channel::<Outbound>();
+        drop(peer);
+        let started = Instant::now();
+        let why = pump(client, &sender, &Mutex::new(outbox), &|_| true);
+        assert!(why.is_some());
+        assert!(
+            started.elapsed() < Duration::from_millis(100),
+            "pump waited {:?} instead of waking the writer immediately",
+            started.elapsed()
         );
     }
 }
