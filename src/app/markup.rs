@@ -7,8 +7,8 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::mem;
 use std::sync::LazyLock;
-use std::{mem, thread};
 
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use ratatui::style::{Color, Modifier, Style};
@@ -32,12 +32,12 @@ static THEME: LazyLock<Theme> = LazyLock::new(|| {
         .clone()
 });
 
-/// Loads the syntaxes on a thread of their own, so the first frame that
-/// draws code does not wait for them.
-pub(crate) fn load() {
-    thread::spawn(|| {
-        LazyLock::force(&SYNTAXES);
-        LazyLock::force(&THEME);
+/// Drops every cached markdown and code rendering on the current thread and
+/// releases the cache's backing storage.
+pub(crate) fn clear_cache() {
+    DRAWN.with_borrow_mut(|drawn| {
+        drawn.clear();
+        drawn.shrink_to_fit();
     });
 }
 
@@ -477,4 +477,21 @@ pub(crate) fn fit(line: &Line<'static>, width: usize) -> Line<'static> {
     }
     spans.push(Span::styled("…", dim()));
     Line::from(spans)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DRAWN, clear_cache, markdown};
+
+    #[test]
+    fn clear_cache_drops_entries_and_releases_capacity() {
+        let lines = markdown("hello **world**", 40);
+        assert!(!lines.is_empty());
+        assert!(DRAWN.with_borrow(|drawn| !drawn.is_empty()));
+        clear_cache();
+        DRAWN.with_borrow(|drawn| {
+            assert!(drawn.is_empty());
+            assert_eq!(drawn.capacity(), 0);
+        });
+    }
 }

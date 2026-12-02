@@ -72,9 +72,43 @@ impl Layouts {
         self.entries.retain(|(id, _), _| !gone.contains(id));
     }
 
+    /// Drops every cached layout and releases the map's backing storage.
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+        self.entries.shrink_to_fit();
+        self.transcript = None;
+        self.width = 0;
+    }
+
     /// How many entries were laid out so far.
     #[cfg(test)]
     pub(crate) fn laid(&self) -> usize {
         self.laid
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::{Laid, Layouts};
+    use crate::app::facts::EntryId;
+
+    #[test]
+    fn clear_drops_entries_and_resets_transcript_state() {
+        let mut layouts = Layouts::default();
+        layouts.show(Path::new("/work/session.jsonl"), 80);
+        let _ = layouts.get(EntryId { line: 1, index: 0 }, false, || Laid {
+            lines: Vec::new(),
+            indent: 0,
+            folds: false,
+            tail: None,
+        });
+        assert_eq!(layouts.entries.len(), 1);
+        layouts.clear();
+        assert!(layouts.entries.is_empty());
+        assert_eq!(layouts.entries.capacity(), 0);
+        assert!(layouts.transcript.is_none());
+        assert_eq!(layouts.width, 0);
     }
 }

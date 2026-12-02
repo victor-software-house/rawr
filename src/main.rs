@@ -11,6 +11,7 @@ mod config;
 mod daemon;
 mod go;
 mod index;
+mod memory;
 mod resume;
 mod rex;
 mod search;
