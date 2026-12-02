@@ -34,7 +34,8 @@ Transcript file modification times (`mtime`) can advance when hooks, progress en
 ### 3. Stop the Claude Code process group, then launch `rawr --startup`
 
 Suspending a pane sends `SIGTERM` to the pane's foreground Claude Code process group so child language servers and tool helpers exit together, waits up to `suspend.grace` (default `5s`), and sends `SIGKILL` to survivors.
-Once Rex reports the pane's shell back in the foreground, `rawr` sends `<running-binary> --startup\n` over the Rex control protocol (`src/rex.rs`), matching `AGENTS.md` rule 4.
+Once Rex reports the pane's shell back in the foreground, `rawr` sends `<running-binary> --startup\n` over the Rex control protocol (`src/rex.rs`).
+This extends `AGENTS.md` rule 4, which currently restricts typing into a foreground shell to `<running-binary> resume --exec <session>`.
 
 - Alternative: sending `ctrl+c` or `/exit` keystrokes into Claude Code's TUI.
   Rejected because modal dialogs, prompt drafts, or hung child processes can swallow keystrokes and leave memory pinned.
@@ -67,6 +68,8 @@ Integrating a single-pane hand-off request (`--drain`) can layer on top once [dr
 
 ## Risks / Trade-offs
 
+- **Unsent prompt drafts:** An `Idle` pane can still hold an unsent draft typed into Claude Code's prompt box.
+  Before sending `SIGTERM`, `rawr suspend` and `rawr daemon` skip any pane whose Rex screen capture shows unstyled user text in the prompt box (unless `--force` is passed), avoiding silent draft loss.
 - **Uncommitted shell state:** A pane launched directly as `claude` (without an underlying login shell) would close if Claude exits; `rawr suspend` verifies the pane has a parent shell process before stopping Claude and refuses otherwise.
 - **Process-group teardown:** If a wrapper (such as `fnox exec`) sits between the shell and `claude`, sending `SIGTERM` to the foreground process group of the pane's TTY terminates the wrapper, `claude`, and its child language servers while leaving the parent shell alive.
 

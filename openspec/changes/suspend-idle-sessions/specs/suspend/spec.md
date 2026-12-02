@@ -20,6 +20,11 @@
 - **WHEN** `rawr suspend block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f08 --wait` runs while the pane reads `Working`
 - **THEN** `rawr` waits until the pane reads `Idle` or `Done` with no working child record, then suspends it and starts `<running-binary> --startup`
 
+#### Scenario: Skip an idle pane holding an unsent prompt draft
+
+- **WHEN** an `Idle` pane contains unstyled user text in Claude Code's prompt box and `--force` is not given
+- **THEN** `rawr suspend` and `rawr daemon` skip the pane so the draft is not discarded
+
 #### Scenario: Refuse a pane with no underlying shell
 
 - **WHEN** a Rex block runs `claude` as its root process with no parent shell
