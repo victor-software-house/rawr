@@ -435,7 +435,8 @@ fn startup() -> Result<Outcome> {
 /// of a Rex shell.
 fn in_other_terminal(term_program: Option<&str>, terminal_emulator: Option<&str>) -> bool {
     terminal_emulator.is_some_and(|value| !value.is_empty())
-        || term_program.is_some_and(|program| !program.is_empty() && program != "rex")
+        || term_program
+            .is_some_and(|program| !program.is_empty() && !program.eq_ignore_ascii_case("rex"))
 }
 
 /// What a stand-in calls its pane: the title of the newest resumable
@@ -628,6 +629,7 @@ mod tests {
     #[test]
     fn in_other_terminal_skips_ide_and_non_rex_emulators() {
         assert!(!super::in_other_terminal(Some("rex"), None));
+        assert!(!super::in_other_terminal(Some("Rex"), None));
         assert!(!super::in_other_terminal(None, None));
         assert!(super::in_other_terminal(
             Some("vscode"),

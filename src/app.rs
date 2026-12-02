@@ -383,6 +383,12 @@ pub(crate) fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
                         } else if is_stand_in && focused == Some(false) {
                             hibernate_after_first_frame = true;
                         }
+                        // Note: Rex's `session.view` reports `focused_block_id`
+                        // per session, not app-wide visibility, so a stand-in
+                        // in a hidden background session can still read
+                        // `focused == Some(true)`. Keep `stand_in_idle_at`
+                        // armed until `FocusGained` or user interaction proves
+                        // the pane is actually active on screen.
                         if app.focus == state::Focus::Search && !app.query.trim().is_empty() {
                             Action::Search
                         } else {

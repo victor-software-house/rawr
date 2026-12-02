@@ -440,7 +440,10 @@ fn spawn_shared_workers(
         let hub = Arc::clone(hub);
         let rx = Arc::clone(&facts_rx);
         thread::spawn(move || {
-            while let Ok(job) = hold(&rx).recv() {
+            loop {
+                let Ok(job) = hold(&rx).recv() else {
+                    break;
+                };
                 if job.latest.load(Ordering::Acquire) != job.request_id {
                     continue;
                 }
@@ -462,7 +465,10 @@ fn spawn_shared_workers(
         let hub = Arc::clone(hub);
         let rx = Arc::clone(&searches_rx);
         thread::spawn(move || {
-            while let Ok(job) = hold(&rx).recv() {
+            loop {
+                let Ok(job) = hold(&rx).recv() else {
+                    break;
+                };
                 if job.latest.load(Ordering::Acquire) != job.id {
                     continue;
                 }
