@@ -2,7 +2,7 @@
 
 ### Requirement: Suspend one idle Claude Code pane into a stand-in
 
-`rawr suspend <target>` SHALL resolve `<target>` by session ID or Rex block ID, verify the pane runs Claude Code with an underlying shell and reads `Idle` or `Done` with no working child record, terminate its foreground process group cleanly, and start `<running-binary> --startup` once the shell returns to the foreground.
+`rawr suspend <target>` SHALL resolve `<target>` by session ID or Rex block ID, verify the pane runs Claude Code with an underlying shell, reads `Idle` or `Done` with no working child record, and has no unsent prompt draft unless `--force` is given, then terminate its foreground process group cleanly and start `<running-binary> --startup` once the shell returns to the foreground.
 
 #### Scenario: Suspend an idle pane by session ID
 
@@ -20,10 +20,11 @@
 - **WHEN** `rawr suspend block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f08 --wait` runs while the pane reads `Working`
 - **THEN** `rawr` waits until the pane reads `Idle` or `Done` with no working child record, then suspends it and starts `<running-binary> --startup`
 
-#### Scenario: Skip an idle pane holding an unsent prompt draft
+#### Scenario: Skip an idle or done pane holding an unsent prompt draft
 
-- **WHEN** an `Idle` pane contains unstyled user text in Claude Code's prompt box and `--force` is not given
-- **THEN** `rawr suspend` and `rawr daemon` skip the pane so the draft is not discarded
+- **WHEN** an `Idle` or `Done` pane contains unstyled user text in Claude Code's prompt box (or its screen capture cannot be read) and `--force` is not given
+- **THEN** `rawr suspend <target>` leaves the process running and exits 1 with a message naming the unsent draft
+- **AND** `rawr suspend --idle` (including `--dry-run`) reports the pane as skipped and `rawr daemon` always skips it
 
 #### Scenario: Refuse a pane with no underlying shell
 

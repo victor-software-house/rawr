@@ -68,8 +68,9 @@ Integrating a single-pane hand-off request (`--drain`) can layer on top once [dr
 
 ## Risks / Trade-offs
 
-- **Unsent prompt drafts:** An `Idle` pane can still hold an unsent draft typed into Claude Code's prompt box.
-  Before sending `SIGTERM`, `rawr suspend` and `rawr daemon` skip any pane whose Rex screen capture shows unstyled user text in the prompt box (unless `--force` is passed), avoiding silent draft loss.
+- **Unsent prompt drafts:** An `Idle` or `Done` pane can still hold an unsent draft typed into Claude Code's prompt box.
+  Before sending `SIGTERM`, `rawr` inspects the pane's Rex screen capture and fails closed if the capture cannot be read or contains unstyled user text in the prompt box.
+  `rawr daemon` always skips such panes; `rawr suspend <target>` and `rawr suspend --idle` skip them unless `--force` is passed.
 - **Uncommitted shell state:** A pane launched directly as `claude` (without an underlying login shell) would close if Claude exits; `rawr suspend` verifies the pane has a parent shell process before stopping Claude and refuses otherwise.
 - **Process-group teardown:** If a wrapper (such as `fnox exec`) sits between the shell and `claude`, sending `SIGTERM` to the foreground process group of the pane's TTY terminates the wrapper, `claude`, and its child language servers while leaving the parent shell alive.
 
