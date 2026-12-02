@@ -297,11 +297,7 @@ pub(crate) fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
                     visibility = Visibility::Active;
                     app.on_paste(&text)
                 }
-                Msg::Input(Event::Resize(..), _) => {
-                    visibility = Visibility::Active;
-                    Action::None
-                }
-                Msg::Input(Event::FocusGained, _) => {
+                Msg::Input(Event::Resize(..) | Event::FocusGained, _) => {
                     visibility = Visibility::Active;
                     Action::None
                 }

@@ -486,7 +486,7 @@ mod tests {
     #[test]
     fn clear_cache_drops_entries_and_releases_capacity() {
         let lines = markdown("hello **world**", 40);
-        assert!(!lines.is_empty());
+        assert_eq!(lines.len(), 1);
         assert!(DRAWN.with_borrow(|drawn| !drawn.is_empty()));
         clear_cache();
         DRAWN.with_borrow(|drawn| {

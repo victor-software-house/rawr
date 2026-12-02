@@ -148,15 +148,10 @@ fn pump(
     thread::scope(|scope| {
         scope.spawn(move || {
             let outbox = outbox.lock().unwrap_or_else(PoisonError::into_inner);
-            loop {
-                match outbox.recv() {
-                    Ok(Outbound::Request(request)) => {
-                        if write(&mut writer, &request).is_err() {
-                            let _ = writer.shutdown(Shutdown::Both);
-                            break;
-                        }
-                    }
-                    Ok(Outbound::Stop) | Err(_) => break,
+            while let Ok(Outbound::Request(request)) = outbox.recv() {
+                if write(&mut writer, &request).is_err() {
+                    let _ = writer.shutdown(Shutdown::Both);
+                    break;
                 }
             }
         });
