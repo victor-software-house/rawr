@@ -24,26 +24,27 @@ pub(super) const TERMINAL: &str = "com.superlogical.terminal";
 #[derive(Debug, Serialize)]
 pub(super) struct Hello {
     #[serde(rename = "type")]
-    kind: &'static str,
+    tag: &'static str,
     api_revision: u32,
     api_min_revision: u32,
-    client: ClientInfo,
+    client: ClientIdentity,
 }
 
 #[derive(Debug, Serialize)]
-struct ClientInfo {
-    kind: &'static str,
+struct ClientIdentity {
+    #[serde(rename = "kind")]
+    role: &'static str,
     name: &'static str,
 }
 
 impl Hello {
     pub(super) const fn new() -> Self {
         Self {
-            kind: "hello",
+            tag: "hello",
             api_revision: API_REVISION,
             api_min_revision: API_REVISION,
-            client: ClientInfo {
-                kind: "cli",
+            client: ClientIdentity {
+                role: "cli",
                 name: "rawr",
             },
         }
@@ -54,7 +55,7 @@ impl Hello {
 #[derive(Debug, Serialize)]
 pub(super) struct Request<'a> {
     #[serde(rename = "type")]
-    kind: &'static str,
+    tag: &'static str,
     id: &'a str,
     method: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -64,7 +65,7 @@ pub(super) struct Request<'a> {
 impl<'a> Request<'a> {
     pub(super) fn new(id: &'a str, method: &'a str, payload: Option<Value>) -> Self {
         Self {
-            kind: "request",
+            tag: "request",
             id,
             method,
             payload,
@@ -76,6 +77,7 @@ impl<'a> Request<'a> {
 /// [`Self::Unknown`]: a newer server may add one.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+// ast-grep-ignore: serde-buffered-input (Rex WebSocket wire protocol)
 pub(super) enum ServerMessage {
     Welcome(Welcome),
     Response(Response),
@@ -247,8 +249,8 @@ pub(crate) struct StatusRecord {
     /// The program the record belongs to: `app`, else the nearest parent's.
     pub(crate) effective_app: Option<String>,
     /// What a `blocked` record waits for; absent on other states.
-    #[serde(default)]
-    pub(crate) kind: Option<Kind>,
+    #[serde(rename = "kind", default)]
+    pub(crate) wait: Option<BlockReason>,
     /// How far a `working` or `blocked` record is, 0 to 100; absent when the
     /// program gives no percentage.
     #[serde(default)]
@@ -259,10 +261,10 @@ pub(crate) struct StatusRecord {
 }
 
 /// What a `blocked` program waits for. The protocol says an unknown kind is
-/// treated as absent, so it reads as [`Kind::Unspecified`].
+/// treated as absent, so it reads as [`BlockReason::Unspecified`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(from = "String")]
-pub(crate) enum Kind {
+pub(crate) enum BlockReason {
     /// Approval to do something.
     Permission,
     /// An answer the user must type.
@@ -272,9 +274,9 @@ pub(crate) enum Kind {
     Unspecified,
 }
 
-impl From<String> for Kind {
-    fn from(kind: String) -> Self {
-        match kind.as_str() {
+impl From<String> for BlockReason {
+    fn from(reason: String) -> Self {
+        match reason.as_str() {
             "permission" => Self::Permission,
             "question" => Self::Question,
             "auth" => Self::Auth,

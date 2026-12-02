@@ -10,7 +10,7 @@ use crate::{Cli, Command, Outcome};
 
 const SHOP: &str = "5e2a7c10-93b4-4d68-a1f5-7c0e4b9d3a21";
 
-fn data(folder: &str) -> PathBuf {
+fn fixture_dir(folder: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("testdata")
         .join(folder)
@@ -19,7 +19,12 @@ fn data(folder: &str) -> PathBuf {
 /// The panel of the fixture session. `testdata/state/` has no pane that
 /// recorded it, so the transcript tells its folder.
 fn panel() -> Panel {
-    run(&data("state"), &data("claude"), &SHOP.parse().unwrap()).unwrap()
+    run(
+        &fixture_dir("state"),
+        &fixture_dir("claude"),
+        &SHOP.parse().unwrap(),
+    )
+    .unwrap()
 }
 
 fn rendered(panel: &Panel) -> String {
@@ -156,8 +161,8 @@ fn the_plain_view_has_no_escape_sequence() {
 #[test]
 fn a_session_with_no_transcript_is_not_found() {
     let error = run(
-        &data("state"),
-        &data("claude"),
+        &fixture_dir("state"),
+        &fixture_dir("claude"),
         &"00000000-0000-4000-8000-000000000000".parse().unwrap(),
     )
     .unwrap_err();

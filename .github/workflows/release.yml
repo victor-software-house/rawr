@@ -21,9 +21,9 @@ jobs:
       contents: write # tags, Releases, assets, and verctl/release/main without the App
       pull-requests: write # the Version PR without the App
       id-token: write # the called workflow's publish job requests it
-    uses: victor-software-house/verctl/.github/workflows/release.yml@7db72ad530b35bda6d7217606b1308f54168b710 # v0.8.6-rc.8
+    uses: victor-software-house/verctl/.github/workflows/release.yml@0dfefd3fb492046aa4b96000e589e50eb06364a6 # v0.9.0
     with:
-      mise-version: 2026.11.15
+      mise-version: 2026.11.16
       mise-env: ci,release
     # The App token opens the Version PR so that its CI starts; a PR opened
     # with GITHUB_TOKEN starts no workflow.

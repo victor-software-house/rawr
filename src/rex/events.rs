@@ -53,7 +53,7 @@ pub(super) struct EventMessage {
 #[derive(Debug, Deserialize)]
 struct Named {
     #[serde(rename = "type")]
-    kind: String,
+    event_name: String,
     #[serde(default)]
     payload: Value,
 }
@@ -100,11 +100,11 @@ fn decode<T: DeserializeOwned>(value: Value, what: &str) -> Result<T> {
 impl EventMessage {
     /// The typed event, or `None` for an event rawr does not follow.
     fn into_event(self) -> Result<Option<Event>> {
-        if self.payload.kind != "session_event" {
+        if self.payload.event_name != "session_event" {
             return Ok(None);
         }
         let SessionEvent { session_id, event } = decode(self.payload.payload, "session")?;
-        match event.kind.as_str() {
+        match event.event_name.as_str() {
             "block_created" => {
                 let BlockRef { block_id } = decode(event.payload, "block_created")?;
                 Ok(Some(Event::BlockCreated {

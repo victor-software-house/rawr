@@ -1,0 +1,15 @@
+# Tracked Rust source files over 800 non-test lines at adoption.
+# Entries may only shrink and must be removed once they drop within limits.
+# Regenerate once at adoption with
+# `mise run check:structure -- --write-baseline`.
+
+[files]
+"src/app.rs" = 874
+"src/app/facts.rs" = 1759
+"src/app/state.rs" = 2571
+"src/app/view.rs" = 3498
+"src/daemon/server.rs" = 1524
+
+[directories]
+"src" = 16
+"src/app" = 14

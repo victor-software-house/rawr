@@ -10,11 +10,26 @@ use super::*;
 use crate::rex::fake::FakeServer;
 use crate::{Cli, Command, Outcome};
 
-const HANDSHAKE: &str = include_str!("../../testdata/rex/handshake.jsonl");
-const PANE: &str = include_str!("../../testdata/rex/go-pane.jsonl");
-const COVERED: &str = include_str!("../../testdata/rex/go-covered.jsonl");
-const NOT_IN_VIEW: &str = include_str!("../../testdata/rex/go-not-in-view.jsonl");
-const NO_REX_SESSION: &str = include_str!("../../testdata/rex/go-no-rex-session.jsonl");
+const HANDSHAKE: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/testdata/rex/handshake.jsonl"
+));
+const PANE: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/testdata/rex/go-pane.jsonl"
+));
+const COVERED: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/testdata/rex/go-covered.jsonl"
+));
+const NOT_IN_VIEW: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/testdata/rex/go-not-in-view.jsonl"
+));
+const NO_REX_SESSION: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/testdata/rex/go-no-rex-session.jsonl"
+));
 
 /// Recorded by pane 1 of `testdata/state/`.
 const RECORDED: &str = "0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10";
@@ -23,7 +38,7 @@ const TRANSCRIPT_ONLY: &str = "5e2a7c10-93b4-4d68-a1f5-7c0e4b9d3a21";
 const REX_SESSION: &str = "session:0190a000-0000-7000-8000-00000000000a";
 const BLOCK: &str = "block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f01";
 
-fn data(folder: &str) -> PathBuf {
+fn fixture_dir(folder: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("testdata")
         .join(folder)
@@ -39,8 +54,8 @@ fn the_pane_that_recorded_the_session_is_shown_and_named() {
     let mut client = Client::connect(&server.endpoint).unwrap();
     let went = run(
         &mut client,
-        &data("state"),
-        &data("claude"),
+        &fixture_dir("state"),
+        &fixture_dir("claude"),
         &session(RECORDED),
     )
     .unwrap();
@@ -66,8 +81,8 @@ fn a_zoom_over_the_pane_and_a_minimized_layer_are_undone_first() {
     let mut client = Client::connect(&server.endpoint).unwrap();
     run(
         &mut client,
-        &data("state"),
-        &data("claude"),
+        &fixture_dir("state"),
+        &fixture_dir("claude"),
         &session(RECORDED),
     )
     .unwrap();
@@ -81,8 +96,8 @@ fn a_pane_that_does_not_come_into_view_is_an_error() {
     let mut client = Client::connect(&server.endpoint).unwrap();
     let error = run(
         &mut client,
-        &data("state"),
-        &data("claude"),
+        &fixture_dir("state"),
+        &fixture_dir("claude"),
         &session(RECORDED),
     )
     .unwrap_err();
@@ -100,8 +115,8 @@ fn a_pane_that_no_rex_session_has_is_named_in_the_error() {
     let mut client = Client::connect(&server.endpoint).unwrap();
     let error = run(
         &mut client,
-        &data("state"),
-        &data("claude"),
+        &fixture_dir("state"),
+        &fixture_dir("claude"),
         &session(RECORDED),
     )
     .unwrap_err();
@@ -116,8 +131,8 @@ fn a_session_no_pane_recorded_has_no_pane_to_show() {
     let mut client = Client::connect(&server.endpoint).unwrap();
     let error = run(
         &mut client,
-        &data("state"),
-        &data("claude"),
+        &fixture_dir("state"),
+        &fixture_dir("claude"),
         &session(TRANSCRIPT_ONLY),
     )
     .unwrap_err();
@@ -134,7 +149,13 @@ fn an_unknown_session_is_not_found() {
     let server = FakeServer::start("go-unknown", &[HANDSHAKE]);
     let mut client = Client::connect(&server.endpoint).unwrap();
     let unknown = session("00000000-0000-4000-8000-000000000000");
-    let error = run(&mut client, &data("state"), &data("claude"), &unknown).unwrap_err();
+    let error = run(
+        &mut client,
+        &fixture_dir("state"),
+        &fixture_dir("claude"),
+        &unknown,
+    )
+    .unwrap_err();
     assert!(
         error
             .to_string()

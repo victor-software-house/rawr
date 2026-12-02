@@ -4,10 +4,10 @@
 # A hash is not a word, yet a short one can spell a typo, such as 71c9abd.
 extend-ignore-re = ["\\[`[0-9a-f]{7,40}`\\]"]
 
-[files]
-# The demo recording stores each frame's text, cut at arbitrary points.
-extend-exclude = ["*.lock"]
-
 [default.extend-words]
 # The terminal UI crate the picker draws with.
 ratatui = "ratatui"
+
+[files]
+# The demo recording stores each frame's text, cut at arbitrary points.
+extend-exclude = ["*.lock"]

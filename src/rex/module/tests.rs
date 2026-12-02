@@ -45,16 +45,16 @@ fn each_listed_command_declares_the_arguments_its_document_takes() {
         let sub = command
             .find_subcommand(name)
             .expect("a listed command exists");
-        assert!(lua.contains(&format!("name = \"rawr_{name}\"")), "{name}");
+        assert!(lua.contains(&format!(r#"name = "rawr_{name}""#)), "{name}");
         for (key, slot) in slots(sub) {
-            let entry = format!("{} = {}", lua_key(&key), lua_string(&slot.rex_type()));
+            let entry = format!("{} = {}", lua_key(&key), lua_string(&slot.rex_signature()));
             assert!(lua.contains(&entry), "{name} lacks {entry}");
         }
     }
     let resume = command.find_subcommand("resume").unwrap();
     let declared: Vec<(String, String)> = slots(resume)
         .into_iter()
-        .map(|(key, slot)| (key, slot.rex_type()))
+        .map(|(key, slot)| (key, slot.rex_signature()))
         .collect();
     let expected = [
         ("session", "string?"),
@@ -68,7 +68,7 @@ fn each_listed_command_declares_the_arguments_its_document_takes() {
     let status = command.find_subcommand("status").unwrap();
     let declared: Vec<(String, String)> = slots(status)
         .into_iter()
-        .map(|(key, slot)| (key, slot.rex_type()))
+        .map(|(key, slot)| (key, slot.rex_signature()))
         .collect();
     assert_eq!(declared, [("sessions".to_owned(), "boolean?".to_owned())]);
     for (name, expected) in [
@@ -79,7 +79,7 @@ fn each_listed_command_declares_the_arguments_its_document_takes() {
         let sub = command.find_subcommand(name).unwrap();
         let declared: Vec<(String, String)> = slots(sub)
             .into_iter()
-            .map(|(key, slot)| (key, slot.rex_type()))
+            .map(|(key, slot)| (key, slot.rex_signature()))
             .collect();
         let expected: Vec<(String, String)> = expected
             .iter()
@@ -99,7 +99,7 @@ fn several_values_make_an_array_and_a_required_argument_has_no_mark() {
     let types: Vec<(String, String)> = slots(&command)
         .into_iter()
         .filter(|(key, _)| key != "help")
-        .map(|(key, slot)| (key, slot.rex_type()))
+        .map(|(key, slot)| (key, slot.rex_signature()))
         .collect();
     assert_eq!(
         types,
@@ -112,7 +112,7 @@ fn several_values_make_an_array_and_a_required_argument_has_no_mark() {
 
 #[test]
 fn a_lua_string_escapes_what_would_end_or_hide_in_it() {
-    assert_eq!(lua_string("plain"), "\"plain\"");
+    assert_eq!(lua_string("plain"), r#""plain""#);
     assert_eq!(lua_string("a \"b\" \\ c"), "\"a \\\"b\\\" \\\\ c\"");
     assert_eq!(lua_string("one\ntwo\r\tend"), "\"one\\ntwo\\r\\tend\"");
     assert_eq!(lua_string("\u{1b}[2J"), "\"\\027[2J\"");
@@ -124,7 +124,7 @@ fn a_lua_string_escapes_what_would_end_or_hide_in_it() {
 fn a_key_that_is_no_lua_name_goes_in_brackets() {
     assert_eq!(lua_key("pane"), "pane");
     assert_eq!(lua_key("dry_run"), "dry_run");
-    assert_eq!(lua_key("dry-run"), "[\"dry-run\"]");
-    assert_eq!(lua_key("end"), "[\"end\"]");
-    assert_eq!(lua_key("2nd"), "[\"2nd\"]");
+    assert_eq!(lua_key("dry-run"), r#"["dry-run"]"#);
+    assert_eq!(lua_key("end"), r#"["end"]"#);
+    assert_eq!(lua_key("2nd"), r#"["2nd"]"#);
 }
