@@ -371,6 +371,20 @@ queue:
     acceptance:
       - Every task in openspec/changes/suspend-idle-sessions/tasks.md passes CI and openspec validate --strict
     plan: openspec/changes/suspend-idle-sessions/proposal.md
+
+  - id: RAWR-045
+    title: Hibernate unfocused stand-ins and bound daemon threads, CPU, and memory
+    scope: app,daemon
+    outcome: >-
+      Unfocused stand-ins hibernate near the process floor with zero idle wakeups,
+      and rawr daemon runs with constant threads, scoped broadcasts, paused
+      closed-session scans, and bounded caches.
+    blocked_by: []
+    acceptance:
+      - Every task in openspec/changes/idle-efficiency/tasks.md is checked off with evidence and mise run verify passes in CI.
+    plan: openspec/changes/idle-efficiency/proposal.md
+    notes:
+      - 2026-12-02, measured live idle stand-ins at 7.1 MiB dirty / 4 threads / 5 wakeups per second and rawr daemon at 36.6 MiB dirty (75.2 MiB peak) / 119 threads / 41m22s CPU (operator, 2026-12-02).
 archive:
   - id: RAWR-021
     title: Draw the picker search box at the bottom
