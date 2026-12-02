@@ -16,7 +16,7 @@ use std::{env, thread};
 
 use anyhow::{Context, Result, bail};
 
-use super::{Build, FromDaemon, Here, PROTOCOL, ToDaemon, folder, socket};
+use super::{Build, FromDaemon, Here, PROTOCOL, Role, ToDaemon, folder, socket};
 use crate::app::state::Carry;
 use crate::session::Agent;
 
@@ -34,9 +34,11 @@ const OUTDATED: &str = "a newer rawr runs; quit this window and open rawr again"
 #[derive(Debug)]
 pub(crate) enum Incoming {
     /// Connected and welcomed, at the start or again after a loss; `carry`
-    /// is the view of the window a hand-off replaces.
+    /// is the view of the window a hand-off replaces, and `focused` reports
+    /// whether Rex currently focuses the pane, when known.
     Connected {
         carry: Option<Carry>,
+        focused: Option<bool>,
     },
     Message(FromDaemon),
     /// The connection went; the link is reconnecting.
@@ -69,13 +71,24 @@ impl Link {
 /// and writing what [`Link::send`] queues.
 pub(crate) fn start(
     view: Option<u64>,
+    role: Role,
     deliver: impl Fn(Incoming) -> bool + Send + 'static,
 ) -> Result<Link> {
     let build = Build::current()?;
     let path = socket()?;
     let (requests, outbox) = mpsc::channel::<Outbound>();
     let stopper = requests.clone();
-    thread::spawn(move || keep(&path, &build, view, &stopper, &Mutex::new(outbox), &deliver));
+    thread::spawn(move || {
+        keep(
+            &path,
+            &build,
+            view,
+            &role,
+            &stopper,
+            &Mutex::new(outbox),
+            &deliver,
+        );
+    });
     Ok(Link { requests })
 }
 
@@ -83,17 +96,19 @@ fn keep(
     path: &Path,
     build: &Build,
     mut view: Option<u64>,
+    role: &Role,
     stopper: &Sender<Outbound>,
     outbox: &Mutex<Receiver<Outbound>>,
     deliver: &dyn Fn(Incoming) -> bool,
 ) {
     let mut wait = BACKOFF.0;
     loop {
-        let why = match connect(path, build, view) {
+        let why = match connect(path, build, view, role) {
             Ok(Connection::Welcomed(Welcomed {
                 stream,
                 view: id,
                 carry,
+                focused,
             })) => {
                 wait = BACKOFF.0;
                 // A reconnect asks for the same view.
@@ -102,7 +117,7 @@ fn keep(
                 // before the window hears of the connection, so a request the
                 // window sends because of it is not among them.
                 drain(outbox);
-                if !deliver(Incoming::Connected { carry }) {
+                if !deliver(Incoming::Connected { carry, focused }) {
                     return;
                 }
                 match pump(stream, stopper, outbox, deliver) {
@@ -210,7 +225,9 @@ fn exec_in_at(
     };
     // The asker is no window: its hello names no pane, so the daemon never
     // picks it as the window of one.
-    let Hello::Welcome(Welcomed { mut stream, .. }) = hello(stream, build, None, None)? else {
+    let Hello::Welcome(Welcomed { mut stream, .. }) =
+        hello(stream, build, None, None, &Role::Full)?
+    else {
         return Ok(false);
     };
     write(
@@ -242,9 +259,9 @@ enum Connection {
     Outdated,
 }
 
-fn connect(path: &Path, build: &Build, view: Option<u64>) -> Result<Connection> {
+fn connect(path: &Path, build: &Build, view: Option<u64>, role: &Role) -> Result<Connection> {
     let here = Here::current();
-    if let Some(connection) = join(path, build, view, here.as_ref())? {
+    if let Some(connection) = join(path, build, view, here.as_ref(), role)? {
         return Ok(connection);
     }
     let dir = folder()?;
@@ -252,12 +269,12 @@ fn connect(path: &Path, build: &Build, view: Option<u64>) -> Result<Connection> 
     let lock = File::create(dir.join("start.lock")).context("open start.lock")?;
     lock.lock().context("wait for start.lock")?;
     // Another window may have started one while this one waited.
-    if let Some(connection) = join(path, build, view, here.as_ref())? {
+    if let Some(connection) = join(path, build, view, here.as_ref(), role)? {
         return Ok(connection);
     }
     spawn()?;
     let stream = UnixStream::connect(path).context("connect to the rawr daemon")?;
-    match hello(stream, build, view, here)? {
+    match hello(stream, build, view, here, role)? {
         Hello::Welcome(welcomed) => Ok(Connection::Welcomed(welcomed)),
         Hello::Refused(..) => bail!("the rawr daemon it started refused this window"),
     }
@@ -271,11 +288,12 @@ fn join(
     build: &Build,
     view: Option<u64>,
     here: Option<&Here>,
+    role: &Role,
 ) -> Result<Option<Connection>> {
     let Ok(stream) = UnixStream::connect(path) else {
         return Ok(None);
     };
-    match hello(stream, build, view, here.cloned())? {
+    match hello(stream, build, view, here.cloned(), role)? {
         Hello::Welcome(welcomed) => Ok(Some(Connection::Welcomed(welcomed))),
         Hello::Refused(stream, theirs) => match answer_refusal(stream, path, theirs)? {
             Refusal::Stopped => Ok(None),
@@ -323,6 +341,7 @@ struct Welcomed {
     stream: UnixStream,
     view: u64,
     carry: Option<Carry>,
+    focused: Option<bool>,
 }
 
 enum Hello {
@@ -336,6 +355,7 @@ fn hello(
     build: &Build,
     view: Option<u64>,
     here: Option<Here>,
+    role: &Role,
 ) -> Result<Hello> {
     write(
         &mut stream,
@@ -344,6 +364,7 @@ fn hello(
             protocol: PROTOCOL,
             view,
             here,
+            role: role.clone(),
         },
     )?;
     stream
@@ -364,10 +385,15 @@ fn hello(
         .set_read_timeout(None)
         .context("time the handshake")?;
     match serde_json::from_slice(&line).context("parse the welcome")? {
-        FromDaemon::Welcome { view, carry } => Ok(Hello::Welcome(Welcomed {
+        FromDaemon::Welcome {
+            view,
+            carry,
+            focused,
+        } => Ok(Hello::Welcome(Welcomed {
             stream,
             view,
             carry,
+            focused,
         })),
         FromDaemon::Refused { protocol, .. } => Ok(Hello::Refused(stream, protocol)),
         FromDaemon::Exec { .. }
@@ -487,6 +513,7 @@ mod tests {
         FromDaemon::Welcome {
             view: 1,
             carry: None,
+            focused: None,
         }
     }
 
@@ -587,7 +614,8 @@ mod tests {
         );
         let build = Build::current().expect("the test binary has a build");
         let stream = UnixStream::connect(&path).expect("the daemon listens");
-        let Hello::Refused(stream, theirs) = hello(stream, &build, None, None).expect("an answer")
+        let Hello::Refused(stream, theirs) =
+            hello(stream, &build, None, None, &Role::Full).expect("an answer")
         else {
             panic!("the daemon refuses a client of another protocol");
         };
@@ -622,7 +650,7 @@ mod tests {
             }]],
         );
         let build = Build::current().expect("the test binary has a build");
-        let joined = join(&path, &build, None, None).expect("an answer");
+        let joined = join(&path, &build, None, None, &Role::Full).expect("an answer");
         let seen = daemon.join().expect("the fake daemon ends");
         fs::remove_dir_all(path.parent().expect("a folder")).expect("remove the folder");
         assert!(matches!(joined, Some(Connection::Outdated)));
@@ -649,6 +677,7 @@ mod tests {
             &path,
             &build,
             None,
+            &Role::Full,
             &requests,
             &Mutex::new(outbox),
             &|incoming| {

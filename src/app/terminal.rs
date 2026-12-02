@@ -135,6 +135,24 @@ impl fmt::Debug for Screen {
     }
 }
 
+/// Whether a frame begins on an existing diff buffer or on a freshly recreated
+/// terminal after [`Screen::hibernate`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FrameStart {
+    Diff,
+    FullRepaint,
+}
+
+/// Queues the synchronized-update opening sequence (and a full clear on a wake
+/// repaint so empty diff cells erase any pre-hibernation glyphs).
+fn begin_frame(out: &mut impl Write, start: FrameStart) -> Result<()> {
+    queue!(out, BeginSynchronizedUpdate).context("start the frame")?;
+    if start == FrameStart::FullRepaint {
+        queue!(out, Clear(ClearType::All)).context("clear the screen")?;
+    }
+    Ok(())
+}
+
 impl Screen {
     /// Takes the terminal: raw mode, the alternate screen, mouse reporting
     /// with motion for hover, and a hidden cursor; with `title`, it also sets
@@ -189,6 +207,9 @@ impl Screen {
     /// alternate screen and last drawn pixels intact in the terminal emulator.
     pub(crate) fn hibernate(&mut self) {
         self.terminal = None;
+        // `ratatui::Terminal::drop` calls `show_cursor()`; re-hide it so
+        // hibernating panes do not show a stray cursor.
+        let _ = execute!(io::stderr(), Hide);
     }
 
     /// Draws one frame and writes it whole, inside a synchronized update,
@@ -199,7 +220,11 @@ impl Screen {
     ///
     /// Fails when a write to stderr fails.
     pub(crate) fn draw(&mut self, render: impl FnOnce(&mut ratatui::Frame<'_>)) -> Result<()> {
-        let recreated = self.terminal.is_none();
+        let start = if self.terminal.is_none() {
+            FrameStart::FullRepaint
+        } else {
+            FrameStart::Diff
+        };
         let terminal = match &mut self.terminal {
             Some(terminal) => terminal,
             None => self.terminal.insert(
@@ -207,10 +232,7 @@ impl Screen {
                     .context("start drawing")?,
             ),
         };
-        queue!(terminal.backend_mut(), BeginSynchronizedUpdate).context("start the frame")?;
-        if recreated {
-            queue!(terminal.backend_mut(), Clear(ClearType::All)).context("clear the screen")?;
-        }
+        begin_frame(terminal.backend_mut(), start)?;
         terminal.draw(render).context("draw the frame")?;
         let out = terminal.backend_mut();
         queue!(out, EndSynchronizedUpdate).context("end the frame")?;
@@ -312,5 +334,26 @@ mod tests {
         writer.flush().expect("flush large frame");
         assert_eq!(writer.buffer.capacity(), 0);
         assert_eq!(writer.out.len(), b"small frame".len() + large.len());
+    }
+
+    #[test]
+    fn wake_repaint_queues_clear_all_inside_synchronized_update() {
+        let mut diff_out = FrameWriter::new(Vec::new());
+        super::begin_frame(&mut diff_out, super::FrameStart::Diff).expect("diff frame header");
+        diff_out.flush().expect("flush diff header");
+        let diff_bytes = String::from_utf8(diff_out.out).expect("utf8 sequences");
+        assert!(diff_bytes.contains("\x1b[?2026h"), "{diff_bytes:?}");
+        assert!(!diff_bytes.contains("\x1b[2J"), "{diff_bytes:?}");
+
+        let mut wake_out = FrameWriter::new(Vec::new());
+        super::begin_frame(&mut wake_out, super::FrameStart::FullRepaint)
+            .expect("wake frame header");
+        wake_out.flush().expect("flush wake header");
+        let wake_bytes = String::from_utf8(wake_out.out).expect("utf8 sequences");
+        let sync_at = wake_bytes
+            .find("\x1b[?2026h")
+            .expect("BeginSynchronizedUpdate emitted");
+        let clear_at = wake_bytes.find("\x1b[2J").expect("Clear(All) emitted");
+        assert!(sync_at < clear_at, "{wake_bytes:?}");
     }
 }

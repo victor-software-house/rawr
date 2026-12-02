@@ -45,21 +45,18 @@ use crate::app::history::{Ask, History, PAGE};
 use crate::app::layouts::Layouts;
 use crate::config::{Config, Files, Opening};
 use crate::daemon::link::{self, Incoming};
-use crate::daemon::{FromDaemon, Reach, ToDaemon};
+use crate::daemon::{FromDaemon, Reach, Role, ToDaemon, Visibility};
 use crate::session::Agent;
 use crate::status::Status;
 use crate::{catalog, memory, resume};
 
-/// Whether the window is currently focused and drawing, or unfocused and
-/// hibernating its caches and screen buffers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Visibility {
-    Active,
-    Idle,
-}
-
 /// How often the spinner turns while a pane works.
 const SPIN: Duration = Duration::from_millis(100);
+
+/// How long an untouched stand-in stays active after its initial draw before
+/// hibernating its caches and double screen buffers (for panes started in
+/// background sessions that never emit `FocusLost`).
+const STAND_IN_IDLE: Duration = Duration::from_secs(5);
 
 enum Msg {
     /// A terminal event, with when the input thread read it.
@@ -106,7 +103,13 @@ pub(crate) fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
     });
     // The daemon holds the panes, the facts and the search, and acts in Rex;
     // this window holds only its view, and draws.
-    let daemon = link::start(view, move |incoming| {
+    let role = match mode {
+        Mode::Full => Role::Full,
+        Mode::StandIn { block, .. } => Role::StandIn {
+            block: block.clone(),
+        },
+    };
+    let daemon = link::start(view, role, move |incoming| {
         send.send(Msg::Daemon(Box::new(incoming))).is_ok()
     })?;
 
@@ -115,6 +118,13 @@ pub(crate) fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
         Mode::StandIn { block, .. } => App::stand_in(block.clone()),
     };
     let mut visibility = Visibility::Active;
+    // When a stand-in starts in a pane Rex reports unfocused, hibernate right
+    // after drawing its first summary frame.
+    let mut hibernate_after_first_frame = false;
+    // Deadline after which an untouched stand-in hibernates even if Rex never
+    // sends `FocusLost` (e.g. a pane inside a background Rex session).
+    let mut stand_in_idle_at =
+        matches!(mode, Mode::StandIn { .. }).then(|| Instant::now() + STAND_IN_IDLE);
     // Whether this window replaces another once it has drawn the panes.
     let mut replacing = false;
     // Whether the daemon's panes have arrived since this window connected.
@@ -234,6 +244,22 @@ pub(crate) fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
                 } else {
                     Pointer::Default
                 })?;
+                if hibernate_after_first_frame && panes_in {
+                    hibernate_after_first_frame = false;
+                    stand_in_idle_at = None;
+                    visibility = Visibility::Idle;
+                    screen.set_pointer(Pointer::Default)?;
+                    screen.hibernate();
+                    hibernate_caches(
+                        &mut histories,
+                        &mut app.layouts,
+                        &mut asked,
+                        &mut shown_path,
+                    );
+                    daemon.send(ToDaemon::Visibility {
+                        visibility: Visibility::Idle,
+                    });
+                }
             }
         }
         // While hibernating, block until input or a daemon message arrives with
@@ -252,7 +278,13 @@ pub(crate) fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
             });
             match pacer.wait(
                 app.moving(),
-                &[spinner, app.wake_at(), app.bars_wake(), app.jump_wake()],
+                &[
+                    spinner,
+                    app.wake_at(),
+                    app.bars_wake(),
+                    app.jump_wake(),
+                    stand_in_idle_at,
+                ],
             ) {
                 Some(wait) => wait_until(&receive, wait)?,
                 None => Some(receive.recv().context("the app's inputs closed")?),
@@ -261,6 +293,7 @@ pub(crate) fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
         let woke = Instant::now();
         app.now = woke;
         let was_visible = visibility;
+        let is_stand_in = matches!(mode, Mode::StandIn { .. });
         // What reads between frames: the wheel waits for the clock, a key or
         // a click draws at once, and anything else that changes what is on
         // screen draws at once while the clock rests, and on its next tick
@@ -275,40 +308,63 @@ pub(crate) fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
             let action = match msg {
                 Msg::Input(Event::Key(key), _) => {
                     visibility = Visibility::Active;
+                    hibernate_after_first_frame = false;
+                    stand_in_idle_at = None;
                     app.on_key(key)
                 }
                 Msg::Input(Event::Mouse(mouse), at) => {
-                    visibility = Visibility::Active;
-                    let action = app.on_mouse(mouse, hits.under(mouse.column, mouse.row));
-                    // A held thumb draws on the clock, as the pointer's moves
-                    // do.
-                    calm = mouse.kind == MouseEventKind::Moved
-                        || (matches!(mouse.kind, MouseEventKind::Drag(_))
-                            && matches!(app.dragging, Some(Drag::Thumb(_))));
-                    if let Action::Wheel(list, rows) = action {
-                        wheel = true;
-                        reports.push(Wheel { list, rows, at });
+                    if visibility == Visibility::Idle && mouse.kind == MouseEventKind::Moved {
+                        suppress_draw = true;
                         Action::None
                     } else {
-                        action
+                        visibility = Visibility::Active;
+                        hibernate_after_first_frame = false;
+                        if mouse.kind != MouseEventKind::Moved {
+                            stand_in_idle_at = None;
+                        }
+                        let action = app.on_mouse(mouse, hits.under(mouse.column, mouse.row));
+                        // A held thumb draws on the clock, as the pointer's
+                        // moves do.
+                        calm = mouse.kind == MouseEventKind::Moved
+                            || (matches!(mouse.kind, MouseEventKind::Drag(_))
+                                && matches!(app.dragging, Some(Drag::Thumb(_))));
+                        if let Action::Wheel(list, rows) = action {
+                            wheel = true;
+                            reports.push(Wheel { list, rows, at });
+                            Action::None
+                        } else {
+                            action
+                        }
                     }
                 }
                 Msg::Input(Event::Paste(text), _) => {
                     visibility = Visibility::Active;
+                    hibernate_after_first_frame = false;
+                    stand_in_idle_at = None;
                     app.on_paste(&text)
                 }
-                Msg::Input(Event::Resize(..) | Event::FocusGained, _) => {
+                Msg::Input(Event::Resize(..), _) => {
+                    if visibility == Visibility::Idle {
+                        suppress_draw = true;
+                    }
+                    Action::None
+                }
+                Msg::Input(Event::FocusGained, _) => {
                     visibility = Visibility::Active;
+                    hibernate_after_first_frame = false;
+                    stand_in_idle_at = None;
                     Action::None
                 }
                 Msg::Input(Event::FocusLost, _) => {
                     app.on_blur();
                     visibility = Visibility::Idle;
+                    hibernate_after_first_frame = false;
+                    stand_in_idle_at = None;
                     suppress_draw = true;
                     Action::None
                 }
                 Msg::Daemon(incoming) => match *incoming {
-                    Incoming::Connected { carry } => {
+                    Incoming::Connected { carry, focused } => {
                         // What this window asked before the link went.
                         asked = None;
                         panes_in = false;
@@ -320,6 +376,19 @@ pub(crate) fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
                             replacing = true;
                             app.restore(carry);
                         }
+                        if visibility == Visibility::Idle {
+                            daemon.send(ToDaemon::Visibility {
+                                visibility: Visibility::Idle,
+                            });
+                        } else if is_stand_in && focused == Some(false) {
+                            hibernate_after_first_frame = true;
+                        }
+                        // Note: Rex's `session.view` reports `focused_block_id`
+                        // per session, not app-wide visibility, so a stand-in
+                        // in a hidden background session can still read
+                        // `focused == Some(true)`. Keep `stand_in_idle_at`
+                        // armed until `FocusGained` or user interaction proves
+                        // the pane is actually active on screen.
                         if app.focus == state::Focus::Search && !app.query.trim().is_empty() {
                             Action::Search
                         } else {
@@ -338,13 +407,18 @@ pub(crate) fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
                         match message {
                             FromDaemon::Panes { panes } => {
                                 let before = app.selected().cloned();
+                                let link_before = app.link.clone();
                                 panes_in = true;
                                 app.set_panes(panes);
                                 let after = app.selected();
                                 if should_refresh_facts(before.as_ref(), after) {
                                     asked = None;
                                 }
-                                if app.is_stand_in() && before.as_ref() == after {
+                                if app.is_stand_in()
+                                    && before.as_ref() == after
+                                    && link_before == app.link
+                                    && !replacing
+                                {
                                     calm = false;
                                     suppress_draw = true;
                                 }
@@ -518,6 +592,15 @@ pub(crate) fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
             // the wheel reports read before it, and keeps those read after.
             pacer.reset(&app.take_cleared(), &mut reports);
         }
+        if visibility == Visibility::Active
+            && stand_in_idle_at.is_some_and(|at| woke >= at)
+            && !app.animating()
+            && !app.moving()
+            && app.dragging.is_none()
+        {
+            visibility = Visibility::Idle;
+            stand_in_idle_at = None;
+        }
         if visibility == Visibility::Idle {
             if was_visible == Visibility::Active {
                 screen.set_pointer(Pointer::Default)?;
@@ -528,12 +611,18 @@ pub(crate) fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
                     &mut asked,
                     &mut shown_path,
                 );
+                daemon.send(ToDaemon::Visibility {
+                    visibility: Visibility::Idle,
+                });
             }
             due = None;
             continue;
         }
         if was_visible == Visibility::Idle {
             urgent = true;
+            daemon.send(ToDaemon::Visibility {
+                visibility: Visibility::Active,
+            });
         }
         // A thumb let go of, or at rest, on a place no held entry covers asks
         // for the entries there.

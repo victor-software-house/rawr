@@ -7,6 +7,7 @@
 //! stays in the client.
 
 mod actions;
+mod cache;
 pub(crate) mod link;
 mod server;
 
@@ -25,6 +26,26 @@ use crate::catalog::Hit;
 use crate::index;
 use crate::session::Agent;
 
+/// What a connected window shows.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum Role {
+    /// Every pane, its sessions, and search.
+    #[default]
+    Full,
+    /// Only the pane `block` it stands in for.
+    StandIn { block: String },
+}
+
+/// Whether a connected window is active and drawing or unfocused and
+/// hibernating its caches and buffers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Visibility {
+    Active,
+    Idle,
+}
+
 /// What a client sends.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -33,13 +54,20 @@ pub(crate) enum ToDaemon {
     /// predates it. `build` lets a daemon from before [`PROTOCOL`] parse the
     /// hello. That daemon closes the connection of a hello without it. Drop it
     /// once no such daemon can still run. `view` names the view a hand-off
-    /// started this window for; `here` is the Rex pane the window runs in.
+    /// started this window for; `here` is the Rex pane the window runs in;
+    /// `role` distinguishes full windows from single-pane stand-ins.
     Hello {
         build: Build,
         #[serde(default)]
         protocol: u32,
         view: Option<u64>,
         here: Option<Here>,
+        #[serde(default)]
+        role: Role,
+    },
+    /// Updates whether this window is actively viewing or hibernating.
+    Visibility {
+        visibility: Visibility,
     },
     /// The window has drawn the panes, so the window it replaces may go.
     Drawn,
@@ -108,10 +136,13 @@ pub(crate) enum ToDaemon {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum FromDaemon {
     /// `view` is the window's view ID; `carry`, when a hand-off started the
-    /// window, is the view of the window it replaces.
+    /// window, is the view of the window it replaces; `focused` reports
+    /// whether Rex currently focuses the window's pane, when known.
     Welcome {
         view: u64,
         carry: Option<Carry>,
+        #[serde(default)]
+        focused: Option<bool>,
     },
     /// The window should become `claude --resume` for `agent`, after it
     /// writes its pid to `marker` when there is one: a `rawr resume` waits
@@ -222,7 +253,7 @@ pub(crate) enum Reach {
 ///
 /// Bump it in the same change that alters the shape or the meaning of a
 /// message, or stops the daemon doing something a client relies on.
-pub(crate) const PROTOCOL: u32 = 1;
+pub(crate) const PROTOCOL: u32 = 2;
 
 /// Which binary a process runs: its path, size and modification time when
 /// it started. The hello and the refusal still carry it for a daemon or a
@@ -286,27 +317,58 @@ mod tests {
 
     /// A change to one of these shapes, or to what a message means, bumps
     /// `PROTOCOL` in the same change; AGENTS.md rule 6 says so. The fixtures
-    /// and `protocol` below name version 1, so a bump alone changes neither.
+    /// and `protocol` below name version 2, so a bump alone changes neither.
     #[test]
-    fn hello_and_refused_keep_the_shape_protocol_1_gave_them() {
+    fn hello_and_refused_keep_the_shape_protocol_2_gave_them() {
         let hello = ToDaemon::Hello {
             build: build(),
-            protocol: 1,
+            protocol: 2,
             view: Some(7),
             here: Some(Here {
                 session: "session:0190a000-0000-7000-8000-00000000000a".to_owned(),
                 block: "block:01a1d2ce-9e06-715b-a2fb-e1fcb3c7f67e".to_owned(),
             }),
+            role: Role::Full,
         };
         assert_eq!(serde_json::to_value(&hello).expect("a hello"), json(HELLO));
         let refused = FromDaemon::Refused {
             build: build(),
-            protocol: 1,
+            protocol: 2,
         };
         assert_eq!(
             serde_json::to_value(&refused).expect("a refusal"),
             json(REFUSED)
         );
+    }
+
+    #[test]
+    fn visibility_and_stand_in_role_round_trip() {
+        let vis = ToDaemon::Visibility {
+            visibility: Visibility::Idle,
+        };
+        let encoded = serde_json::to_string(&vis).expect("visibility serializes");
+        let decoded: ToDaemon = serde_json::from_str(&encoded).expect("visibility parses");
+        assert!(matches!(
+            decoded,
+            ToDaemon::Visibility {
+                visibility: Visibility::Idle
+            }
+        ));
+        let welcome = FromDaemon::Welcome {
+            view: 3,
+            carry: None,
+            focused: Some(false),
+        };
+        let encoded = serde_json::to_string(&welcome).expect("welcome serializes");
+        let decoded: FromDaemon = serde_json::from_str(&encoded).expect("welcome parses");
+        assert!(matches!(
+            decoded,
+            FromDaemon::Welcome {
+                view: 3,
+                carry: None,
+                focused: Some(false),
+            }
+        ));
     }
 
     #[test]

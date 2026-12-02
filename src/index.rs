@@ -38,7 +38,7 @@ impl BlockId {
         Ok(Self(id.to_owned()))
     }
 
-    fn file_name(&self) -> String {
+    pub(crate) fn file_name(&self) -> String {
         format!("{}.json", self.0)
     }
 
@@ -93,7 +93,7 @@ pub(crate) struct Entry {
 }
 
 /// The sessions of one pane, newest first.
-#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct PaneIndex {
     entries: Vec<Entry>,
 }

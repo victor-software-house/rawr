@@ -413,7 +413,12 @@ fn pane_agents(live: &HashSet<String>) -> Result<Vec<Agent>> {
 /// otherwise prints nothing and returns [`Outcome::Closed`], since a new
 /// shell runs it in every pane.
 fn startup() -> Result<Outcome> {
-    if !io::stderr().is_terminal() {
+    if !io::stderr().is_terminal()
+        || in_other_terminal(
+            env::var("TERM_PROGRAM").ok().as_deref(),
+            env::var("TERMINAL_EMULATOR").ok().as_deref(),
+        )
+    {
         return Ok(Outcome::Closed);
     }
     let agents = pane_agents(&session::live_sessions()?)?;
@@ -423,6 +428,15 @@ fn startup() -> Result<Outcome> {
     };
     let title = stand_in_title(newest);
     open_app(None, &app::Mode::StandIn { block, title })
+}
+
+/// Whether the terminal environment names a non-Rex emulator, such as an IDE
+/// integrated terminal that inherited `REX_BLOCK` from a GUI app launched out
+/// of a Rex shell.
+fn in_other_terminal(term_program: Option<&str>, terminal_emulator: Option<&str>) -> bool {
+    terminal_emulator.is_some_and(|value| !value.is_empty())
+        || term_program
+            .is_some_and(|program| !program.is_empty() && !program.eq_ignore_ascii_case("rex"))
 }
 
 /// What a stand-in calls its pane: the title of the newest resumable
@@ -610,6 +624,22 @@ mod tests {
         let cli = Cli::try_parse_from(["rawr", "--startup"]).expect("--startup parses");
         assert!(cli.startup && cli.command.is_none());
         assert!(Cli::try_parse_from(["rawr", "--startup", "status"]).is_err());
+    }
+
+    #[test]
+    fn in_other_terminal_skips_ide_and_non_rex_emulators() {
+        assert!(!super::in_other_terminal(Some("rex"), None));
+        assert!(!super::in_other_terminal(Some("Rex"), None));
+        assert!(!super::in_other_terminal(None, None));
+        assert!(super::in_other_terminal(
+            Some("vscode"),
+            Some("JetBrains-JediTerm")
+        ));
+        assert!(super::in_other_terminal(
+            Some("rex"),
+            Some("JetBrains-JediTerm")
+        ));
+        assert!(super::in_other_terminal(Some("vscode"), None));
     }
 
     #[test]

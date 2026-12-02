@@ -18,8 +18,8 @@
 
 - [ ] 3.1 Add the periodic auto-suspend loop to `src/daemon/server.rs`, active only when `config.suspend.after` is `Some`, skipping focused, busy, blocked, draft-bearing, and shell-less panes.
   Verify: daemon unit tests verify disabled-by-default behavior, focused-pane skip, prompt-draft skip, and eligible-pane suspension.
-- [ ] 3.2 Add a suspend action to `src/app/commands.rs` and `src/app.rs` for suspending a live pane from the full app's panes list, bumping `PROTOCOL` in `src/daemon.rs` and updating `testdata/daemon/` if a new daemon message is added.
-  Verify: `mise run verify` passes in CI, including the daemon protocol shape tests.
+- [ ] 3.2 Add a suspend action to `src/app/commands.rs` and `src/app.rs` for suspending a live pane from the full app's panes list, applying the same prompt-draft check (failing closed on capture error and refusing with a notice unless the user confirms a forced suspend), and bumping `PROTOCOL` in `src/daemon.rs` and updating `testdata/daemon/` if a new daemon message is added.
+  Verify: unit tests cover draft refusal and confirmed force suspend in the app action, and `mise run verify` passes in CI, including the daemon protocol shape tests.
 
 ## 4. Documentation
 

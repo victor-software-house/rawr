@@ -33,7 +33,8 @@ When a window transitions to `Visibility::Idle`:
 3. Call OS allocator trim (`malloc_zone_pressure_relief(NULL, 0)` on macOS, `malloc_trim(0)` on glibc) behind a safe `memory::reclaim()` helper so freed pages return to the kernel.
 4. Suppress periodic spinner/fade timers and defer incoming pane updates until `Visibility::Active` returns.
 
-On `Visibility::Active`, the window recreates `Terminal`, requests fresh facts if needed, and draws one synchronized frame.
+On `Visibility::Active`, the window recreates `Terminal`, queues `Clear(ClearType::All)` inside `BeginSynchronizedUpdate` so the empty diff baseline matches the real screen with no stale glyphs, requests fresh facts if needed, and draws one synchronized frame.
+Untouched stopped stand-ins that have not yet received `FocusGained` or user input also transition to `Visibility::Idle` after a 5-second grace period so panes in background Rex sessions that never receive `FocusLost` hibernate automatically.
 
 - Alternative: keep `Terminal` and `BufWriter` allocated across idle periods and drop only `histories`.
   Rejected because the permanent 256 KiB `BufWriter` and two 272 KiB `ratatui` cell buffers alone account for ~800 KiB of dirty heap per stand-in.
@@ -61,7 +62,7 @@ Update `testdata/daemon/` fixtures and unit tests per `AGENTS.md` rule 6.
 
 Refactor [src/daemon/server.rs][server] to:
 
-1. Multiplex all accepted client `UnixStream` sockets (non-blocking reads, bounded per-client outbound queues, writable interest only while queued bytes remain) on a single `poll` thread using `rustix::event::poll` (version `1.1.6`, already in [Cargo.toml][cargo]) woken via a self-pipe when background workers enqueue replies.
+1. Multiplex all accepted client `UnixStream` sockets (non-blocking reads, bounded per-client outbound queues, writable interest only while queued bytes remain) on a single `poll` thread using `rustix::event::poll` (version `1.1.6` is already in [Cargo.toml][cargo]; enable its `event` feature alongside `process`) woken via a non-blocking socket pair when background workers enqueue replies.
 2. Run a fixed shared worker set (facts worker, pager worker, search worker) instead of spawning 3 worker threads per connected client, dropping daemon thread count from `5 * N + 4` to a constant ~7 threads regardless of pane count.
 3. Scope broadcasts by `Role`: a `StandIn { block }` client receives only its own `Pane` (1 element, only when changed, deferred while `Visibility::Idle`); a `Full` client receives the complete pane list.
 4. Pause `watch_closed()` on a `Condvar` whenever zero `Full` clients are connected, waking immediately when a `Full` window connects.
