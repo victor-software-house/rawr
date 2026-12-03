@@ -246,13 +246,13 @@ impl Said {
         match &self.role {
             EntryRole::Tool { name }
             | EntryRole::Message { from: name }
-            | EntryRole::Idle { from: name, .. }
+            | EntryRole::Idle { from: name, how: _ }
             | EntryRole::Relayed { from: name } => Cow::Owned(format!("{name} {}", self.text)),
             EntryRole::Prompt
             | EntryRole::Command
             | EntryRole::Shell
             | EntryRole::Memory
-            | EntryRole::Ended { .. }
+            | EntryRole::Ended { status: _ }
             | EntryRole::Interrupted
             | EntryRole::Reply => Cow::Borrowed(&self.text),
         }
@@ -744,10 +744,9 @@ fn complete_line_start(file: &mut fs::File, byte: u64, len: u64) -> Option<u64> 
     // that is longer than the most read back too, the entries before it are
     // the nearest, so the place is where the last whole line ends.
     match start.checked_sub(1) {
-        Some(before) => match line_start(file, before).ok()? {
-            Some(found) => Some(found),
-            None => last_line_end(file, len),
-        },
+        Some(before) => line_start(file, before)
+            .ok()?
+            .or_else(|| last_line_end(file, len)),
         None => Some(0),
     }
 }
@@ -1347,10 +1346,8 @@ fn said_as(text: &str) -> Option<Shown> {
     if body.starts_with(r#"<channel source=""#) {
         let source = attribute(body, "source").unwrap_or_default();
         let server = source.rsplit(':').next().unwrap_or(source);
-        let from = match attribute(body, "user") {
-            Some(user) => format!("{server} · {user}"),
-            None => server.to_owned(),
-        };
+        let from = attribute(body, "user")
+            .map_or_else(|| server.to_owned(), |user| format!("{server} · {user}"));
         let what = element(body, "channel").unwrap_or_default();
         return Some((EntryRole::Relayed { from }, what.to_owned(), None));
     }

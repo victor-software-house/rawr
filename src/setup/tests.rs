@@ -118,7 +118,7 @@ fn a_private_file_stays_private_and_leaves_no_copy() {
 #[test]
 fn a_hooks_value_claude_code_does_not_use_is_refused() {
     let path = fixture("shape", Some(r#"{"hooks": []}"#));
-    assert!(claude(&path, Mode::Write).is_err());
+    let _ = claude(&path, Mode::Write).expect_err("non-object hooks value is refused");
     assert_eq!(fs::read_to_string(&path).unwrap(), r#"{"hooks": []}"#);
     fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }

@@ -23,13 +23,14 @@ use ratatui::{Frame, Terminal};
 use crate::app::facts::{EntryId, EntryRole, Facts, List, Outcome, Pr, Said};
 use crate::app::feed::Pane;
 use crate::app::history::{Gaps, History, NEAR, Reach, Shape};
-use crate::app::layouts::{Laid, Layouts};
+use crate::app::layouts::{Folding, Laid, Layouts};
+use crate::app::markup;
 use crate::app::scrollbar::{self, Geometry, Track};
 use crate::app::state::{
     self, Anchor, App, Arrangement, Button, Drag, FULL, Focus, Grip, Link, RAIL, Scroll, Seek, Tab,
     Target, Under,
 };
-use crate::app::{markup, theme};
+use crate::app::theme::{self, RowTone};
 use crate::catalog;
 use crate::session::Agent;
 use crate::status::Status;
@@ -78,6 +79,55 @@ pub(crate) struct Hits {
     pub(crate) seek: Option<Seek>,
 }
 
+/// Whether a clipped draw region replaces earlier hit targets under it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum HitLayer {
+    Inline,
+    Overlay,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SessionPresence {
+    Live,
+    Stopped,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Completeness {
+    Complete,
+    Partial,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TailLine {
+    Present,
+    Absent,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Filtering {
+    Filtered,
+    Unfiltered,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Hover {
+    Hovered,
+    Plain,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ScratchFiles {
+    Show,
+    Hide,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum HelpMode {
+    Full,
+    StandIn,
+}
+
 impl Hits {
     pub(crate) fn target(&self, column: u16, row: u16) -> Option<Target> {
         let at = Position::new(column, row);
@@ -113,9 +163,9 @@ impl Hits {
     }
 
     /// Records what `draw` lays out for a part of the screen, and keeps only
-    /// what lies in the rectangle `draw` returns. With `over`, what was
-    /// recorded before and lies under that rectangle goes.
-    fn within(&mut self, over: bool, draw: impl FnOnce(&mut Self) -> Rect) {
+    /// what lies in the rectangle `draw` returns. With [`HitLayer::Overlay`],
+    /// what was recorded before and lies under that rectangle goes.
+    fn within(&mut self, layer: HitLayer, draw: impl FnOnce(&mut Self) -> Rect) {
         let mut targets = mem::take(&mut self.targets);
         let mut lists = mem::take(&mut self.lists);
         let mut rails = mem::take(&mut self.rails);
@@ -125,7 +175,7 @@ impl Hits {
         clip(&mut self.lists, visible);
         clip(&mut self.rails, visible);
         self.bars.retain(|track| track.area.intersects(visible));
-        if over {
+        if layer == HitLayer::Overlay {
             targets.retain(|(area, _)| !area.intersects(visible));
         }
         self.targets.append(&mut targets);
@@ -194,7 +244,14 @@ fn draw_with(frame: &mut Frame<'_>, app: &App, layouts: &mut Layouts, shown: Sho
         hits.peek = None;
         hits.bars.clear();
         hits.cursor = None;
-        help(frame, app.is_stand_in());
+        help(
+            frame,
+            if app.is_stand_in() {
+                HelpMode::StandIn
+            } else {
+                HelpMode::Full
+            },
+        );
     }
     if let Some(cursor) = hits.cursor {
         frame.set_cursor_position(cursor);
@@ -488,7 +545,12 @@ fn rail_view(
             .into_iter()
             .filter_map(|index| {
                 let (agent, live) = app.selected()?.sessions.get(index)?;
-                let (glyph, style) = session_glyph(app, agent, *live);
+                let presence = if *live {
+                    SessionPresence::Live
+                } else {
+                    SessionPresence::Stopped
+                };
+                let (glyph, style) = session_glyph(app, agent, presence);
                 Some((
                     Target::Session(index),
                     index == app.session,
@@ -537,7 +599,11 @@ fn rail_view(
                 Span::raw(" "),
                 glyph,
             ]))
-            .style(theme::row(false, hovered)),
+            .style(theme::row(if hovered {
+                RowTone::Hovered
+            } else {
+                RowTone::Plain
+            })),
             cell,
         );
         hits.add(cell, target);
@@ -1004,14 +1070,20 @@ fn pane_row(frame: &mut Frame<'_>, app: &App, index: usize, cell: Rect) {
         ]));
     }
     frame.render_widget(
-        Paragraph::new(lines).style(theme::row(selected && focused, hovered)),
+        Paragraph::new(lines).style(theme::row(if selected && focused {
+            RowTone::Selected
+        } else if hovered {
+            RowTone::Hovered
+        } else {
+            RowTone::Plain
+        })),
         cell,
     );
 }
 
 /// A session's glyph: its pane's status when a pane runs it, else whether
 /// a running Claude has it open.
-fn session_glyph(app: &App, agent: &Agent, live: bool) -> (&'static str, Style) {
+fn session_glyph(app: &App, agent: &Agent, presence: SessionPresence) -> (&'static str, Style) {
     match app.running(&agent.session_id) {
         Some(index) => {
             let status = app
@@ -1020,7 +1092,7 @@ fn session_glyph(app: &App, agent: &Agent, live: bool) -> (&'static str, Style) 
                 .map_or(Status::Idle, |pane| pane.status);
             (theme::glyph(status, app.frame), theme::status(status))
         }
-        None if live => ("●", Style::new().fg(theme::WORKING)),
+        None if presence == SessionPresence::Live => ("●", Style::new().fg(theme::WORKING)),
         None => ("○", theme::dim()),
     }
 }
@@ -1241,7 +1313,7 @@ fn folding(
     // Between, the whole header is drawn and cut at the rows the fold has
     // reached, so its rows slide with its bottom edge.
     let mut rows = None;
-    hits.within(false, |hits| {
+    hits.within(HitLayer::Inline, |hits| {
         let mut tabs_at = None;
         let cells = scratch(area.right(), area.bottom(), |screen| {
             tabs_at = head(screen, app, area, pane, Some(shown), hits);
@@ -1275,7 +1347,7 @@ fn peek(
         height: (app.header_rows() + 2 + SLACK).min(area.height),
         ..area
     });
-    hits.within(true, |hits| {
+    hits.within(HitLayer::Overlay, |hits| {
         let mut rows = 0;
         let cells = scratch(area.right(), area.bottom(), |screen| {
             if let Some(y) = head(screen, app, area, pane, Some((agent, history)), hits) {
@@ -1497,7 +1569,12 @@ fn session_list(frame: &mut Frame<'_>, app: &App, area: Rect, pane: &Pane, hits:
         let cell = row_at(rows, rows.y + u16::try_from(offset).unwrap_or(0));
         let selected = *index == app.session;
         let hovered = app.hover == Some(Target::Session(*index));
-        let (glyph, style) = session_glyph(app, agent, *live);
+        let presence = if *live {
+            SessionPresence::Live
+        } else {
+            SessionPresence::Stopped
+        };
+        let (glyph, style) = session_glyph(app, agent, presence);
         let age = short_age(agent.idle);
         let room = usize::from(cell.width).saturating_sub(4 + age.chars().count() + 2);
         let title = truncate(&agent.title, room);
@@ -1522,7 +1599,13 @@ fn session_list(frame: &mut Frame<'_>, app: &App, area: Rect, pane: &Pane, hits:
                 Span::raw(" ".repeat(gap)),
                 Span::styled(format!(" {age} "), theme::dim()),
             ]))
-            .style(theme::row(selected && focused, hovered)),
+            .style(theme::row(if selected && focused {
+                RowTone::Selected
+            } else if hovered {
+                RowTone::Hovered
+            } else {
+                RowTone::Plain
+            })),
             cell,
         );
         hits.add(cell, Target::Session(*index));
@@ -1545,7 +1628,11 @@ fn session_list(frame: &mut Frame<'_>, app: &App, area: Rect, pane: &Pane, hits:
                     theme::dim()
                 },
             ))
-            .style(theme::row(false, hovered)),
+            .style(theme::row(if hovered {
+                RowTone::Hovered
+            } else {
+                RowTone::Plain
+            })),
             cell,
         );
         hits.add(cell, Target::Scratch);
@@ -1556,8 +1643,11 @@ fn session_list(frame: &mut Frame<'_>, app: &App, area: Rect, pane: &Pane, hits:
 
 /// How many entries a list has: in the whole transcript, or in the part read
 /// so far with a `+` while the rest is still being read.
-fn counted(total: usize, partial: bool) -> String {
-    let plus = if partial { "+" } else { "" };
+fn counted(total: usize, completeness: Completeness) -> String {
+    let plus = match completeness {
+        Completeness::Partial => "+",
+        Completeness::Complete => "",
+    };
     format!("{total}{plus}")
 }
 
@@ -1566,16 +1656,23 @@ fn tabs(frame: &mut Frame<'_>, app: &App, area: Rect, history: Option<&History>,
     let counts = history.map(History::counts);
     let mut x = area.x;
     for tab in Tab::ALL {
-        let count = counts.map(|(counts, partial)| match tab {
-            Tab::Overview => None,
-            Tab::Prompts => Some(counted(counts.log, partial)),
-            Tab::Activity => Some(counted(counts.activity, partial)),
-            Tab::Files => Some(counts.files.to_string()),
+        let count = counts.map(|(counts, partial)| {
+            let completeness = if partial {
+                Completeness::Partial
+            } else {
+                Completeness::Complete
+            };
+            match tab {
+                Tab::Overview => None,
+                Tab::Prompts => Some(counted(counts.log, completeness)),
+                Tab::Activity => Some(counted(counts.activity, completeness)),
+                Tab::Files => Some(counts.files.to_string()),
+            }
         });
-        let text = match count.flatten() {
-            Some(count) => format!(" {} {count} ", tab.name()),
-            None => format!(" {} ", tab.name()),
-        };
+        let text = count.flatten().map_or_else(
+            || format!(" {} ", tab.name()),
+            |count| format!(" {} {count} ", tab.name()),
+        );
         let width = u16::try_from(text.chars().count())
             .unwrap_or(0)
             .min(area.right().saturating_sub(x));
@@ -1869,7 +1966,7 @@ fn stand(
     app: &App,
     placed: &[Placed],
     height: u16,
-    tail: bool,
+    tail: TailLine,
     seek: Option<(usize, usize)>,
 ) -> Stand {
     let scroll = app.scroll_of(Focus::Session);
@@ -1905,7 +2002,7 @@ fn stand(
     let end = in_run
         .next_back()
         .map_or(lo, |entry| entry.start + entry.height);
-    let tail = tail && placed.last().is_some_and(|last| last.run == current);
+    let tail = tail == TailLine::Present && placed.last().is_some_and(|last| last.run == current);
     let hi = end.max(lo) + usize::from(tail);
     let top = usize::try_from(wanted.max(0))
         .unwrap_or(0)
@@ -1937,9 +2034,19 @@ fn said(
     let filter = app.filter(Focus::Session);
     let (placed, total) = place(app, layouts, open, (items, shape.gaps), width);
     let filtered = !filter.is_empty();
+    let filtering = if filtered {
+        Filtering::Filtered
+    } else {
+        Filtering::Unfiltered
+    };
+    let tail_line = if unsearched {
+        TailLine::Present
+    } else {
+        TailLine::Absent
+    };
     let asked = app.scroll_of(Focus::Session).seek;
-    let seek = asked.and_then(|at| seek_line(&placed, shape, filtered, (at, total)));
-    let Stand { top, lo, hi, tail } = stand(app, &placed, height, unsearched, seek);
+    let seek = asked.and_then(|at| seek_line(&placed, shape, filtering, (at, total)));
+    let Stand { top, lo, hi, tail } = stand(app, &placed, height, tail_line, seek);
     let anchor = if top == 0 {
         None
     } else {
@@ -1961,12 +2068,21 @@ fn said(
         .collect();
     for entry in &shown {
         let item = &items[entry.index];
-        let laid = layouts.get(entry.id, entry.open, || lay_out(item, entry.open, width));
-        let hovered = app.hover == Some(Target::Entry(entry.id));
+        let folding = if entry.open {
+            Folding::Open
+        } else {
+            Folding::Folded
+        };
+        let laid = layouts.get(entry.id, folding, || lay_out(item, folding, width));
+        let hover = if app.hover == Some(Target::Entry(entry.id)) {
+            Hover::Hovered
+        } else {
+            Hover::Plain
+        };
         let from = top.saturating_sub(entry.start);
         let to = (bottom - entry.start).min(entry.height);
         for row in from..to {
-            lines.push(entry_row(item, laid, row, entry.open, hovered));
+            lines.push(entry_row(item, laid, row, folding, hover));
             if laid.folds {
                 rows.push((entry.start + row, None, Target::Entry(entry.id)));
             }
@@ -2076,8 +2192,9 @@ fn place(
             continue;
         }
         let open = open.is_some_and(|open| open.contains(&item.id));
+        let folding = if open { Folding::Open } else { Folding::Folded };
         let height = layouts
-            .get(item.id, open, || lay_out(item, open, width))
+            .get(item.id, folding, || lay_out(item, folding, width))
             .lines
             .len();
         placed.push(Placed {
@@ -2100,21 +2217,20 @@ fn place(
 fn seek_line(
     placed: &[Placed],
     shape: Shape<'_>,
-    filtered: bool,
+    filtering: Filtering,
     (at, total): (usize, usize),
 ) -> Option<(usize, usize)> {
     placed.chunk_by(|a, b| a.run == b.run).find_map(|run| {
         let (first, last) = (run.first()?, run.last()?);
         let lines = last.start + last.height - first.start;
         // The gaps above the run's newest entry move it down the bar.
-        let above: usize = if filtered {
-            0
-        } else {
-            shape
+        let above: usize = match filtering {
+            Filtering::Filtered => 0,
+            Filtering::Unfiltered => shape
                 .gaps
                 .range(first.id..)
                 .map(|(_, missing)| *missing)
-                .sum()
+                .sum(),
         };
         let from = first.start + tall(above, total, placed.len());
         (from..from + lines)
@@ -2201,7 +2317,15 @@ fn bar(
 /// the age and the fold marker before the first row, and before the rest a bar
 /// when the pointer is on the entry. The marker is `▸` before a folded entry
 /// that has more to show, and `▾` before an open one under the pointer.
-fn entry_row(item: &Said, laid: &Laid, row: usize, open: bool, hovered: bool) -> Line<'static> {
+fn entry_row(
+    item: &Said,
+    laid: &Laid,
+    row: usize,
+    folding: Folding,
+    hover: Hover,
+) -> Line<'static> {
+    let open = folding == Folding::Open;
+    let hovered = hover == Hover::Hovered;
     let mut spans = if row == 0 {
         let age = item.at.as_deref().map_or_default(when);
         let marker = match (laid.folds, open, hovered) {
@@ -2242,7 +2366,8 @@ fn entry_row(item: &Said, laid: &Laid, row: usize, open: bool, hovered: bool) ->
     clippy::too_many_lines,
     reason = "lays out one entry of a prompts or activity tab in one pass"
 )]
-fn lay_out(item: &Said, open: bool, width: usize) -> Laid {
+fn lay_out(item: &Said, folding: Folding, width: usize) -> Laid {
+    let open = folding == Folding::Open;
     let (mut lead, close, style) = marks(&item.role);
     // A call whose tool reported an error shows its name in red.
     if item.result.as_ref().is_some_and(|outcome| outcome.error)
@@ -2253,7 +2378,7 @@ fn lay_out(item: &Said, open: bool, width: usize) -> Laid {
     let lead_width = lead.iter().map(Span::width).sum::<usize>();
     // Open, a message's text starts under its mark rather than after
     // its sender, so it keeps the width of the tab.
-    let hang = open && lead_width > 6 && !matches!(item.role, EntryRole::Tool { .. });
+    let hang = open && lead_width > 6 && !matches!(item.role, EntryRole::Tool { name: _ });
     let indent = if hang { AGE + 2 } else { AGE + lead_width };
     let room = width.saturating_sub(indent + close.chars().count()).max(8);
     let mut body = if hang {
@@ -2273,11 +2398,11 @@ fn lay_out(item: &Said, open: bool, width: usize) -> Laid {
     };
     let most = match item.role {
         EntryRole::Prompt | EntryRole::Reply => 3,
-        EntryRole::Ended { .. } => 2,
-        EntryRole::Message { .. }
-        | EntryRole::Idle { .. }
-        | EntryRole::Relayed { .. }
-        | EntryRole::Tool { .. }
+        EntryRole::Ended { status: _ } => 2,
+        EntryRole::Message { from: _ }
+        | EntryRole::Idle { from: _, how: _ }
+        | EntryRole::Relayed { from: _ }
+        | EntryRole::Tool { name: _ }
         | EntryRole::Command
         | EntryRole::Shell
         | EntryRole::Memory
@@ -2404,10 +2529,10 @@ fn body_lines(item: &Said, style: Style, room: usize) -> Vec<Line<'static>> {
         EntryRole::Shell => code(&item.text),
         EntryRole::Prompt
         | EntryRole::Reply
-        | EntryRole::Message { .. }
-        | EntryRole::Idle { .. }
-        | EntryRole::Relayed { .. }
-        | EntryRole::Ended { .. } => {
+        | EntryRole::Message { from: _ }
+        | EntryRole::Idle { from: _, how: _ }
+        | EntryRole::Relayed { from: _ }
+        | EntryRole::Ended { status: _ } => {
             let lines = markup::markdown(&item.text, room);
             if style == Style::new() {
                 lines
@@ -2418,7 +2543,7 @@ fn body_lines(item: &Said, style: Style, room: usize) -> Vec<Line<'static>> {
                     .collect()
             }
         }
-        EntryRole::Tool { .. }
+        EntryRole::Tool { name: _ }
         | EntryRole::Command
         | EntryRole::Memory
         | EntryRole::Interrupted => plain(&item.text),
@@ -2523,7 +2648,12 @@ fn files(
         .collect();
     // Files in temporary folders, such as a session's scratch logs, stay
     // out unless asked for, as scratch sessions do.
-    let kept = |list| scratch_split(list, filter, app.show_scratch_files);
+    let scratch_files = if app.show_scratch_files {
+        ScratchFiles::Show
+    } else {
+        ScratchFiles::Hide
+    };
+    let kept = |list| scratch_split(list, filter, scratch_files);
     let (changed_list, changed_scratch) = kept(facts.files.iter().enumerate().collect());
     let (read_list, read_scratch) = kept(read);
     let scratch = changed_scratch + read_scratch;
@@ -2693,7 +2823,7 @@ fn files(
 fn scratch_split<'files>(
     list: Listed<'files>,
     filter: &str,
-    scratch: bool,
+    scratch: ScratchFiles,
 ) -> (Listed<'files>, usize) {
     let list: Vec<_> = list
         .into_iter()
@@ -2705,7 +2835,7 @@ fn scratch_split<'files>(
         .count();
     let list = list
         .into_iter()
-        .filter(|(_, (path, _))| scratch || !state::in_temp(path))
+        .filter(|(_, (path, _))| scratch == ScratchFiles::Show || !state::in_temp(path))
         .collect();
     (list, temporary)
 }
@@ -2761,10 +2891,10 @@ fn short_folder(folder: &str, cwd: &str, room: usize) -> String {
         let Some(part) = parts.get_mut(index) else {
             break;
         };
-        let short: String = match part.strip_prefix('.') {
-            Some(rest) => format!(".{}", rest.chars().next().map_or_default(String::from)),
-            None => part.chars().next().map_or_default(String::from),
-        };
+        let short: String = part.strip_prefix('.').map_or_else(
+            || part.chars().next().map_or_default(String::from),
+            |rest| format!(".{}", rest.chars().next().map_or_default(String::from)),
+        );
         *part = short;
     }
     let mut shown = parts.join("/");
@@ -2929,16 +3059,18 @@ fn search_box(frame: &mut Frame<'_>, app: &App, area: Rect, hits: &mut Hits) {
         .border_style(border)
         // The bottom border carries what a footer would: a notice, else
         // where the keys are, so no row goes to either.
-        .title_bottom(match &app.notice {
-            Some(notice) => Line::styled(
-                format!(
-                    " ▲ {} ",
-                    truncate(notice, usize::from(area.width).saturating_sub(8))
-                ),
-                Style::new().fg(theme::WARNING),
-            ),
-            None => Line::styled(" ? keys · ctrl+l layout ", theme::dim()).right_aligned(),
-        });
+        .title_bottom(app.notice.as_ref().map_or_else(
+            || Line::styled(" ? keys · ctrl+l layout ", theme::dim()).right_aligned(),
+            |notice| {
+                Line::styled(
+                    format!(
+                        " ▲ {} ",
+                        truncate(notice, usize::from(area.width).saturating_sub(8))
+                    ),
+                    Style::new().fg(theme::WARNING),
+                )
+            },
+        ));
     if !title.is_empty() {
         block = block.title(Line::styled(title, theme::dim()));
     }
@@ -2953,24 +3085,25 @@ fn search_box(frame: &mut Frame<'_>, app: &App, area: Rect, hits: &mut Hits) {
     hits.add(area, Target::Search);
 }
 
-fn help(frame: &mut Frame<'_>, stand_in: bool) {
-    let keys: &[(&str, &str)] = if stand_in {
-        // The keys of the panes column and the search do nothing here.
-        &[
-            ("tab", "the pane's sessions, the session"),
-            ("← → h l", "the session's tabs"),
-            ("↑ ↓ j k", "move the selection, or scroll the session"),
-            ("enter", "open the session; resume it"),
-            ("r", "resume the session here"),
-            ("[  ]", "the session's tabs"),
-            ("/", "filter what has focus; esc clears it"),
-            ("ctrl+l", "rails or one view at a time"),
-            ("click", "select or focus; click again to act"),
-            ("wheel", "scroll the list under the pointer"),
-            ("esc q", "quit"),
-        ]
-    } else {
-        &[
+fn help(frame: &mut Frame<'_>, mode: HelpMode) {
+    let keys: &[(&str, &str)] = match mode {
+        HelpMode::StandIn => {
+            // The keys of the panes column and the search do nothing here.
+            &[
+                ("tab", "the pane's sessions, the session"),
+                ("← → h l", "the session's tabs"),
+                ("↑ ↓ j k", "move the selection, or scroll the session"),
+                ("enter", "open the session; resume it"),
+                ("r", "resume the session here"),
+                ("[  ]", "the session's tabs"),
+                ("/", "filter what has focus; esc clears it"),
+                ("ctrl+l", "rails or one view at a time"),
+                ("click", "select or focus; click again to act"),
+                ("wheel", "scroll the list under the pointer"),
+                ("esc q", "quit"),
+            ]
+        }
+        HelpMode::Full => &[
             ("1 2", "the panes, or the pane and its session"),
             ("tab", "panes, the pane's sessions, the session"),
             ("← → h l", "the session's tabs; past the first, the panes"),
@@ -2985,7 +3118,7 @@ fn help(frame: &mut Frame<'_>, stand_in: bool) {
             ("click", "select or focus; click again to act"),
             ("wheel", "scroll the list under the pointer"),
             ("esc q", "back to the panes; quit from there"),
-        ]
+        ],
     };
     let lines: Vec<Line<'static>> = keys
         .iter()
@@ -3287,7 +3420,13 @@ fn session_rows(
             ),
         ]));
         frame.render_widget(
-            Paragraph::new(lines).style(theme::row(selected && focused, hovered)),
+            Paragraph::new(lines).style(theme::row(if selected && focused {
+                RowTone::Selected
+            } else if hovered {
+                RowTone::Hovered
+            } else {
+                RowTone::Plain
+            })),
             cell,
         );
         hits.add(cell, target(row.index));

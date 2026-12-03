@@ -3,7 +3,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use super::{Ask, Gaps, HELD, History, LEAD_MIN, Lead, PAGE, Reach, keep_only};
+use super::{Ask, Gaps, HELD, History, LEAD_MIN, Lead, PAGE, PageTail, Reach, keep_only};
 use crate::app::facts::{EntryId, EntryRole, Facts, List, Said, Way};
 
 /// The tool call number `place` of a transcript.
@@ -39,17 +39,24 @@ fn facts_of(all: &[Said], window: Range<usize>) -> Facts {
 }
 
 /// What the daemon answers: the entries of `all` the ask names.
-fn answer(all: &[Said], ask: Ask) -> (Vec<Said>, bool) {
+fn answer(all: &[Said], ask: Ask) -> (Vec<Said>, PageTail) {
+    let tail = |has_more| {
+        if has_more {
+            PageTail::More
+        } else {
+            PageTail::End
+        }
+    };
     match ask.way {
         Way::Older => {
             let end = all.partition_point(|said| said.id < ask.at);
             let from = end.saturating_sub(ask.count);
-            (all[from..end].to_vec(), from > 0)
+            (all[from..end].to_vec(), tail(from > 0))
         }
         Way::Newer => {
             let from = all.partition_point(|said| said.id <= ask.at);
             let to = (from + ask.count).min(all.len());
-            (all[from..to].to_vec(), to < all.len())
+            (all[from..to].to_vec(), tail(to < all.len()))
         }
     }
 }
@@ -491,7 +498,10 @@ fn a_page_nobody_asked_for_is_ignored() {
         at: all[100].id,
         count: PAGE,
     };
-    assert_eq!(history.land(ask, all[..100].to_vec(), true), Vec::new());
+    assert_eq!(
+        history.land(ask, all[..100].to_vec(), PageTail::More),
+        Vec::new()
+    );
     assert_eq!(held(&history), 300);
 }
 
@@ -567,7 +577,7 @@ fn a_rewrite_makes_the_counts_of_the_whole_read_stale() {
 #[test]
 fn a_page_far_from_the_held_entries_has_a_gap_on_each_side() {
     let (all, mut history) = long_history();
-    history.land_around(List::Activity, all[100..200].to_vec(), true);
+    history.land_around(List::Activity, all[100..200].to_vec(), PageTail::More);
     assert_eq!(held(&history), 400);
     let shape = history.shape(List::Activity);
     // The page's newest entry has the gap above it, and the entries older
@@ -582,7 +592,7 @@ fn a_page_far_from_the_held_entries_has_a_gap_on_each_side() {
 #[test]
 fn a_page_that_reaches_the_first_entry_leaves_none_older() {
     let (all, mut history) = long_history();
-    history.land_around(List::Activity, all[..100].to_vec(), false);
+    history.land_around(List::Activity, all[..100].to_vec(), PageTail::End);
     let shape = history.shape(List::Activity);
     assert_eq!(shape.older, 0);
     assert_eq!(shape.gaps.get(&all[99].id), Some(&5400));
@@ -592,13 +602,13 @@ fn a_page_that_reaches_the_first_entry_leaves_none_older() {
 #[test]
 fn a_page_that_overlaps_the_held_edge_leaves_no_gap_there() {
     let (all, mut history) = long_history();
-    history.land_around(List::Activity, all[5450..5550].to_vec(), true);
+    history.land_around(List::Activity, all[5450..5550].to_vec(), PageTail::More);
     assert_eq!(held(&history), 350);
     let shape = history.shape(List::Activity);
     assert!(shape.gaps.is_empty(), "{:?}", shape.gaps);
     assert_eq!(shape.older, 5450);
     // The same page again changes nothing.
-    history.land_around(List::Activity, all[5450..5550].to_vec(), true);
+    history.land_around(List::Activity, all[5450..5550].to_vec(), PageTail::More);
     assert_eq!(held(&history), 350);
     assert!(history.shape(List::Activity).gaps.is_empty());
 }
@@ -606,8 +616,8 @@ fn a_page_that_overlaps_the_held_edge_leaves_no_gap_there() {
 #[test]
 fn a_page_inside_a_gap_splits_it_and_the_counts_stay_whole() {
     let (all, mut history) = long_history();
-    history.land_around(List::Activity, all[100..200].to_vec(), true);
-    history.land_around(List::Activity, all[3000..3100].to_vec(), true);
+    history.land_around(List::Activity, all[100..200].to_vec(), PageTail::More);
+    history.land_around(List::Activity, all[3000..3100].to_vec(), PageTail::More);
     assert_eq!(held(&history), 500);
     let shape = history.shape(List::Activity);
     let keys: Vec<EntryId> = shape.gaps.keys().copied().collect();
@@ -621,9 +631,9 @@ fn a_page_inside_a_gap_splits_it_and_the_counts_stay_whole() {
 #[test]
 fn a_page_across_a_gap_edge_moves_the_gap_to_its_far_end() {
     let (all, mut history) = long_history();
-    history.land_around(List::Activity, all[..100].to_vec(), false);
+    history.land_around(List::Activity, all[..100].to_vec(), PageTail::End);
     // 10 held entries and 10 fresh ones above them.
-    history.land_around(List::Activity, all[90..110].to_vec(), true);
+    history.land_around(List::Activity, all[90..110].to_vec(), PageTail::More);
     let shape = history.shape(List::Activity);
     assert_eq!(shape.gaps.get(&all[109].id), Some(&5390));
     assert_eq!(shape.gaps.get(&all[99].id), None);
@@ -633,11 +643,11 @@ fn a_page_across_a_gap_edge_moves_the_gap_to_its_far_end() {
 #[test]
 fn a_page_counts_how_many_of_its_entries_were_not_held() {
     let (all, mut history) = long_history();
-    let (_, fresh) = history.land_around(List::Activity, all[5450..5550].to_vec(), true);
+    let (_, fresh) = history.land_around(List::Activity, all[5450..5550].to_vec(), PageTail::More);
     assert_eq!(fresh, 50);
-    let (_, fresh) = history.land_around(List::Activity, all[5450..5550].to_vec(), true);
+    let (_, fresh) = history.land_around(List::Activity, all[5450..5550].to_vec(), PageTail::More);
     assert_eq!(fresh, 0);
-    let (_, fresh) = history.land_around(List::Activity, all[100..200].to_vec(), true);
+    let (_, fresh) = history.land_around(List::Activity, all[100..200].to_vec(), PageTail::More);
     assert_eq!(fresh, 100);
 }
 

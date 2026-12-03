@@ -94,12 +94,27 @@ fn visibility_and_stand_in_role_round_trip() {
 fn a_message_from_before_the_protocol_reads_as_protocol_0() {
     let hello: ToDaemon = serde_json::from_str(HELLO_BEFORE).expect("a hello");
     assert!(
-        matches!(hello, ToDaemon::Hello { protocol: 0, .. }),
+        matches!(
+            hello,
+            ToDaemon::Hello {
+                build: _,
+                protocol: 0,
+                view: _,
+                here: _,
+                role: _,
+            }
+        ),
         "{hello:?}"
     );
     let refused: FromDaemon = serde_json::from_str(REFUSED_BEFORE).expect("a refusal");
     assert!(
-        matches!(refused, FromDaemon::Refused { protocol: 0, .. }),
+        matches!(
+            refused,
+            FromDaemon::Refused {
+                build: _,
+                protocol: 0,
+            }
+        ),
         "{refused:?}"
     );
 }

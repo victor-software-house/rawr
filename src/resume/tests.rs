@@ -126,8 +126,10 @@ fn a_live_session_is_refused_and_names_its_block() {
         error.to_string(),
         format!("session {SESSION} already runs, in block {BLOCK}; rawr started nothing")
     );
-    assert!(refuse_live(&session(), &live, None).is_err());
-    assert!(refuse_live(&session(), &HashSet::new(), Some(&block(BLOCK))).is_ok());
+    let _ =
+        refuse_live(&session(), &live, None).expect_err("live session without block is refused");
+    refuse_live(&session(), &HashSet::new(), Some(&block(BLOCK)))
+        .expect("non-live session is accepted");
 }
 
 #[test]

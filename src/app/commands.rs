@@ -22,7 +22,10 @@ use super::state::Action;
 pub(crate) const fn command(action: &Action) -> Option<&'static str> {
     match action {
         Action::Resume(_) => Some("resume"),
-        Action::GoTo { .. } => Some("go"),
+        Action::GoTo {
+            session_id: _,
+            block_id: _,
+        } => Some("go"),
         Action::Search => Some("search"),
         Action::OpenFile(_) => Some("show"),
         Action::None | Action::Quit | Action::FilterFolder(_) | Action::Wheel(..) => None,

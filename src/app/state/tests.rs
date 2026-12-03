@@ -249,7 +249,7 @@ fn the_header_folds_over_a_fixed_span_whatever_its_height_or_the_width() {
         let mut app = App::new(None);
         app.cols = cols;
         app.note_header(Some(rows));
-        app.fold_to(true);
+        app.fold_to(HeaderFold::Folded);
         app.now += FOLD / 2;
         let mid = app.folded();
         assert!(mid > 0.0 && mid < 1.0, "{mid}");
@@ -465,7 +465,13 @@ fn no_key_takes_a_stand_in_to_the_panes_or_the_search() {
         for press in keys {
             let action = app.on_key(press);
             assert!(
-                !matches!(action, Action::GoTo { .. } | Action::Search),
+                !matches!(
+                    action,
+                    Action::GoTo {
+                        session_id: _,
+                        block_id: _,
+                    } | Action::Search
+                ),
                 "{press:?} asked for {action:?}"
             );
             assert!(

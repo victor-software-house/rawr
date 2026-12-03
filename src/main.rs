@@ -318,14 +318,18 @@ impl Present for Outcome {
             Self::ResumedAll { panes } => u8::from(panes.iter().any(resume::all::Row::failed)),
             Self::Recorded
             | Self::Closed
-            | Self::Status { .. }
-            | Self::Sessions { .. }
+            | Self::Status { panes: _ }
+            | Self::Sessions { sessions: _ }
             | Self::Resumed(_)
             | Self::Go(_)
-            | Self::Search { .. }
+            | Self::Search { matches: _ }
             | Self::Show(_)
-            | Self::Setup { .. }
-            | Self::RexSetup { .. }
+            | Self::Setup { change: _, path: _ }
+            | Self::RexSetup {
+                change: _,
+                module: _,
+                init: _,
+            }
             | Self::Completion(_) => 0,
             Self::Nothing => 1,
         }
@@ -344,7 +348,7 @@ fn main() -> ExitCode {
             Some(Command::Go(ref args)) => args.output.view(ColorMode::Auto),
             Some(Command::Search(ref args)) => args.output.view(ColorMode::Auto),
             Some(Command::Show(ref args)) => args.output.view(ColorMode::Auto),
-            None | Some(Command::Record | Command::Daemon | Command::Setup { .. }) => {
+            None | Some(Command::Record | Command::Daemon | Command::Setup { target: _ }) => {
                 View::new(&format::PRETTY, ColorMode::Auto)
             }
         })
@@ -371,10 +375,7 @@ fn main() -> ExitCode {
 
 /// The pane this process runs in, from Rex's `REX_BLOCK`.
 fn current_block() -> Result<Option<BlockId>> {
-    match env::var("REX_BLOCK") {
-        Ok(raw) => BlockId::try_new(&raw).map(Some),
-        Err(_) => Ok(None),
-    }
+    env::var("REX_BLOCK").map_or_else(|_| Ok(None), |raw| BlockId::try_new(&raw).map(Some))
 }
 
 /// Adds the hook's session to this pane's index, drops the entries whose

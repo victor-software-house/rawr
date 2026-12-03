@@ -105,11 +105,11 @@ fn a_press_lands_on_the_thumb_with_its_grab_row_or_on_the_track() {
 fn the_bar_holds_then_fades_in_four_steps_then_goes() {
     let t0 = Instant::now();
     let mut fade = Fade::default();
-    assert_eq!(fade.shade(t0, false), Shade::Hidden);
+    assert_eq!(fade.shade(t0, Highlight::Unlit), Shade::Hidden);
     fade.touch(t0);
     let shades: Vec<Shade> = [0, 799, 800, 849, 850, 899, 900, 949, 950, 999, 1000, 5000]
         .into_iter()
-        .map(|at| fade.shade(t0 + ms(at), false))
+        .map(|at| fade.shade(t0 + ms(at), Highlight::Unlit))
         .collect();
     assert_eq!(
         shades,
@@ -134,21 +134,21 @@ fn the_bar_holds_then_fades_in_four_steps_then_goes() {
 fn the_pointer_or_a_held_thumb_lights_the_bar_whatever_its_age() {
     let t0 = Instant::now();
     let mut fade = Fade::default();
-    assert_eq!(fade.shade(t0, true), Shade::Lit);
+    assert_eq!(fade.shade(t0, Highlight::Lit), Shade::Lit);
     fade.touch(t0);
-    assert_eq!(fade.shade(t0 + ms(5000), true), Shade::Lit);
-    assert_eq!(fade.next_change(t0, true), None);
+    assert_eq!(fade.shade(t0 + ms(5000), Highlight::Lit), Shade::Lit);
+    assert_eq!(fade.next_change(t0, Highlight::Lit), None);
 }
 
 #[test]
 fn the_bar_asks_to_be_drawn_where_its_shade_changes() {
     let t0 = Instant::now();
     let mut fade = Fade::default();
-    assert_eq!(fade.next_change(t0, false), None);
+    assert_eq!(fade.next_change(t0, Highlight::Unlit), None);
     fade.touch(t0);
     let mut wakes = Vec::new();
     let mut now = t0;
-    while let Some(next) = fade.next_change(now, false) {
+    while let Some(next) = fade.next_change(now, Highlight::Unlit) {
         wakes.push(next.duration_since(t0));
         now = next;
     }

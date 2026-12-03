@@ -125,7 +125,7 @@ fn hung_up_with(left: impl IntoIterator<Item = Step>) -> Result<()> {
         .into_iter()
         .filter_map(|step| match step {
             Step::Expect(message) => Some(message.to_string()),
-            Step::Send(_) | Step::Close { .. } => None,
+            Step::Send(_) | Step::Close { code: _, reason: _ } => None,
         })
         .collect();
     ensure!(

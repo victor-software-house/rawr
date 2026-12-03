@@ -4,11 +4,11 @@
 # `mise run check:structure -- --write-baseline`.
 
 [files]
-"src/app.rs" = 874
+"src/app.rs" = 895
 "src/app/facts.rs" = 1759
-"src/app/state.rs" = 2571
-"src/app/view.rs" = 3498
-"src/daemon/server.rs" = 1524
+"src/app/state.rs" = 2610
+"src/app/view.rs" = 3637
+"src/daemon/server.rs" = 1575
 
 [directories]
 "src" = 16

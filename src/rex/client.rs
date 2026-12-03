@@ -99,9 +99,9 @@ pub(crate) struct ErrorResponse {
 }
 
 impl fmt::Display for ErrorResponse {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
-            formatter,
+            f,
             "the Rex server refused {}: {} ({}), {}",
             self.method, self.code, self.status, self.message
         )
@@ -118,13 +118,13 @@ pub(super) struct Closed {
 }
 
 impl fmt::Display for Closed {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "the Rex server closed the connection")?;
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the Rex server closed the connection")?;
         if let Some(code) = self.code {
-            write!(formatter, " with status {code}")?;
+            write!(f, " with status {code}")?;
         }
         if !self.reason.is_empty() {
-            write!(formatter, ": {}", self.reason)?;
+            write!(f, ": {}", self.reason)?;
         }
         Ok(())
     }

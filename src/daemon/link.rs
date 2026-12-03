@@ -225,8 +225,12 @@ fn exec_in_at(
     };
     // The asker is no window: its hello names no pane, so the daemon never
     // picks it as the window of one.
-    let Hello::Welcome(Welcomed { mut stream, .. }) =
-        hello(stream, build, None, None, &Role::Full)?
+    let Hello::Welcome(Welcomed {
+        mut stream,
+        view: _,
+        carry: _,
+        focused: _,
+    }) = hello(stream, build, None, None, &Role::Full)?
     else {
         return Ok(false);
     };
@@ -395,16 +399,43 @@ fn hello(
             carry,
             focused,
         })),
-        FromDaemon::Refused { protocol, .. } => Ok(Hello::Refused(stream, protocol)),
-        FromDaemon::Exec { .. }
-        | FromDaemon::Notice { .. }
-        | FromDaemon::Panes { .. }
-        | FromDaemon::Link { .. }
-        | FromDaemon::Execed { .. }
-        | FromDaemon::Facts { .. }
-        | FromDaemon::Page { .. }
-        | FromDaemon::Around { .. }
-        | FromDaemon::Hits { .. } => bail!("the rawr daemon did not answer the hello"),
+        FromDaemon::Refused { build: _, protocol } => Ok(Hello::Refused(stream, protocol)),
+        FromDaemon::Exec {
+            agent: _,
+            marker: _,
+        }
+        | FromDaemon::Notice { text: _ }
+        | FromDaemon::Panes { panes: _ }
+        | FromDaemon::Link {
+            state: _,
+            reason: _,
+        }
+        | FromDaemon::Execed { sent: _ }
+        | FromDaemon::Facts { path: _, facts: _ }
+        | FromDaemon::Page {
+            path: _,
+            list: _,
+            way: _,
+            at: _,
+            entries: _,
+            more: _,
+            failed: _,
+        }
+        | FromDaemon::Around {
+            path: _,
+            list: _,
+            ask: _,
+            entries: _,
+            older: _,
+            place: _,
+            failed: _,
+        }
+        | FromDaemon::Hits {
+            id: _,
+            hits: _,
+            read: _,
+            total: _,
+        } => bail!("the rawr daemon did not answer the hello"),
     }
 }
 

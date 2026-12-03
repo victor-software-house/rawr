@@ -215,7 +215,7 @@ fn write(path: &Path, text: &str) -> Result<()> {
         fs::rename(&staged, &target).with_context(|| format!("replace {}", target.display()))
     });
     if written.is_err() {
-        fs::remove_file(&staged).ok();
+        let _ = fs::remove_file(&staged);
     }
     written
 }

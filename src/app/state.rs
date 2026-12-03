@@ -15,7 +15,7 @@ use crate::app::facts::{EntryId, List};
 use crate::app::feed::Pane;
 use crate::app::history::Lead;
 use crate::app::layouts::Layouts;
-use crate::app::scrollbar::{self, Fade, Press, Shade, Track};
+use crate::app::scrollbar::{self, Fade, Highlight, Press, Shade, Track};
 use crate::catalog::Hit;
 use crate::session::{Agent, UNTITLED};
 use crate::status::Status;
@@ -702,7 +702,12 @@ impl App {
         // the room away again.
         if let Some((_, top)) = tops.iter().find(|(list, _)| *list == Focus::Session) {
             let fits = !bars.iter().any(|track| track.list == Focus::Session);
-            self.fold_to(*top > 0 || (self.fold.folded && fits));
+            let target = if *top > 0 || (self.fold.folded && fits) {
+                HeaderFold::Folded
+            } else {
+                HeaderFold::Expanded
+            };
+            self.fold_to(target);
         }
         // A header that has slid back has nothing left to draw.
         if self.peek.is_some_and(|peek| !peek.open) && self.peeked().is_none() {
@@ -784,7 +789,7 @@ impl App {
         // The place the thumb was going to is in the session left behind.
         if list == Focus::Session {
             self.reaching = None;
-            self.fold_to(false);
+            self.fold_to(HeaderFold::Expanded);
         }
         self.put_scroll(list, Scroll::default());
     }
@@ -914,7 +919,8 @@ impl App {
 
     /// Folds the header, or unfolds it, from where it stands now so a
     /// reversal never jumps.
-    fn fold_to(&mut self, folded: bool) {
+    fn fold_to(&mut self, target: HeaderFold) {
+        let folded = target == HeaderFold::Folded;
         if self.fold.folded == folded {
             return;
         }
@@ -944,7 +950,8 @@ impl App {
 
     /// Draws the folded header out, or slides it back, from where it stands
     /// now so a reversal never jumps.
-    fn peek_out(&mut self, open: bool) {
+    fn peek_out(&mut self, direction: PeekDirection) {
+        let open = direction == PeekDirection::Open;
         if self.peek.is_some_and(|peek| peek.open == open) {
             return;
         }
@@ -1591,18 +1598,26 @@ impl App {
                 // outermost cells. A report there may be the pointer outside,
                 // so the outermost ring never hovers.
                 let (width, height) = under.size;
-                let edge = mouse.column == 0
+                let place = if mouse.column == 0
                     || mouse.row == 0
                     || mouse.column + 1 >= width
-                    || mouse.row + 1 >= height;
+                    || mouse.row + 1 >= height
+                {
+                    PointerPlace::Border
+                } else {
+                    PointerPlace::Inside
+                };
                 // Motion with no button held is a release the pointer's report
                 // lost, which would leave the thumb held and paging paused.
                 self.let_go();
-                self.hover_over(if edge { None } else { under.target });
+                self.hover_over(match place {
+                    PointerPlace::Border => None,
+                    PointerPlace::Inside => under.target,
+                });
                 // A folded column draws out while the pointer is on it, and
                 // goes back when the pointer leaves it.
                 if self.focus != Focus::Search {
-                    self.follow_pointer(edge, under);
+                    self.follow_pointer(place, under);
                 }
                 Action::None
             }
@@ -1680,12 +1695,12 @@ impl App {
     }
 
     /// Opens or shuts the drawer as the pointer moves. It opens on a rail,
-    /// and shuts once the pointer is past its edge by a little slack; a
+    /// and shuts once the pointer is past its border by a little slack; a
     /// pointer back in it soon after, or on its rail, opens it again.
-    fn follow_pointer(&mut self, edge: bool, under: Under) {
-        // A report on the window's edge may be the pointer outside it: the
-        // drawer waits a moment, in case it comes back (see `tick`).
-        if edge {
+    fn follow_pointer(&mut self, place: PointerPlace, under: Under) {
+        // A report on the window's outer cells may be the pointer outside it:
+        // the drawer waits a moment, in case it comes back (see `tick`).
+        if place == PointerPlace::Border {
             if self.outside.is_none() {
                 self.outside = Some(Instant::now());
             }
@@ -1701,7 +1716,7 @@ impl App {
     /// the header drawn out, as the drawer does.
     fn follow_header(&mut self, under: Under) {
         if under.fold {
-            self.peek_out(true);
+            self.peek_out(PeekDirection::Open);
             return;
         }
         let Some(peek) = self.peek else {
@@ -1710,14 +1725,14 @@ impl App {
         if peek.open {
             if !under.peek {
                 self.peek_left = Some(self.now);
-                self.peek_out(false);
+                self.peek_out(PeekDirection::Close);
             }
         } else if under.peek
             && self
                 .peek_left
                 .is_some_and(|left| self.now.saturating_duration_since(left) < GRACE)
         {
-            self.peek_out(true);
+            self.peek_out(PeekDirection::Open);
         }
     }
 
@@ -1771,7 +1786,7 @@ impl App {
         }
         if header {
             self.peek_left = Some(self.now);
-            self.peek_out(false);
+            self.peek_out(PeekDirection::Close);
         }
         drawer || header
     }
@@ -1932,7 +1947,7 @@ impl App {
     pub(crate) fn on_blur(&mut self) {
         self.hover_over(None);
         self.draw_out(None);
-        self.peek_out(false);
+        self.peek_out(PeekDirection::Close);
         // The release of a thumb held when focus went may never come: let go
         // of it as a release does, so a place waiting for its entries is asked.
         if let Some(Drag::Thumb(held)) = self.dragging {
@@ -1996,7 +2011,7 @@ impl App {
         let id = agent.session_id.clone();
         if self.place_of(&id).is_none() {
             if !self.opened.iter().any(|opened| opened.session_id == id) {
-                self.opened.push(agent.clone());
+                self.opened.push(agent);
             }
             self.want = Some(opened_block(&id));
             self.merge();
@@ -2382,12 +2397,16 @@ impl App {
 
     /// How the scrollbar of `list` draws at `now`.
     pub(crate) fn bar_shade(&self, list: Focus, now: Instant) -> Shade {
-        self.fades[slot(list)].shade(now, self.bar_lit(list))
+        self.fades[slot(list)].shade(now, self.bar_highlight(list))
     }
 
     /// Whether the pointer is on the scrollbar of `list` or holds its thumb.
-    fn bar_lit(&self, list: Focus) -> bool {
-        self.hover == Some(Target::Bar(list)) || self.held_thumb(list).is_some()
+    fn bar_highlight(&self, list: Focus) -> Highlight {
+        if self.hover == Some(Target::Bar(list)) || self.held_thumb(list).is_some() {
+            Highlight::Lit
+        } else {
+            Highlight::Unlit
+        }
     }
 
     /// How every scrollbar draws at `now`, in the order of [`Focus::LISTS`].
@@ -2406,10 +2425,30 @@ impl App {
             .then(|| self.now + GLIDE_STEP);
         Focus::LISTS
             .into_iter()
-            .filter_map(|list| self.fades[slot(list)].next_change(self.now, self.bar_lit(list)))
+            .filter_map(|list| {
+                self.fades[slot(list)].next_change(self.now, self.bar_highlight(list))
+            })
             .chain(gliding)
             .min()
     }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum HeaderFold {
+    Folded,
+    Expanded,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PeekDirection {
+    Open,
+    Close,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PointerPlace {
+    Border,
+    Inside,
 }
 
 /// The row `by` places from `at` in `rows`, kept inside the list.

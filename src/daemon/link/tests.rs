@@ -107,7 +107,13 @@ fn the_asker_names_no_pane_and_waits_past_the_panes_for_the_answer() {
     fs::remove_dir_all(path.parent().expect("a folder")).expect("remove the folder");
     assert!(sent);
     let [
-        ToDaemon::Hello { here: None, .. },
+        ToDaemon::Hello {
+            build: _,
+            protocol: _,
+            view: _,
+            here: None,
+            role: _,
+        },
         ToDaemon::ExecIn {
             block,
             agent: asked,
@@ -157,7 +163,16 @@ fn a_daemon_of_a_newer_protocol_has_no_window_of_this_one() {
     fs::remove_dir_all(path.parent().expect("a folder")).expect("remove the folder");
     assert!(!sent);
     assert!(
-        matches!(&seen[..], [ToDaemon::Hello { .. }]),
+        matches!(
+            &seen[..],
+            [ToDaemon::Hello {
+                build: _,
+                protocol: _,
+                view: _,
+                here: _,
+                role: _,
+            }]
+        ),
         "the asker only said hello: {seen:?}"
     );
 }
@@ -187,8 +202,11 @@ fn a_client_of_a_newer_protocol_asks_an_older_daemon_to_stop() {
             &seen[..],
             [
                 ToDaemon::Hello {
+                    build: _,
                     protocol: PROTOCOL,
-                    ..
+                    view: _,
+                    here: _,
+                    role: _,
                 },
                 ToDaemon::Shutdown
             ]
@@ -214,7 +232,16 @@ fn a_window_that_finds_a_newer_daemon_there_is_outdated_and_starts_none() {
     fs::remove_dir_all(path.parent().expect("a folder")).expect("remove the folder");
     assert!(matches!(joined, Some(Connection::Outdated)));
     assert!(
-        matches!(&seen[..], [ToDaemon::Hello { .. }]),
+        matches!(
+            &seen[..],
+            [ToDaemon::Hello {
+                build: _,
+                protocol: _,
+                view: _,
+                here: _,
+                role: _,
+            }]
+        ),
         "the window never asked the newer daemon to stop: {seen:?}"
     );
 }
@@ -261,7 +288,16 @@ fn a_client_of_an_older_protocol_leaves_a_newer_daemon_running_and_its_window_ge
         "{delivered:?}"
     );
     assert!(
-        matches!(&seen[..], [ToDaemon::Hello { .. }]),
+        matches!(
+            &seen[..],
+            [ToDaemon::Hello {
+                build: _,
+                protocol: _,
+                view: _,
+                here: _,
+                role: _,
+            }]
+        ),
         "the window never asked the newer daemon to stop: {seen:?}"
     );
 }

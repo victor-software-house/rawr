@@ -1,3 +1,11 @@
+[task_templates."rust:nextest"]
+usage = '''
+flag "--shard <shard>" env="SHARD" help="Shard slice as i/N (1-based)"
+flag "--filterset <expr>" env="TEST_FILTERSET" help="Nextest filterset to intersect"
+'''
+env = { NEXTEST_NO_TESTS = "pass" }
+file = ".config/mise/scripts/rust/nextest.sh"
+
 [tasks."check:toolchain"]
 description = "mise.toml, rust-toolchain.toml, and rust-version pin the same stable"
 shell = "bash -o pipefail -c"

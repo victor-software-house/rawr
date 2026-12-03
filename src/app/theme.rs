@@ -65,14 +65,20 @@ pub(crate) fn raised() -> Style {
     Style::new().bg(RAISED)
 }
 
+/// Visual highlight state of a list row.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RowTone {
+    Plain,
+    Hovered,
+    Selected,
+}
+
 /// The background of a row: raised when selected, a step up when hovered.
-pub(crate) fn row(selected: bool, hovered: bool) -> Style {
-    if selected {
-        raised()
-    } else if hovered {
-        hover()
-    } else {
-        Style::new()
+pub(crate) fn row(tone: RowTone) -> Style {
+    match tone {
+        RowTone::Selected => raised(),
+        RowTone::Hovered => hover(),
+        RowTone::Plain => Style::new(),
     }
 }
 

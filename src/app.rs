@@ -31,7 +31,8 @@ use std::time::{Duration, Instant};
 use std::{env, fs, hint, io, thread};
 
 use anyhow::{Context, Result};
-use pacing::{MIN_SLEEP, Moves, Pacer, Report as Wheel, SPIN_LEAD, Wait, Wake};
+use history::PageTail;
+use pacing::{MIN_SLEEP, Motion, Moves, Pacer, Report as Wheel, SPIN_LEAD, Wait, Wake};
 use ratatui::crossterm::cursor::SetCursorStyle;
 use ratatui::crossterm::event::{self, Event, MouseEventKind};
 use ratatui::crossterm::execute;
@@ -105,7 +106,7 @@ pub(crate) fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
     // this window holds only its view, and draws.
     let role = match mode {
         Mode::Full => Role::Full,
-        Mode::StandIn { block, .. } => Role::StandIn {
+        Mode::StandIn { block, title: _ } => Role::StandIn {
             block: block.clone(),
         },
     };
@@ -115,7 +116,7 @@ pub(crate) fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
 
     let mut app = match mode {
         Mode::Full => App::new(env::var("REX_BLOCK").ok()),
-        Mode::StandIn { block, .. } => App::stand_in(block.clone()),
+        Mode::StandIn { block, title: _ } => App::stand_in(block.clone()),
     };
     let mut visibility = Visibility::Active;
     // When a stand-in starts in a pane Rex reports unfocused, hibernate right
@@ -123,8 +124,8 @@ pub(crate) fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
     let mut hibernate_after_first_frame = false;
     // Deadline after which an untouched stand-in hibernates even if Rex never
     // sends `FocusLost` (e.g. a pane inside a background Rex session).
-    let mut stand_in_idle_at =
-        matches!(mode, Mode::StandIn { .. }).then(|| Instant::now() + STAND_IN_IDLE);
+    let mut stand_in_idle_at = matches!(mode, Mode::StandIn { block: _, title: _ })
+        .then(|| Instant::now() + STAND_IN_IDLE);
     // Whether this window replaces another once it has drawn the panes.
     let mut replacing = false;
     // Whether the daemon's panes have arrived since this window connected.
@@ -138,7 +139,7 @@ pub(crate) fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
     let mut shown_path: Option<PathBuf> = None;
     let title = match mode {
         Mode::Full => None,
-        Mode::StandIn { title, .. } => Some(title.as_str()),
+        Mode::StandIn { block: _, title } => Some(title.as_str()),
     };
     let mut screen = Screen::enter(title)?;
     execute!(io::stderr(), SetCursorStyle::BlinkingBar).context("set the cursor shape")?;
@@ -277,7 +278,11 @@ pub(crate) fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
                     + SPIN * u32::try_from(spin_at(started, Instant::now()) + 1).unwrap_or(u32::MAX)
             });
             match pacer.wait(
-                app.moving(),
+                if app.moving() {
+                    Motion::Moving
+                } else {
+                    Motion::Still
+                },
                 &[
                     spinner,
                     app.wake_at(),
@@ -293,7 +298,7 @@ pub(crate) fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
         let woke = Instant::now();
         app.now = woke;
         let was_visible = visibility;
-        let is_stand_in = matches!(mode, Mode::StandIn { .. });
+        let is_stand_in = matches!(mode, Mode::StandIn { block: _, title: _ });
         // What reads between frames: the wheel waits for the clock, a key or
         // a click draws at once, and anything else that changes what is on
         // screen draws at once while the clock rests, and on its next tick
@@ -461,7 +466,9 @@ pub(crate) fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
                                         history.fail(ask);
                                         app.notice = Some(reason);
                                     } else {
-                                        let stale = history.land(ask, entries, more);
+                                        let tail =
+                                            if more { PageTail::More } else { PageTail::End };
+                                        let stale = history.land(ask, entries, tail);
                                         app.layouts.forget(&path, &stale);
                                     }
                                 }
@@ -487,8 +494,10 @@ pub(crate) fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
                                     } else if let (Some(history), Some(place)) =
                                         (histories.get_mut(&path), place)
                                     {
+                                        let older_tail =
+                                            if older { PageTail::More } else { PageTail::End };
                                         let (stale, fresh) =
-                                            history.land_around(list, entries, older);
+                                            history.land_around(list, entries, older_tail);
                                         app.layouts.forget(&path, &stale);
                                         app.arrive(place, fresh);
                                     } else {
@@ -519,10 +528,22 @@ pub(crate) fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
                                 }
                             }
                             FromDaemon::Notice { text } => app.notice = Some(text),
-                            FromDaemon::Hits { .. }
-                            | FromDaemon::Welcome { .. }
-                            | FromDaemon::Execed { .. }
-                            | FromDaemon::Refused { .. } => {}
+                            FromDaemon::Hits {
+                                id: _,
+                                hits: _,
+                                read: _,
+                                total: _,
+                            }
+                            | FromDaemon::Welcome {
+                                view: _,
+                                carry: _,
+                                focused: _,
+                            }
+                            | FromDaemon::Execed { sent: _ }
+                            | FromDaemon::Refused {
+                                build: _,
+                                protocol: _,
+                            } => {}
                         }
                         Action::None
                     }

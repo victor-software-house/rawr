@@ -292,11 +292,16 @@ impl Client {
     }
 }
 
+/// Whether a newly opened Rex tab steals focus in its session.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TabFocus {
+    Background,
+}
+
 impl Client {
     /// Opens a tab in `session_id`, labelled `label`, that runs `command` in
     /// `cwd` through the user's login shell, so it finds what their own
-    /// terminals find. With `focus` the tab becomes the session's active
-    /// one; without it the user's view stays where it is.
+    /// terminals find.
     ///
     /// # Errors
     ///
@@ -307,14 +312,16 @@ impl Client {
         label: &str,
         cwd: &str,
         command: &[String],
-        focus: bool,
+        focus: TabFocus,
     ) -> Result<NewTab> {
         let created: NewWindow = self.call(
             "session.new_window",
             &json!({
                 "session_id": session_id,
                 "window_label": label,
-                "focus": focus,
+                "focus": match focus {
+                    TabFocus::Background => false,
+                },
                 "layout": { "block": {
                     "flavor": "com.superlogical.terminal.shell",
                     "label": "claude",

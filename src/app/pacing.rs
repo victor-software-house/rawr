@@ -492,6 +492,13 @@ pub(crate) struct Pacer {
     was_moving: bool,
 }
 
+/// Whether a column or drawer transition is actively animating frames.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Motion {
+    Moving,
+    Still,
+}
+
 impl Pacer {
     pub(crate) fn new(now: Instant) -> Self {
         Self {
@@ -523,9 +530,10 @@ impl Pacer {
 
     /// When the loop must wake next, and how: at the clock's tick while a
     /// report waits or a change waits for it, a frame of a move on from the
-    /// last frame while `moving`, and at each of `others`, such as the
-    /// spinner's next turn. At rest, never.
-    pub(crate) fn wait(&self, moving: bool, others: &[Option<Instant>]) -> Option<Wait> {
+    /// last frame while `motion` is [`Motion::Moving`], and at each of
+    /// `others`, such as the spinner's next turn. At rest, never.
+    pub(crate) fn wait(&self, motion: Motion, others: &[Option<Instant>]) -> Option<Wait> {
+        let moving = motion == Motion::Moving;
         // A change waits for a move's own frames while one runs.
         let tick = (self.pending() || (self.dirty && !moving)).then(|| self.clock.next());
         let frame = moving.then(|| self.drew + MOVE_FRAME);

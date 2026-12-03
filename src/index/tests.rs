@@ -57,10 +57,10 @@ fn block_id_takes_the_prefix_as_optional() {
 
 #[test]
 fn block_id_refuses_paths() {
-    assert!(BlockId::try_new("block:../../etc").is_err());
-    assert!(BlockId::try_new("../../etc").is_err());
-    assert!(BlockId::try_new("block:").is_err());
-    assert!(BlockId::try_new("").is_err());
+    let _ = BlockId::try_new("block:../../etc").expect_err("path traversal with prefix is refused");
+    let _ = BlockId::try_new("../../etc").expect_err("path traversal is refused");
+    let _ = BlockId::try_new("block:").expect_err("empty suffix is refused");
+    let _ = BlockId::try_new("").expect_err("empty block id is refused");
 }
 
 #[test]

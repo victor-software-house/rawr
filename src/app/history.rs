@@ -30,6 +30,13 @@ const LEAD_MIN: usize = 200;
 /// from being dropped.
 pub(crate) const NEAR: usize = 1000;
 
+/// Whether more entries exist beyond a transcript page.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PageTail {
+    More,
+    End,
+}
+
 /// The lines the view moved, either way, in the last [`LEAD_WINDOW`]: how far
 /// ahead of the view a page must be asked for to land before the view reaches
 /// its end.
@@ -223,13 +230,13 @@ impl History {
     /// The answer to `ask` has come. An answer that is not to the page in
     /// flight, such as one asked for before a rewrite, is ignored. Returns the
     /// entries whose layout is stale: those it changed and those it dropped.
-    pub(crate) fn land(&mut self, ask: Ask, entries: Vec<Said>, more: bool) -> Vec<EntryId> {
+    pub(crate) fn land(&mut self, ask: Ask, entries: Vec<Said>, tail: PageTail) -> Vec<EntryId> {
         let held = &mut self.lists[ask.list.index()];
         if !held.asked(ask) {
             return Vec::new();
         }
         held.flight = None;
-        held.land(self.facts.entries_mut(ask.list), ask, entries, more)
+        held.land(self.facts.entries_mut(ask.list), ask, entries, tail)
     }
 
     /// A frame left the view at `reach`, with `lead` lines to hold past it.
@@ -247,10 +254,10 @@ impl History {
         let mine = self.facts.entries(reach.list);
         // The gap below the run the view is in, and the run's oldest entry.
         let below = held.gaps.range(..reach.last).next_back().map(|(id, _)| *id);
-        let oldest = match below {
-            Some(newest) => mine.get(mine.partition_point(|said| said.id <= newest)),
-            None => mine.first(),
-        }?;
+        let oldest = below.map_or_else(
+            || mine.first(),
+            |newest| mine.get(mine.partition_point(|said| said.id <= newest)),
+        )?;
         // A filter at the bound loads no more: a page that landed would only
         // push another out, and the entries older than the bound go unsearched.
         let room = !reach.filtered || mine.len() < HELD;
@@ -326,14 +333,14 @@ impl History {
         &mut self,
         list: List,
         entries: Vec<Said>,
-        older_more: bool,
+        older: PageTail,
     ) -> (Vec<EntryId>, usize) {
         let total = self.facts.total(list);
         self.lists[list.index()].land_around(
             self.facts.entries_mut(list),
             (list, total),
             entries,
-            older_more,
+            older,
         )
     }
 
@@ -442,8 +449,9 @@ impl Held {
         mine: &mut Vec<Said>,
         ask: Ask,
         entries: Vec<Said>,
-        more: bool,
+        tail: PageTail,
     ) -> Vec<EntryId> {
+        let more = tail == PageTail::More;
         let mut stale = Vec::new();
         let (first, last) = (
             entries.first().map(|said| said.id),
@@ -511,8 +519,9 @@ impl Held {
         mine: &mut Vec<Said>,
         (kind, total): (List, usize),
         entries: Vec<Said>,
-        older_more: bool,
+        older: PageTail,
     ) -> (Vec<EntryId>, usize) {
+        let older_more = older == PageTail::More;
         let mut stale = Vec::new();
         let (Some(first), Some(last)) = (
             entries.first().map(|said| said.id),
@@ -631,23 +640,26 @@ impl Held {
         // The entries to keep around the view: the lead's lines, as the view
         // counted them, and at most [`NEAR`] entries past it. Without a view,
         // the end the page landed at.
-        let (keep_lo, keep_hi) = if let Some(reach) = self.view {
-            (
-                index(reach.keep.0).max(index(reach.last).saturating_sub(NEAR)),
-                index(reach.keep.1)
-                    .min(index(reach.first).saturating_add(NEAR))
-                    .min(len - 1),
-            )
-        } else {
-            let at = match landed {
-                Way::Older => 0,
-                Way::Newer => len - 1,
-            };
-            (
-                at.saturating_sub(LEAD_MIN),
-                at.saturating_add(LEAD_MIN).min(len - 1),
-            )
-        };
+        let (keep_lo, keep_hi) = self.view.map_or_else(
+            || {
+                let at = match landed {
+                    Way::Older => 0,
+                    Way::Newer => len - 1,
+                };
+                (
+                    at.saturating_sub(LEAD_MIN),
+                    at.saturating_add(LEAD_MIN).min(len - 1),
+                )
+            },
+            |reach| {
+                (
+                    index(reach.keep.0).max(index(reach.last).saturating_sub(NEAR)),
+                    index(reach.keep.1)
+                        .min(index(reach.first).saturating_add(NEAR))
+                        .min(len - 1),
+                )
+            },
+        );
         let pinned = len.saturating_sub(KEEP);
         let older_side = 0..keep_lo.min(pinned);
         let newer_side = (keep_hi + 1).min(pinned)..pinned;

@@ -36,7 +36,8 @@ fn startup_parses_bare_and_not_beside_a_verb() {
     use clap::Parser;
     let cli = Cli::try_parse_from(["rawr", "--startup"]).expect("--startup parses");
     assert!(cli.startup && cli.command.is_none());
-    assert!(Cli::try_parse_from(["rawr", "--startup", "status"]).is_err());
+    let _ = Cli::try_parse_from(["rawr", "--startup", "status"])
+        .expect_err("--startup conflicts with a subcommand");
 }
 
 #[test]
@@ -193,7 +194,8 @@ fn status_sessions_parses_with_the_output_flags_and_no_arguments() {
     };
     assert!(args.sessions);
     assert_eq!(args.output.format, Some(FormatName::JSON));
-    assert!(Cli::try_parse_from(["rawr", "status", "--sessions", "extra"]).is_err());
+    let _ = Cli::try_parse_from(["rawr", "status", "--sessions", "extra"])
+        .expect_err("status rejects positional arguments");
     let cli = Cli::try_parse_from(["rawr", "status"]).expect("status parses alone");
     let Some(super::Command::Status(args)) = cli.command else {
         panic!("status is the status verb");

@@ -98,9 +98,9 @@ fn an_endpoint_is_a_percent_decoded_unix_path() {
             "/home/dev/Library/Application Support/rex/server.sock"
         ))
     );
-    assert!(Endpoint::parse("tcp://127.0.0.1:7000").is_err());
-    assert!(Endpoint::parse("unix:///rex%2").is_err());
-    assert!(Endpoint::parse("unix:///rex%zz").is_err());
+    let _ = Endpoint::parse("tcp://127.0.0.1:7000").expect_err("tcp scheme is refused");
+    let _ = Endpoint::parse("unix:///rex%2").expect_err("short percent escape is refused");
+    let _ = Endpoint::parse("unix:///rex%zz").expect_err("non-hex percent escape is refused");
 }
 
 #[test]

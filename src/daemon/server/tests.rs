@@ -52,7 +52,14 @@ impl Harness {
         let build = Build::current().expect("the test binary has a build");
         let (writer, mut lines) = self.open(&hello(build, PROTOCOL, here, role));
         next_message(&mut lines, |message| {
-            matches!(message, FromDaemon::Welcome { .. })
+            matches!(
+                message,
+                FromDaemon::Welcome {
+                    view: _,
+                    carry: _,
+                    focused: _,
+                }
+            )
         });
         (writer, lines)
     }
@@ -98,7 +105,17 @@ fn clients_of_two_builds_and_the_daemons_protocol_are_both_admitted() {
     for build in [current, other_build()] {
         let (client, mut lines) = harness.open(&hello(build, PROTOCOL, None, Role::Full));
         let first = next_message(&mut lines, |_| true);
-        assert!(matches!(first, FromDaemon::Welcome { .. }), "{first:?}");
+        assert!(
+            matches!(
+                first,
+                FromDaemon::Welcome {
+                    view: _,
+                    carry: _,
+                    focused: _,
+                }
+            ),
+            "{first:?}"
+        );
         windows.push(client);
     }
     assert_eq!(
@@ -120,17 +137,29 @@ fn a_resume_reaches_the_window_in_a_pane_though_the_daemon_runs_another_build() 
 
     send_request(&mut asker, &exec_in(PANE));
     let answer = next_message(&mut answers, |message| {
-        matches!(message, FromDaemon::Execed { .. })
+        matches!(message, FromDaemon::Execed { sent: _ })
     });
     assert!(
         matches!(answer, FromDaemon::Execed { sent: true }),
         "{answer:?}"
     );
     let told = next_message(&mut window_lines, |message| {
-        matches!(message, FromDaemon::Exec { .. })
+        matches!(
+            message,
+            FromDaemon::Exec {
+                agent: _,
+                marker: _,
+            }
+        )
     });
     assert!(
-        matches!(&told, FromDaemon::Exec { agent: said, .. } if *said == agent()),
+        matches!(
+            &told,
+            FromDaemon::Exec {
+                agent: said,
+                marker: _,
+            } if *said == agent()
+        ),
         "{told:?}"
     );
 }
@@ -146,8 +175,8 @@ fn a_client_of_another_protocol_is_refused_with_the_daemons() {
             matches!(
                 first,
                 FromDaemon::Refused {
+                    build: _,
                     protocol: PROTOCOL,
-                    ..
                 }
             ),
             "{first:?}"
@@ -175,7 +204,13 @@ fn idle_stand_in_receives_no_pane_broadcasts_until_active() {
     );
     // Drain the initial Link message.
     let _ = next_message(&mut lines, |message| {
-        matches!(message, FromDaemon::Link { .. })
+        matches!(
+            message,
+            FromDaemon::Link {
+                state: _,
+                reason: _,
+            }
+        )
     });
 
     send_request(
@@ -220,7 +255,7 @@ fn idle_stand_in_receives_no_pane_broadcasts_until_active() {
         },
     );
     let FromDaemon::Panes { panes } = next_message(&mut lines, |message| {
-        matches!(message, FromDaemon::Panes { .. })
+        matches!(message, FromDaemon::Panes { panes: _ })
     }) else {
         panic!("expected panes on wake");
     };
@@ -252,7 +287,7 @@ fn offer_facts_coalesces_in_progress_updates_without_overflowing_client() {
     let client = state.clients.get(&id).expect("client still admitted");
     assert!(!client.overflowed);
     assert_eq!(client.outbound.len(), 1);
-    let Some(FromDaemon::Facts { facts, .. }) = client.outbound.front() else {
+    let Some(FromDaemon::Facts { path: _, facts }) = client.outbound.front() else {
         panic!("expected coalesced Facts");
     };
     assert_eq!(facts.prompts, QUEUE * 2);
@@ -327,7 +362,7 @@ fn the_newest_window_in_a_pane_is_told_to_exec_and_the_asker_hears_whether_one_w
 
     send_request(&mut asker, &exec_in(PANE));
     let answer = next_message(&mut answers, |message| {
-        matches!(message, FromDaemon::Execed { .. })
+        matches!(message, FromDaemon::Execed { sent: _ })
     });
     assert!(
         matches!(answer, FromDaemon::Execed { sent: true }),
@@ -337,7 +372,13 @@ fn the_newest_window_in_a_pane_is_told_to_exec_and_the_asker_hears_whether_one_w
         agent: told,
         marker,
     } = next_message(&mut newer_lines, |message| {
-        matches!(message, FromDaemon::Exec { .. })
+        matches!(
+            message,
+            FromDaemon::Exec {
+                agent: _,
+                marker: _,
+            }
+        )
     })
     else {
         panic!("the newer window is told to exec");
@@ -351,7 +392,16 @@ fn the_newest_window_in_a_pane_is_told_to_exec_and_the_asker_hears_whether_one_w
     let mut line = String::new();
     while older_lines.read_line(&mut line).is_ok_and(|read| read > 0) {
         let message: FromDaemon = serde_json::from_str(&line).expect("a message in JSON");
-        assert!(!matches!(message, FromDaemon::Exec { .. }), "{message:?}");
+        assert!(
+            !matches!(
+                message,
+                FromDaemon::Exec {
+                    agent: _,
+                    marker: _,
+                }
+            ),
+            "{message:?}"
+        );
         line.clear();
     }
 
@@ -360,7 +410,7 @@ fn the_newest_window_in_a_pane_is_told_to_exec_and_the_asker_hears_whether_one_w
         &exec_in("block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f09"),
     );
     let answer = next_message(&mut answers, |message| {
-        matches!(message, FromDaemon::Execed { .. })
+        matches!(message, FromDaemon::Execed { sent: _ })
     });
     assert!(
         matches!(answer, FromDaemon::Execed { sent: false }),
@@ -417,7 +467,13 @@ fn a_floating_window_resumes_in_its_recorded_pane_and_a_tiled_one_becomes_the_ag
     });
     assert!(!run);
     assert!(
-        matches!(answer, Some(FromDaemon::Exec { marker: None, .. })),
+        matches!(
+            answer,
+            Some(FromDaemon::Exec {
+                agent: _,
+                marker: None,
+            })
+        ),
         "{answer:?}"
     );
 }
@@ -517,11 +573,13 @@ fn a_deadline_clears_only_the_hand_off_it_was_made_for() {
 fn a_transcript_that_cannot_be_read_is_answered_with_a_failure() {
     let path = env::temp_dir().join(format!("rawr-pager-gone-{}.jsonl", process::id()));
     let FromDaemon::Page {
+        path: _,
+        list: _,
         way,
         at,
         entries,
+        more: _,
         failed,
-        ..
     } = answer_page(Job::Page {
         path,
         way: Way::Older,

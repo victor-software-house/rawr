@@ -7,7 +7,7 @@ use ratatui::crossterm::event::{
 
 use super::*;
 use crate::app::facts::Way;
-use crate::app::history::Ask;
+use crate::app::history::{Ask, PageTail};
 use crate::app::state::Action;
 use crate::app::state::fixtures::{agent, pane};
 use crate::catalog::Hit;
@@ -325,7 +325,7 @@ fn the_view_waits_at_the_oldest_held_entry_for_its_page() {
     assert_eq!(rig.entries(), shown);
     // The page lands, and the view moves on.
     let page = older_page(900..1000, |place| format!("file-{place}.rs"));
-    rig.history.land(ask, page, true);
+    rig.history.land(ask, page, PageTail::More);
     rig.scroll(100_000);
     let shown = rig.entries();
     assert!(
@@ -384,7 +384,8 @@ fn a_filter_shows_the_held_matches_and_pages_load_as_the_view_nears_the_last() {
     let ask = rig.history.settle(reach, 200).expect("a page is asked for");
     assert_eq!(ask.way, Way::Older);
     // Older matches appear as the reader scrolls on.
-    rig.history.land(ask, older_page(900..1000, text), true);
+    rig.history
+        .land(ask, older_page(900..1000, text), PageTail::More);
     rig.scroll(100_000);
     let shown = rig.entries();
     assert!(
@@ -405,7 +406,12 @@ fn load_older(rig: &mut Rig, all: &[Said]) -> bool {
     };
     let end = all.partition_point(|said| said.id < ask.at);
     let from = end.saturating_sub(ask.count);
-    rig.history.land(ask, all[from..end].to_vec(), from > 0);
+    let tail = if from > 0 {
+        PageTail::More
+    } else {
+        PageTail::End
+    };
+    rig.history.land(ask, all[from..end].to_vec(), tail);
     true
 }
 
@@ -520,7 +526,7 @@ fn the_scrollbar_counts_the_entries_not_held_as_tall_as_those_held() {
         .expect("a page is asked for");
     assert_eq!(ask.way, Way::Older);
     let page = older_page(900..1000, |place| format!("file-{place}.rs"));
-    rig.history.land(ask, page, true);
+    rig.history.land(ask, page, PageTail::More);
     assert_eq!(bar(&rig, &mut layouts).1, 2400);
 }
 
@@ -944,9 +950,11 @@ fn dragging_to_the_bottom_of_a_long_session_asks_around_as_it_goes_and_no_page_b
     assert!(!rig.app.expects(path, List::Activity, first.ask + 1, epoch));
     // The first answer lands, and the view shows its place.
     let near = usize::try_from(first.at / 100).expect("a small number");
-    let (_, fresh) =
-        rig.history
-            .land_around(List::Activity, all[near - 50..near + 50].to_vec(), true);
+    let (_, fresh) = rig.history.land_around(
+        List::Activity,
+        all[near - 50..near + 50].to_vec(),
+        PageTail::More,
+    );
     rig.app.arrive(all[near].id, fresh);
     let shown = rig.entries();
     assert!(shown[0].contains(&format!("file-{near}.rs")), "{shown:?}");
@@ -966,7 +974,7 @@ fn dragging_to_the_bottom_of_a_long_session_asks_around_as_it_goes_and_no_page_b
     // among them.
     let (_, fresh) = rig
         .history
-        .land_around(List::Activity, all[..100].to_vec(), false);
+        .land_around(List::Activity, all[..100].to_vec(), PageTail::End);
     rig.app.arrive(all[0].id, fresh);
     let shown = rig.entries();
     assert!(
@@ -1004,9 +1012,11 @@ fn a_drag_through_three_places_not_held_asks_for_the_first_then_the_newest() {
     let first = sent.remove(0);
     // The first answer lands while the thumb is held at the third place.
     let near = usize::try_from(first.at / 100).expect("a small number");
-    let (_, fresh) =
-        rig.history
-            .land_around(List::Activity, all[near - 50..near + 50].to_vec(), true);
+    let (_, fresh) = rig.history.land_around(
+        List::Activity,
+        all[near - 50..near + 50].to_vec(),
+        PageTail::More,
+    );
     rig.app.arrive(all[near].id, fresh);
     rig.draw();
     rig.draw();
@@ -1050,7 +1060,7 @@ fn a_thumb_glides_to_its_new_row_after_a_page_lands() {
     assert_eq!(thumb(&rig), [0]);
     let (_, fresh) = rig
         .history
-        .land_around(List::Activity, all[..100].to_vec(), false);
+        .land_around(List::Activity, all[..100].to_vec(), PageTail::End);
     rig.app.arrive(all[0].id, fresh);
     // The frame that draws the new place keeps the thumb where it was, and
     // the next ones move it down by the clock.
@@ -1180,7 +1190,9 @@ fn an_answer_of_entries_already_held_leaves_the_view_where_it_is() {
     // all held already.
     let held: Vec<Said> = rig.history.facts.activity[100..200].to_vec();
     let place = held[50].id;
-    let (_, fresh) = rig.history.land_around(List::Activity, held, true);
+    let (_, fresh) = rig
+        .history
+        .land_around(List::Activity, held, PageTail::More);
     assert_eq!(fresh, 0);
     rig.app.arrive(place, fresh);
     assert!(!rig.app.holds_view());
@@ -1259,7 +1271,7 @@ fn a_seek_lands_on_the_run_that_covers_it_and_on_none_in_a_gap() {
         gaps: &gaps,
         older: 0,
     };
-    let seek = |at| seek_line(&held, shape, false, (at, 4));
+    let seek = |at| seek_line(&held, shape, Filtering::Unfiltered, (at, 4));
     // 4 lines held by 4 entries: each entry not held takes a line.
     assert_eq!(seek(0), Some((0, 0)));
     assert_eq!(seek(1), Some((0, 1)));
@@ -1269,7 +1281,10 @@ fn a_seek_lands_on_the_run_that_covers_it_and_on_none_in_a_gap() {
     assert_eq!(seek(13), Some((1, 3)));
     assert_eq!(seek(14), None);
     // A filter counts none that are not held.
-    assert_eq!(seek_line(&held, shape, true, (2, 4)), Some((1, 2)));
+    assert_eq!(
+        seek_line(&held, shape, Filtering::Filtered, (2, 4)),
+        Some((1, 2))
+    );
 }
 
 /// The time of the frame at the 99th percentile of `times`.

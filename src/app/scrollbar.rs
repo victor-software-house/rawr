@@ -164,16 +164,22 @@ pub(crate) struct Fade {
     used: Option<Instant>,
 }
 
+/// Whether the pointer is on a scrollbar or holds its thumb.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Highlight {
+    Lit,
+    Unlit,
+}
+
 impl Fade {
     /// The list scrolled, or the pointer or the thumb let go, at `now`.
     pub(crate) fn touch(&mut self, now: Instant) {
         self.used = Some(now);
     }
 
-    /// How the bar draws at `now`; `lit` is whether the pointer is on it or
-    /// its thumb is held.
-    pub(crate) fn shade(&self, now: Instant, lit: bool) -> Shade {
-        if lit {
+    /// How the bar draws at `now`, lit while hovered or held.
+    pub(crate) fn shade(&self, now: Instant, highlight: Highlight) -> Shade {
+        if highlight == Highlight::Lit {
             return Shade::Lit;
         }
         let Some(used) = self.used else {
@@ -193,8 +199,8 @@ impl Fade {
 
     /// When the bar next draws differently with nothing else changing: where
     /// the hold ends, then each step of the fade.
-    pub(crate) fn next_change(&self, now: Instant, lit: bool) -> Option<Instant> {
-        let used = self.used.filter(|_| !lit)?;
+    pub(crate) fn next_change(&self, now: Instant, highlight: Highlight) -> Option<Instant> {
+        let used = self.used.filter(|_| highlight == Highlight::Unlit)?;
         let idle = now.saturating_duration_since(used);
         if idle < HOLD {
             return Some(used + HOLD);

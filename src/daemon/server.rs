@@ -265,7 +265,7 @@ impl State {
         if let Some(existing) = client
             .outbound
             .iter_mut()
-            .find(|queued| matches!(queued, FromDaemon::Facts { path: p, .. } if p == path))
+            .find(|queued| matches!(queued, FromDaemon::Facts { path: p, facts: _ } if p == path))
         {
             *existing = message;
             return (true, true);
@@ -756,10 +756,16 @@ impl Mux {
                 }
             }
 
-            let has_transient = self
-                .conns
-                .iter()
-                .any(|conn| matches!(conn.phase, Phase::Handshake { .. } | Phase::Refused { .. }));
+            let has_transient = self.conns.iter().any(|conn| {
+                matches!(
+                    conn.phase,
+                    Phase::Handshake { accepted_at: _ }
+                        | Phase::Refused {
+                            peer_newer: _,
+                            refused_at: _,
+                        }
+                )
+            });
             let timeout = has_transient.then_some(HANDSHAKE_POLL);
             let (ready_listener, events) = self.poll_once(timeout.as_ref());
             if ready_listener {
@@ -836,7 +842,15 @@ impl Mux {
         let mut state = hold(&self.hub.state);
         let mut more_queued = false;
         for conn in &mut self.conns {
-            let Phase::Admitted { id, .. } = conn.phase else {
+            let Phase::Admitted {
+                id,
+                view: _,
+                here: _,
+                role: _,
+                asked: _,
+                generation: _,
+            } = conn.phase
+            else {
                 continue;
             };
             let Some(client) = state.clients.get_mut(&id) else {
@@ -866,7 +880,14 @@ impl Mux {
                 && !conn.has_pending_write()
                 && matches!(
                     conn.phase,
-                    Phase::Admitted { id, .. }
+                    Phase::Admitted {
+                        id,
+                        view: _,
+                        here: _,
+                        role: _,
+                        asked: _,
+                        generation: _,
+                    }
                         if state
                             .clients
                             .get(&id)
@@ -885,7 +906,7 @@ impl Mux {
                 conn.phase,
                 Phase::Refused {
                     peer_newer: false,
-                    ..
+                    refused_at: _,
                 }
             ) && !conn.has_pending_write()
             {
@@ -901,7 +922,15 @@ impl Mux {
         for index in dropped.into_iter().rev() {
             let conn = self.conns.swap_remove(index);
             let _ = conn.stream.shutdown(Shutdown::Both);
-            if let Phase::Admitted { id, role, .. } = conn.phase {
+            if let Phase::Admitted {
+                id,
+                view: _,
+                here: _,
+                role,
+                asked: _,
+                generation: _,
+            } = conn.phase
+            {
                 let mut state = hold(&self.hub.state);
                 state.clients.remove(&id);
                 state.going.remove(&id);
@@ -922,12 +951,25 @@ impl Mux {
                 {
                     conn.closed = true;
                 }
-                Phase::Refused { refused_at, .. }
-                    if now.saturating_duration_since(refused_at) >= HANDSHAKE_TIMEOUT =>
-                {
+                Phase::Refused {
+                    peer_newer: _,
+                    refused_at,
+                } if now.saturating_duration_since(refused_at) >= HANDSHAKE_TIMEOUT => {
                     conn.closed = true;
                 }
-                Phase::Handshake { .. } | Phase::Refused { .. } | Phase::Admitted { .. } => {}
+                Phase::Handshake { accepted_at: _ }
+                | Phase::Refused {
+                    peer_newer: _,
+                    refused_at: _,
+                }
+                | Phase::Admitted {
+                    id: _,
+                    view: _,
+                    here: _,
+                    role: _,
+                    asked: _,
+                    generation: _,
+                } => {}
             }
         }
     }
@@ -971,8 +1013,11 @@ impl Mux {
             return;
         };
         match &self.conns[index].phase {
-            Phase::Handshake { .. } => self.handle_handshake(index, request),
-            Phase::Refused { peer_newer, .. } => {
+            Phase::Handshake { accepted_at: _ } => self.handle_handshake(index, request),
+            Phase::Refused {
+                peer_newer,
+                refused_at: _,
+            } => {
                 if *peer_newer && matches!(request, ToDaemon::Shutdown) {
                     shut_down(&self.socket_path);
                 }
@@ -982,9 +1027,9 @@ impl Mux {
                 id,
                 view,
                 here,
+                role: _,
                 asked,
                 generation,
-                ..
             } => {
                 let id = *id;
                 let view = *view;
@@ -998,11 +1043,11 @@ impl Mux {
 
     fn handle_handshake(&mut self, index: usize, request: ToDaemon) {
         let ToDaemon::Hello {
+            build: _,
             protocol,
             view,
             here,
             role,
-            ..
         } = request
         else {
             self.conns[index].closed = true;
@@ -1086,7 +1131,13 @@ impl Mux {
         request: ToDaemon,
     ) {
         match request {
-            ToDaemon::Hello { .. } => {}
+            ToDaemon::Hello {
+                build: _,
+                protocol: _,
+                view: _,
+                here: _,
+                role: _,
+            } => {}
             ToDaemon::Visibility { visibility } => {
                 let mut state = hold(&self.hub.state);
                 state.set_visibility(id, visibility);

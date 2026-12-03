@@ -650,10 +650,10 @@ fn page_round_trip_on_a_transcript_of_fifty_megabytes() {
             let mut line = String::new();
             while requests.read_line(&mut line).is_ok_and(|read| read > 0) {
                 let ToDaemon::Older {
+                    path: _,
                     list,
                     before,
                     count,
-                    ..
                 } = serde_json::from_str(&line).expect("a request")
                 else {
                     panic!("the request is an older");
@@ -706,7 +706,15 @@ fn page_round_trip_on_a_transcript_of_fifty_megabytes() {
         client.write_all(&request).expect("send the request");
         line.clear();
         answers.read_line(&mut line).expect("read the answer");
-        let FromDaemon::Page { entries, .. } = serde_json::from_str(&line).expect("an answer")
+        let FromDaemon::Page {
+            path: _,
+            list: _,
+            way: _,
+            at: _,
+            entries,
+            more: _,
+            failed: _,
+        } = serde_json::from_str(&line).expect("an answer")
         else {
             panic!("the answer is a page");
         };
