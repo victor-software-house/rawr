@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use ctl_core::format;
 use ctl_core::prelude::*;
+use rawr_core::session::SessionId;
 use rawr_rex::Client;
 use rawr_rex::fake::{FakeServer, HANDSHAKE};
 use rawr_rex::go::{Went, run};

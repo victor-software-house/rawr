@@ -472,6 +472,11 @@ pub(crate) fn marker_path(state: &Path, session: &SessionId, block: &BlockId) ->
 
 /// Writes this process's pid to `marker` through a temporary file, so a
 /// reader never sees a partial one.
+///
+/// # Errors
+///
+/// Fails when `marker` has no parent directory or file name, or when
+/// creating, writing, or renaming the marker file fails.
 pub fn write_marker(marker: &Path) -> Result<()> {
     let dir = marker.parent().context("the marker has no folder")?;
     fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;

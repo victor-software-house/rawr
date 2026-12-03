@@ -13,7 +13,7 @@ use ratatui::crossterm::event::{
 use rawr_core::catalog::Hit;
 use rawr_core::facts::{EntryId, List};
 pub use rawr_core::protocol::{Arrangement, Carry, Focus, Pane, Shown, Tab};
-use rawr_core::session::{Agent, UNTITLED};
+use rawr_core::session::Agent;
 pub(crate) use rawr_core::session::{in_temp, is_scratch};
 use rawr_core::status::Status;
 
@@ -2493,9 +2493,9 @@ pub(crate) mod fixtures {
     use std::path::PathBuf;
     use std::time::Duration;
 
-    use crate::app::feed::Pane;
-    use crate::session::Agent;
-    use crate::status::Status;
+    use rawr_core::protocol::Pane;
+    use rawr_core::session::Agent;
+    use rawr_core::status::Status;
 
     /// A session titled `title`, started in an invented folder.
     pub(crate) fn agent(session_id: &str, title: &str) -> Agent {
