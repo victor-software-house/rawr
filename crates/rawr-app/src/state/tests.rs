@@ -1,7 +1,10 @@
+use std::path::Path;
+
 use ratatui::layout::Rect;
 
 use super::fixtures::{agent, pane};
 use super::*;
+use crate::scrollbar::{self, Shade};
 
 const OWN: &str = "block-own";
 

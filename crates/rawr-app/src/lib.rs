@@ -7,11 +7,13 @@
 //! report waits or something moves, and at rest the loop blocks on input.
 
 pub mod commands;
+mod files;
 pub(crate) mod history;
 mod layouts;
 mod markup;
 mod pacing;
 mod report;
+mod runner;
 mod scrollbar;
 pub mod state;
 mod terminal;
@@ -19,46 +21,32 @@ mod theme;
 mod view;
 
 use std::collections::HashMap;
-use std::ffi::OsStr;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
-use std::{env, fs, hint, io, thread};
+use std::time::Instant;
+use std::{env, io, thread};
 
 use anyhow::{Context, Result};
-use history::{Ask, History, PAGE, PageTail};
-use layouts::Layouts;
-use pacing::{MIN_SLEEP, Motion, Moves, Pacer, Report as Wheel, SPIN_LEAD, Wait, Wake};
+#[cfg(test)]
+use files::{Rule, opening, reveal_reason};
+use history::PAGE;
+use pacing::{Motion, Moves, Pacer, Report as Wheel, Wake};
 use ratatui::crossterm::cursor::SetCursorStyle;
 use ratatui::crossterm::event::{self, Event, MouseEventKind};
 use ratatui::crossterm::execute;
-use rawr_core::config::{Config, Files, Opening};
+use rawr_core::config::Config;
 use rawr_core::facts::Way;
-use rawr_core::protocol::{FromDaemon, Pane, Reach, Role, ToDaemon, Visibility};
+use rawr_core::protocol::{Role, ToDaemon, Visibility};
 use rawr_core::session::Agent;
-use rawr_core::status::Status;
-use rawr_core::{catalog, memory};
-use rawr_daemon::link::{self, Incoming};
-use rawr_daemon::resume;
-use report::{Report, Reporter, State};
+use rawr_daemon::link;
+use report::Reporter;
+#[cfg(test)]
+use runner::should_refresh_facts;
+use runner::{
+    DaemonOutcome, Msg, SPIN, STAND_IN_IDLE, SessionState, apply_action, handle_daemon,
+    hibernate_caches, own_status, spin_at, stand_in_status, wait_until,
+};
 use state::{Action, App, Drag, Focus, Link};
 use terminal::{Pointer, Screen};
-
-/// How often the spinner turns while a pane works.
-const SPIN: Duration = Duration::from_millis(100);
-
-/// How long an untouched stand-in stays active after its initial draw before
-/// hibernating its caches and double screen buffers (for panes started in
-/// background sessions that never emit `FocusLost`).
-const STAND_IN_IDLE: Duration = Duration::from_secs(5);
-
-enum Msg {
-    /// A terminal event, with when the input thread read it.
-    Input(Event, Instant),
-    Daemon(Box<Incoming>),
-}
 
 /// How a window opens.
 #[derive(Debug)]
@@ -113,25 +101,23 @@ pub fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
         Mode::Full => App::new(env::var("REX_BLOCK").ok()),
         Mode::StandIn { block, title: _ } => App::stand_in(block.clone()),
     };
-    let mut visibility = Visibility::Active;
-    // When a stand-in starts in a pane Rex reports unfocused, hibernate right
-    // after drawing its first summary frame.
-    let mut hibernate_after_first_frame = false;
-    // Deadline after which an untouched stand-in hibernates even if Rex never
-    // sends `FocusLost` (e.g. a pane inside a background Rex session).
-    let mut stand_in_idle_at = matches!(mode, Mode::StandIn { block: _, title: _ })
-        .then(|| Instant::now() + STAND_IN_IDLE);
-    // Whether this window replaces another once it has drawn the panes.
-    let mut replacing = false;
-    // Whether the daemon's panes have arrived since this window connected.
-    let mut panes_in = false;
-    // The newest search this window sent; hits for an older one are dropped.
-    let mut generation: u64 = 0;
-    let mut histories: HashMap<PathBuf, History> = HashMap::new();
-    let mut asked: Option<PathBuf> = None;
-    // The transcript shown last frame, whose held entries are the only ones
-    // kept.
-    let mut shown_path: Option<PathBuf> = None;
+    let is_stand_in = matches!(mode, Mode::StandIn { block: _, title: _ });
+    let mut session = SessionState {
+        visibility: Visibility::Active,
+        // When a stand-in starts in a pane Rex reports unfocused, hibernate
+        // right after drawing its first summary frame.
+        hibernate_after_first_frame: false,
+        // Deadline after which an untouched stand-in hibernates even if Rex
+        // never sends `FocusLost` (e.g. a pane inside a background Rex
+        // session).
+        stand_in_idle_at: is_stand_in.then(|| Instant::now() + STAND_IN_IDLE),
+        replacing: false,
+        panes_in: false,
+        generation: 0,
+        histories: HashMap::new(),
+        asked: None,
+        shown_path: None,
+    };
     let title = match mode {
         Mode::Full => None,
         Mode::StandIn { block: _, title } => Some(title.as_str()),
@@ -161,21 +147,21 @@ pub fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
         if matches!(mode, Mode::Full) {
             reporter.send(own_status(&app))?;
         }
-        if visibility == Visibility::Active {
+        if session.visibility == Visibility::Active {
             let agent = app.current().cloned();
             if let Some(agent) = &agent
-                && shown_path.as_ref() != Some(&agent.transcript)
+                && session.shown_path.as_ref() != Some(&agent.transcript)
             {
-                history::keep_only(&mut histories, &agent.transcript);
-                shown_path = Some(agent.transcript.clone());
+                history::keep_only(&mut session.histories, &agent.transcript);
+                session.shown_path = Some(agent.transcript.clone());
                 // The place the thumb was going to is in the transcript left
                 // behind.
                 app.drop_jump();
             }
             if let Some(agent) = &agent
-                && asked.as_ref() != Some(&agent.transcript)
+                && session.asked.as_ref() != Some(&agent.transcript)
             {
-                asked = Some(agent.transcript.clone());
+                session.asked = Some(agent.transcript.clone());
                 daemon.send(ToDaemon::Facts {
                     path: agent.transcript.clone(),
                 });
@@ -194,7 +180,7 @@ pub fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
                 app.ahead = app.prefetch.lines(Instant::now());
                 let known = agent
                     .as_ref()
-                    .and_then(|agent| histories.get(&agent.transcript));
+                    .and_then(|agent| session.histories.get(&agent.transcript));
                 let shown = agent.as_ref().map(|agent| (agent, known));
                 screen
                     .draw(|frame| hits = view::draw(frame, &mut app, shown))
@@ -209,7 +195,7 @@ pub fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
                 // would otherwise ask for every page the view passes.
                 if let (Some(agent), Some(reach)) = (&agent, hits.reach)
                     && !app.holds_view()
-                    && let Some(history) = histories.get_mut(&agent.transcript)
+                    && let Some(history) = session.histories.get_mut(&agent.transcript)
                     && let Some(ask) = history.settle(reach, app.ahead)
                 {
                     let path = agent.transcript.clone();
@@ -231,8 +217,8 @@ pub fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
                 app.cols = hits.width;
                 // The window this one replaces stays on screen until this one
                 // has drawn the panes; then the daemon swaps them.
-                if replacing && panes_in && matches!(app.link, Link::Live) {
-                    replacing = false;
+                if session.replacing && session.panes_in && matches!(app.link, Link::Live) {
+                    session.replacing = false;
                     daemon.send(ToDaemon::Drawn);
                 }
                 screen.set_pointer(if app.hover.is_some() || app.dragging.is_some() {
@@ -240,17 +226,17 @@ pub fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
                 } else {
                     Pointer::Default
                 })?;
-                if hibernate_after_first_frame && panes_in {
-                    hibernate_after_first_frame = false;
-                    stand_in_idle_at = None;
-                    visibility = Visibility::Idle;
+                if session.hibernate_after_first_frame && session.panes_in {
+                    session.hibernate_after_first_frame = false;
+                    session.stand_in_idle_at = None;
+                    session.visibility = Visibility::Idle;
                     screen.set_pointer(Pointer::Default)?;
                     screen.hibernate();
                     hibernate_caches(
-                        &mut histories,
+                        &mut session.histories,
                         &mut app.layouts,
-                        &mut asked,
-                        &mut shown_path,
+                        &mut session.asked,
+                        &mut session.shown_path,
                     );
                     daemon.send(ToDaemon::Visibility {
                         visibility: Visibility::Idle,
@@ -261,7 +247,7 @@ pub fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
         // While hibernating, block until input or a daemon message arrives with
         // no periodic animation or fade timers.
         app.now = Instant::now();
-        let first = if visibility == Visibility::Idle {
+        let first = if session.visibility == Visibility::Idle {
             Some(receive.recv().context("the app's inputs closed")?)
         } else {
             // The clock runs while a report waits. Focus on the move wakes the
@@ -283,7 +269,7 @@ pub fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
                     app.wake_at(),
                     app.bars_wake(),
                     app.jump_wake(),
-                    stand_in_idle_at,
+                    session.stand_in_idle_at,
                 ],
             ) {
                 Some(wait) => wait_until(&receive, wait)?,
@@ -292,8 +278,7 @@ pub fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
         };
         let woke = Instant::now();
         app.now = woke;
-        let was_visible = visibility;
-        let is_stand_in = matches!(mode, Mode::StandIn { block: _, title: _ });
+        let was_visible = session.visibility;
         // What reads between frames: the wheel waits for the clock, a key or
         // a click draws at once, and anything else that changes what is on
         // screen draws at once while the clock rests, and on its next tick
@@ -303,24 +288,25 @@ pub fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
         let mut dirty = false;
         for msg in first.into_iter().chain(receive.try_iter()) {
             let mut wheel = false;
-            let mut calm = matches!(msg, Msg::Daemon(_));
+            let mut calm = false;
             let mut suppress_draw = false;
             let action = match msg {
                 Msg::Input(Event::Key(key), _) => {
-                    visibility = Visibility::Active;
-                    hibernate_after_first_frame = false;
-                    stand_in_idle_at = None;
+                    session.visibility = Visibility::Active;
+                    session.hibernate_after_first_frame = false;
+                    session.stand_in_idle_at = None;
                     app.on_key(key)
                 }
                 Msg::Input(Event::Mouse(mouse), at) => {
-                    if visibility == Visibility::Idle && mouse.kind == MouseEventKind::Moved {
+                    if session.visibility == Visibility::Idle && mouse.kind == MouseEventKind::Moved
+                    {
                         suppress_draw = true;
                         Action::None
                     } else {
-                        visibility = Visibility::Active;
-                        hibernate_after_first_frame = false;
+                        session.visibility = Visibility::Active;
+                        session.hibernate_after_first_frame = false;
                         if mouse.kind != MouseEventKind::Moved {
-                            stand_in_idle_at = None;
+                            session.stand_in_idle_at = None;
                         }
                         let action = app.on_mouse(mouse, hits.under(mouse.column, mouse.row));
                         // A held thumb draws on the clock, as the pointer's
@@ -338,208 +324,45 @@ pub fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
                     }
                 }
                 Msg::Input(Event::Paste(text), _) => {
-                    visibility = Visibility::Active;
-                    hibernate_after_first_frame = false;
-                    stand_in_idle_at = None;
+                    session.visibility = Visibility::Active;
+                    session.hibernate_after_first_frame = false;
+                    session.stand_in_idle_at = None;
                     app.on_paste(&text)
                 }
                 Msg::Input(Event::Resize(..), _) => {
-                    if visibility == Visibility::Idle {
+                    if session.visibility == Visibility::Idle {
                         suppress_draw = true;
                     }
                     Action::None
                 }
                 Msg::Input(Event::FocusGained, _) => {
-                    visibility = Visibility::Active;
-                    hibernate_after_first_frame = false;
-                    stand_in_idle_at = None;
+                    session.visibility = Visibility::Active;
+                    session.hibernate_after_first_frame = false;
+                    session.stand_in_idle_at = None;
                     Action::None
                 }
                 Msg::Input(Event::FocusLost, _) => {
                     app.on_blur();
-                    visibility = Visibility::Idle;
-                    hibernate_after_first_frame = false;
-                    stand_in_idle_at = None;
+                    session.visibility = Visibility::Idle;
+                    session.hibernate_after_first_frame = false;
+                    session.stand_in_idle_at = None;
                     suppress_draw = true;
                     Action::None
                 }
-                Msg::Daemon(incoming) => match *incoming {
-                    Incoming::Connected { carry, focused } => {
-                        // What this window asked before the link went.
-                        asked = None;
-                        panes_in = false;
-                        for history in histories.values_mut() {
-                            history.lost();
-                        }
-                        app.drop_jump();
-                        if let Some(carry) = carry {
-                            replacing = true;
-                            app.restore(carry);
-                        }
-                        if visibility == Visibility::Idle {
-                            daemon.send(ToDaemon::Visibility {
-                                visibility: Visibility::Idle,
-                            });
-                        } else if is_stand_in && focused == Some(false) {
-                            hibernate_after_first_frame = true;
-                        }
-                        // Note: Rex's `session.view` reports `focused_block_id`
-                        // per session, not app-wide visibility, so a stand-in
-                        // in a hidden background session can still read
-                        // `focused == Some(true)`. Keep `stand_in_idle_at`
-                        // armed until `FocusGained` or user interaction proves
-                        // the pane is actually active on screen.
-                        if app.focus == state::Focus::Search && !app.query.trim().is_empty() {
-                            Action::Search
-                        } else {
-                            Action::None
+                Msg::Daemon(incoming) => {
+                    match handle_daemon(*incoming, &mut app, &mut session, &daemon, is_stand_in) {
+                        DaemonOutcome::Exec(agent) => return Ok(Some(agent)),
+                        DaemonOutcome::Continue {
+                            action,
+                            calm: daemon_calm,
+                            suppress_draw: daemon_suppress,
+                        } => {
+                            calm = daemon_calm;
+                            suppress_draw = daemon_suppress;
+                            action
                         }
                     }
-                    Incoming::Lost(why) => {
-                        app.link = Link::Stale(why);
-                        Action::None
-                    }
-                    Incoming::Notice(text) => {
-                        app.notice = Some(text);
-                        Action::None
-                    }
-                    Incoming::Message(message) => {
-                        match message {
-                            FromDaemon::Panes { panes } => {
-                                let before = app.selected().cloned();
-                                let link_before = app.link.clone();
-                                panes_in = true;
-                                app.set_panes(panes);
-                                let after = app.selected();
-                                if should_refresh_facts(before.as_ref(), after) {
-                                    asked = None;
-                                }
-                                if app.is_stand_in()
-                                    && before.as_ref() == after
-                                    && link_before == app.link
-                                    && !replacing
-                                {
-                                    calm = false;
-                                    suppress_draw = true;
-                                }
-                            }
-                            FromDaemon::Link { state, reason } => {
-                                let why = reason.unwrap_or_default();
-                                app.link = match state {
-                                    Reach::Live => Link::Live,
-                                    Reach::Offline => Link::Offline(why),
-                                    Reach::Stale => Link::Stale(why),
-                                };
-                            }
-                            FromDaemon::Facts { path, facts: read } => {
-                                if visibility == Visibility::Active {
-                                    let stale =
-                                        histories.entry(path.clone()).or_default().merge(read);
-                                    app.layouts.forget(&path, &stale);
-                                } else {
-                                    calm = false;
-                                    suppress_draw = true;
-                                }
-                            }
-                            FromDaemon::Page {
-                                path,
-                                list,
-                                way,
-                                at,
-                                entries,
-                                more,
-                                failed,
-                            } => {
-                                if let Some(history) = histories.get_mut(&path) {
-                                    let ask = Ask {
-                                        way,
-                                        list,
-                                        at,
-                                        count: PAGE,
-                                    };
-                                    if let Some(reason) = failed {
-                                        history.fail(ask);
-                                        app.notice = Some(reason);
-                                    } else {
-                                        let tail =
-                                            if more { PageTail::More } else { PageTail::End };
-                                        let stale = history.land(ask, entries, tail);
-                                        app.layouts.forget(&path, &stale);
-                                    }
-                                }
-                            }
-                            FromDaemon::Around {
-                                path,
-                                list,
-                                ask,
-                                entries,
-                                older,
-                                place,
-                                failed,
-                            } => {
-                                let epoch = histories.get(&path).map(|history| history.epoch(list));
-                                // An answer the window waits for and cannot
-                                // land, as when the numbering changed under
-                                // the request by a rewrite of the transcript,
-                                // gives up the place.
-                                if app.answered(&path, list, ask, epoch) {
-                                    if let Some(reason) = failed {
-                                        app.notice = Some(reason);
-                                        app.drop_jump();
-                                    } else if let (Some(history), Some(place)) =
-                                        (histories.get_mut(&path), place)
-                                    {
-                                        let older_tail =
-                                            if older { PageTail::More } else { PageTail::End };
-                                        let (stale, fresh) =
-                                            history.land_around(list, entries, older_tail);
-                                        app.layouts.forget(&path, &stale);
-                                        app.arrive(place, fresh);
-                                    } else {
-                                        app.drop_jump();
-                                    }
-                                }
-                            }
-                            FromDaemon::Hits {
-                                id,
-                                hits,
-                                read,
-                                total,
-                            } if id == generation => {
-                                if read == 0 {
-                                    app.set_results(hits);
-                                    app.deep = total > 0;
-                                    app.read = (0, total);
-                                } else {
-                                    app.add_results(hits, (read, total));
-                                }
-                            }
-                            FromDaemon::Exec { agent, marker } => {
-                                // A `rawr resume` waits for this pid to become
-                                // the agent; without the marker it would fail.
-                                match marker.map(|marker| resume::write_marker(&marker)) {
-                                    Some(Err(error)) => app.notice = Some(format!("{error:#}")),
-                                    Some(Ok(())) | None => return Ok(Some(agent)),
-                                }
-                            }
-                            FromDaemon::Notice { text } => app.notice = Some(text),
-                            FromDaemon::Hits {
-                                id: _,
-                                hits: _,
-                                read: _,
-                                total: _,
-                            }
-                            | FromDaemon::Welcome {
-                                view: _,
-                                carry: _,
-                                focused: _,
-                            }
-                            | FromDaemon::Execed { sent: _ }
-                            | FromDaemon::Refused { protocol: _ } => {}
-                        }
-                        Action::None
-                    }
-                },
+                }
             };
             if !suppress_draw {
                 if calm {
@@ -548,81 +371,32 @@ pub fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
                     urgent |= !wheel;
                 }
             }
-            match action {
-                Action::None | Action::Wheel(..) => {}
-                Action::Quit => return Ok(None),
-                Action::OpenFile(index) | Action::FilterFolder(index) => {
-                    let file = app
-                        .current()
-                        .and_then(|agent| histories.get(&agent.transcript))
-                        .and_then(|known| {
-                            // Past the changed files come the ones only read.
-                            let known = &known.facts;
-                            known
-                                .files
-                                .get(index)
-                                .or_else(|| known.read.get(index.checked_sub(known.files.len())?))
-                        })
-                        .map(|(path, _)| PathBuf::from(path));
-                    match (action, file) {
-                        (Action::OpenFile(_), Some(file)) => open_file(&file, &files, &mut app),
-                        (_, Some(file)) => {
-                            let folder = file.parent().map(|folder| folder.display().to_string());
-                            app.filters[state::Focus::Session.index()] =
-                                folder.map_or_default(|folder| format!("{folder}/"));
-                        }
-                        (_, None) => {}
-                    }
-                }
-                Action::Resume(agent) => {
-                    // A floating window resumes in the pane that recorded the
-                    // session; the daemon decides, and answers `exec` for a
-                    // tiled one.
-                    daemon.send(ToDaemon::Resume { agent });
-                }
-                Action::GoTo {
-                    session_id,
-                    block_id,
-                } => daemon.send(ToDaemon::GoTo {
-                    session: session_id,
-                    block: block_id,
-                    carry: app.carry(),
-                }),
-                Action::Search => {
-                    generation += 1;
-                    if catalog::terms(&app.query).is_empty() {
-                        app.set_results(Vec::new());
-                        app.deep = false;
-                    }
-                    daemon.send(ToDaemon::Search {
-                        id: generation,
-                        query: app.query.clone(),
-                        pane: app.selected().map(|pane| pane.block_id.clone()),
-                    });
-                }
+            if matches!(action, Action::Quit) {
+                return Ok(None);
             }
+            apply_action(action, &mut app, &mut session, &files, &daemon);
             // A list whose scroll this message set another way has no use for
             // the wheel reports read before it, and keeps those read after.
             pacer.reset(&app.take_cleared(), &mut reports);
         }
-        if visibility == Visibility::Active
-            && stand_in_idle_at.is_some_and(|at| woke >= at)
+        if session.visibility == Visibility::Active
+            && session.stand_in_idle_at.is_some_and(|at| woke >= at)
             && !app.animating()
             && !app.moving()
             && app.dragging.is_none()
         {
-            visibility = Visibility::Idle;
-            stand_in_idle_at = None;
+            session.visibility = Visibility::Idle;
+            session.stand_in_idle_at = None;
         }
-        if visibility == Visibility::Idle {
+        if session.visibility == Visibility::Idle {
             if was_visible == Visibility::Active {
                 screen.set_pointer(Pointer::Default)?;
                 screen.hibernate();
                 hibernate_caches(
-                    &mut histories,
+                    &mut session.histories,
                     &mut app.layouts,
-                    &mut asked,
-                    &mut shown_path,
+                    &mut session.asked,
+                    &mut session.shown_path,
                 );
                 daemon.send(ToDaemon::Visibility {
                     visibility: Visibility::Idle,
@@ -639,9 +413,12 @@ pub fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
         }
         // A thumb let go of, or at rest, on a place no held entry covers asks
         // for the entries there.
-        if let Some(jump) =
-            app.take_jump(|list, path| histories.get(path).map_or(0, |history| history.epoch(list)))
-        {
+        if let Some(jump) = app.take_jump(|list, path| {
+            session
+                .histories
+                .get(path)
+                .map_or(0, |history| history.epoch(list))
+        }) {
             daemon.send(ToDaemon::Around {
                 path: jump.path,
                 list: jump.list,
@@ -650,7 +427,7 @@ pub fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
                 ask: jump.ask,
             });
         }
-        // A pointer past the window's edge shuts the drawer once it has
+        // A pointer past the window's border shuts the drawer once it has
         // stayed away a moment.
         if app.tick() {
             urgent = true;
@@ -666,220 +443,6 @@ pub fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
                 || app.seeking(),
             moving: app.moving(),
         });
-    }
-}
-
-/// Drops cached transcript histories, laid-out lines, and rendered markdown,
-/// then asks the allocator to release freed pages while the window hibernates.
-fn hibernate_caches(
-    histories: &mut HashMap<PathBuf, History>,
-    layouts: &mut Layouts,
-    asked: &mut Option<PathBuf>,
-    shown_path: &mut Option<PathBuf>,
-) {
-    histories.clear();
-    histories.shrink_to_fit();
-    layouts.clear();
-    markup::clear_cache();
-    *asked = None;
-    *shown_path = None;
-    memory::reclaim();
-}
-
-/// Whether a `Panes` update should re-request `Facts` for the selected pane.
-/// A stopped stand-in whose own pane did not change keeps its cached facts
-/// instead of re-fetching on every status change in another pane.
-fn should_refresh_facts(before: Option<&Pane>, after: Option<&Pane>) -> bool {
-    match (before, after) {
-        (_, None) => false,
-        (None, Some(_)) => true,
-        (Some(old), Some(new)) => {
-            new.status == Status::Working
-                || old.block_id != new.block_id
-                || old.status != new.status
-                || old.msg != new.msg
-                || old.progress != new.progress
-                || old.sessions != new.sessions
-        }
-    }
-}
-
-/// Waits for the next message until `wait.at`. A wait that spins sleeps until
-/// shortly before then and polls for the rest, unless the sleep would be too
-/// short to pay; any other sleeps the whole way.
-fn wait_until(receive: &mpsc::Receiver<Msg>, wait: Wait) -> Result<Option<Msg>> {
-    let lead = if wait.spin { SPIN_LEAD } else { Duration::ZERO };
-    let sleep = wait
-        .at
-        .saturating_duration_since(Instant::now())
-        .saturating_sub(lead);
-    if !wait.spin || sleep >= MIN_SLEEP {
-        match receive.recv_timeout(sleep) {
-            Ok(msg) => return Ok(Some(msg)),
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                anyhow::bail!("the app's inputs closed")
-            }
-        }
-    }
-    while wait.spin && Instant::now() < wait.at {
-        match receive.try_recv() {
-            Ok(msg) => return Ok(Some(msg)),
-            Err(mpsc::TryRecvError::Empty) => hint::spin_loop(),
-            Err(mpsc::TryRecvError::Disconnected) => anyhow::bail!("the app's inputs closed"),
-        }
-    }
-    Ok(None)
-}
-
-/// The spinner's frame at `now`: it turns every [`SPIN`], whatever the
-/// frames between.
-fn spin_at(started: Instant, now: Instant) -> usize {
-    usize::try_from(now.saturating_duration_since(started).as_millis() / SPIN.as_millis())
-        .unwrap_or(0)
-}
-
-/// Which setting decided how a file opens.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Rule {
-    /// rawr could not read the file's metadata, or its extension is not
-    /// valid UTF-8.
-    Unreadable,
-    /// The file is a folder or has an execute bit, under
-    /// `files.reveal_runnable`.
-    Runnable,
-    /// The file has no extension, under `files.no_extension`.
-    NoExtension,
-    /// The file's extension, under `files.open`, `files.text` or
-    /// `files.other`.
-    Extension,
-}
-
-/// How a click opens `path`, a canonical path, under the `files` config,
-/// and the setting that decided it. A file that rawr cannot read, or whose
-/// extension is not valid UTF-8, opens in its folder.
-fn opening(path: &Path, files: &Files) -> (Opening, Rule) {
-    let Ok(meta) = fs::metadata(path) else {
-        return (Opening::Reveal, Rule::Unreadable);
-    };
-    if files.reveal_runnable && (meta.is_dir() || meta.permissions().mode() & 0o111 != 0) {
-        return (Opening::Reveal, Rule::Runnable);
-    }
-    match path.extension().map(OsStr::to_str) {
-        None => (files.opening_for(None), Rule::NoExtension),
-        Some(Some(extension)) => (files.opening_for(Some(extension)), Rule::Extension),
-        Some(None) => (Opening::Reveal, Rule::Unreadable),
-    }
-}
-
-/// Why a file opened in its folder, and the setting that changes it.
-fn reveal_reason(rule: Rule, configured: Opening) -> &'static str {
-    if configured == Opening::Text {
-        return "this system cannot open a file as text";
-    }
-    match rule {
-        Rule::Unreadable => "rawr could not read its metadata or extension",
-        Rule::Runnable => {
-            "it is a folder or has an execute bit; set files.reveal_runnable to false in config.yaml to open it"
-        }
-        Rule::NoExtension => {
-            "set files.no_extension in config.yaml to open files with no extension"
-        }
-        Rule::Extension => {
-            "add its extension to files.open or files.text in config.yaml to open it"
-        }
-    }
-}
-
-/// The command that opens `path`, a canonical path, with `how`: `open` on
-/// macOS, with `-t` for text and `-R` to reveal, and `xdg-open` elsewhere,
-/// which reveals a file by opening its folder. Its output goes nowhere,
-/// so it never lands on the drawn screen. A session could still swap the
-/// file between the check and the open; the canonical path narrows that to
-/// the moment between the two.
-fn opener(path: &Path, how: Opening) -> Command {
-    let mut command = if cfg!(target_os = "macos") {
-        let mut command = Command::new("/usr/bin/open");
-        match how {
-            Opening::Open => {}
-            Opening::Text => {
-                command.arg("-t");
-            }
-            Opening::Reveal => {
-                command.arg("-R");
-            }
-        }
-        command.arg(path);
-        command
-    } else {
-        let mut command = Command::new("xdg-open");
-        command.arg(match how {
-            Opening::Open => path,
-            // xdg-open has no text mode: it would start the handler for the
-            // file type.
-            Opening::Text | Opening::Reveal => path.parent().unwrap_or(path),
-        });
-        command
-    };
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    command
-}
-
-/// Opens `file` with the opening [`opening`] returns, so by default a click
-/// never runs a file a session wrote. When the file is gone, the search box
-/// shows a notice.
-fn open_file(file: &Path, files: &Files, app: &mut App) {
-    let Ok(path) = fs::canonicalize(file) else {
-        app.notice = Some(format!("{} is gone", file.display()));
-        return;
-    };
-    let (configured, rule) = opening(&path, files);
-    let how = match configured {
-        // Only macOS can open a file of any type as text.
-        Opening::Text if !cfg!(target_os = "macos") => Opening::Reveal,
-        how @ (Opening::Open | Opening::Text | Opening::Reveal) => how,
-    };
-    match opener(&path, how).spawn() {
-        Ok(mut child) => {
-            // The opener ends at once; its exit is collected off the loop.
-            thread::spawn(move || child.wait());
-            if how == Opening::Reveal {
-                app.notice = Some(format!(
-                    "Opened the folder of {}: {}",
-                    file.display(),
-                    reveal_reason(rule, configured)
-                ));
-            }
-        }
-        Err(error) => app.notice = Some(format!("could not open {}: {error}", file.display())),
-    }
-}
-
-/// What a stand-in's status record says: idle, under its session's title,
-/// since only the session's origin says rawr.
-fn stand_in_status(title: &str) -> Report {
-    Report {
-        state: State::Idle,
-        title: title.to_owned(),
-        msg: "r resumes it here".to_owned(),
-    }
-}
-
-/// What the full app's own status record says now: blocked while any pane
-/// needs the user, idle otherwise, so a second waiting pane changes nothing.
-fn own_status(app: &App) -> Report {
-    let (state, msg) = if app.panes.iter().any(|pane| pane.status.needs_user()) {
-        (State::Blocked, "An agent needs you")
-    } else {
-        (State::Idle, "Every pane and session")
-    };
-    Report {
-        state,
-        title: "rawr".to_owned(),
-        msg: msg.to_owned(),
     }
 }
 
