@@ -42,6 +42,14 @@ impl Default for Held {
 }
 
 impl Held {
+    pub(super) fn reset(older: bool, epoch: u64) -> Self {
+        Self {
+            older,
+            epoch,
+            ..Self::default()
+        }
+    }
+
     /// Whether `ask` is the page in flight: the same way, from the same entry.
     pub(super) fn asked(&self, ask: Ask) -> bool {
         self.flight

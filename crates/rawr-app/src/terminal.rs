@@ -2,6 +2,8 @@
 //! mouse reporting and a hidden cursor, all on stderr, since stdout carries
 //! only the chosen command. One guard takes the terminal and gives it back.
 
+pub(crate) mod report;
+
 use std::io::{self, Stderr, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};

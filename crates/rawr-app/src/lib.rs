@@ -7,12 +7,10 @@
 //! report waits or something moves, and at rest the loop blocks on input.
 
 pub mod commands;
-mod files;
 pub(crate) mod history;
 mod layouts;
 mod markup;
 mod pacing;
-mod report;
 mod runner;
 mod scrollbar;
 pub mod state;
@@ -26,8 +24,6 @@ use std::time::Instant;
 use std::{env, io, thread};
 
 use anyhow::{Context, Result};
-#[cfg(test)]
-use files::{Rule, opening, reveal_reason};
 use history::PAGE;
 use pacing::{Motion, Moves, Pacer, Report as Wheel, Wake};
 use ratatui::crossterm::cursor::SetCursorStyle;
@@ -38,7 +34,8 @@ use rawr_core::facts::Way;
 use rawr_core::protocol::{Role, ToDaemon, Visibility};
 use rawr_core::session::Agent;
 use rawr_daemon::link;
-use report::Reporter;
+#[cfg(test)]
+use runner::files::{Rule, opening, reveal_reason};
 #[cfg(test)]
 use runner::should_refresh_facts;
 use runner::{
@@ -46,6 +43,7 @@ use runner::{
     hibernate_caches, own_status, spin_at, stand_in_status, wait_until,
 };
 use state::{Action, App, Drag, Focus, Link};
+use terminal::report::Reporter;
 use terminal::{Pointer, Screen};
 
 /// How a window opens.

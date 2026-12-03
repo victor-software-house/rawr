@@ -271,11 +271,7 @@ impl History {
             let mine = self.facts.entries_mut(list);
             mine.drain(..mine.len().saturating_sub(KEEP));
             let epoch = self.lists[list.index()].epoch + 1;
-            self.lists[list.index()] = Held {
-                older: self.facts.older(list),
-                epoch,
-                ..Held::default()
-            };
+            self.lists[list.index()] = Held::reset(self.facts.older(list), epoch);
         }
     }
 

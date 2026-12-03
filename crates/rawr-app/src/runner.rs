@@ -1,6 +1,8 @@
 //! Event-loop daemon message handling, action dispatch, hibernation, and status
 //! reporting helpers.
 
+pub(crate) mod files;
+
 use std::collections::HashMap;
 use std::hint;
 use std::path::PathBuf;
@@ -8,6 +10,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
+use files::open_file;
 use ratatui::crossterm::event::Event;
 use rawr_core::config::Files;
 use rawr_core::protocol::{FromDaemon, Pane, Reach, ToDaemon, Visibility};
@@ -17,13 +20,12 @@ use rawr_core::{catalog, memory};
 use rawr_daemon::link::{Incoming, Link as DaemonLink};
 use rawr_daemon::resume;
 
-use crate::files::open_file;
 use crate::history::{Ask, History, PAGE, PageTail};
 use crate::layouts::Layouts;
 use crate::markup;
 use crate::pacing::{MIN_SLEEP, SPIN_LEAD, Wait};
-use crate::report::{Report, State};
 use crate::state::{self, Action, App, Link};
+use crate::terminal::report::{Report, State};
 
 /// How often the spinner turns while a pane works.
 pub(crate) const SPIN: Duration = Duration::from_millis(100);

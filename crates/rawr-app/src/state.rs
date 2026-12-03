@@ -20,7 +20,7 @@ pub use model::Action;
 use model::{AWAY, FOLD, GRACE, HeaderFold, Jump};
 pub(crate) use model::{
     Anchor, Button, Drag, Drawer, FULL, Grip, Link, Move, RAIL, Scroll, Seek, Target, Under,
-    passes, rank, slot,
+    passes, slot,
 };
 use model::{Fold, Glide, HEADER_ROWS, Peek, Reaching};
 #[cfg(test)]
