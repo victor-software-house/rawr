@@ -20,6 +20,7 @@ pub mod events;
 pub mod fake;
 pub mod go;
 pub mod index;
+pub mod prompt;
 pub mod protocol;
 pub mod status;
 #[cfg(test)]
@@ -29,4 +30,5 @@ pub use client::{Client, Endpoint, session_is_gone};
 pub use control::{
     Input, Key, Layer, LayerBlock, NewTab, Process, Processes, Size, TabFocus, View, Window,
 };
+pub use prompt::has_prompt_draft;
 pub use protocol::{Block, BlockReason, Session, State, StatusRecord};

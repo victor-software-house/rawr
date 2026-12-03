@@ -4,7 +4,7 @@ use ctl_core::prelude::*;
 use ctl_core::shell::Script;
 use rawr_core::setup::{self, Change};
 use rawr_core::status as core_status;
-use rawr_daemon::resume;
+use rawr_daemon::{resume, suspend};
 use rawr_rex::{go, status};
 use serde::Serialize;
 
@@ -30,6 +30,10 @@ pub(crate) enum Outcome {
     Resumed(resume::Resumed),
     /// `resume --all` went through every pane that has a session.
     ResumedAll { panes: Vec<resume::all::Row> },
+    /// `suspend <target>` suspended or previewed one pane.
+    Suspended(suspend::Row),
+    /// `suspend --idle` evaluated every eligible idle pane.
+    SuspendedIdle { panes: Vec<suspend::Row> },
     /// `go` showed a session's pane in the Rex app.
     Go(go::Went),
     /// `search` listed the sessions that match.
@@ -61,6 +65,9 @@ impl Present for Outcome {
             Self::Resumed(resumed) => Document::new().verbatim(resumed.line()),
             Self::ResumedAll { panes } if panes.is_empty() => Document::new(),
             Self::ResumedAll { panes } => Document::new().table(present::resume_all_table(panes)),
+            Self::Suspended(row) => Document::new().verbatim(row.line()),
+            Self::SuspendedIdle { panes } if panes.is_empty() => Document::new(),
+            Self::SuspendedIdle { panes } => Document::new().table(present::suspend_table(panes)),
             Self::Go(went) => Document::new().verbatim(went.line()),
             Self::Search { matches } if matches.is_empty() => Document::new(),
             Self::Search { matches } => Document::new().table(search::table(matches)),
@@ -95,6 +102,8 @@ impl Present for Outcome {
             | Self::Status { panes: _ }
             | Self::Sessions { sessions: _ }
             | Self::Resumed(_)
+            | Self::Suspended(_)
+            | Self::SuspendedIdle { panes: _ }
             | Self::Go(_)
             | Self::Search { matches: _ }
             | Self::Show(_)

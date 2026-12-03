@@ -1,10 +1,14 @@
 //! Command-line argument definitions for `rawr`.
 
+use std::time::Duration;
+
+use clap::ArgGroup;
 use ctl_core::completion::CompletionCommand;
 use ctl_core::prelude::*;
 use ctl_core::shell_init::InitCommand;
+use rawr_core::config;
 use rawr_core::index::BlockId;
-use rawr_daemon::resume;
+use rawr_daemon::{resume, suspend};
 
 /// Rex Agents: Wake and Resume.
 #[derive(Debug, Parser)]
@@ -63,6 +67,13 @@ pub(crate) enum Command {
     /// With `--all`, it resumes the newest session of every pane that has one,
     /// each in its own pane, and opens no tab.
     Resume(ResumeArgs),
+    /// Suspend an idle Claude Code pane into a `rawr --startup` stand-in.
+    ///
+    /// Stops the pane's foreground Claude Code process group once it reads
+    /// `Idle` or `Done` with no working child record and no unsent prompt
+    /// draft, then starts `rawr --startup` in place once the underlying shell
+    /// returns to the foreground.
+    Suspend(SuspendArgs),
     /// Show the pane that recorded a Claude session, in the Rex app.
     ///
     /// It does what `g` does in the rawr app: it brings the pane's window into
@@ -130,6 +141,34 @@ pub(crate) struct ResumeArgs {
     /// line rawr types into a pane.
     #[arg(long, hide = true, requires = "session", conflicts_with_all = ["pane", "tab", "show"])]
     pub(crate) exec: bool,
+    #[command(flatten)]
+    pub(crate) output: FormatArgs,
+}
+
+#[derive(Debug, Args)]
+#[command(group(ArgGroup::new("selection").required(true).args(["target", "idle"])))]
+pub(crate) struct SuspendArgs {
+    /// Target Claude session UUID or Rex block ID to suspend.
+    pub(crate) target: Option<suspend::Target>,
+    /// Suspend every idle pane whose newest user or assistant transcript
+    /// message is at least this old (for example `24h` or `30m`).
+    #[arg(
+        long,
+        value_name = "DURATION",
+        value_parser = config::parse_positive_duration,
+        conflicts_with = "target"
+    )]
+    pub(crate) idle: Option<Duration>,
+    /// Wait for a busy or blocked pane to settle before suspending it.
+    #[arg(long, conflicts_with = "idle")]
+    pub(crate) wait: bool,
+    /// Preview matching panes without stopping any process.
+    #[arg(long)]
+    pub(crate) dry_run: bool,
+    /// Suspend even when an unsent prompt draft is detected or the screen
+    /// capture cannot be read.
+    #[arg(long)]
+    pub(crate) force: bool,
     #[command(flatten)]
     pub(crate) output: FormatArgs,
 }

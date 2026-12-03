@@ -41,6 +41,13 @@ pub enum Action {
         /// Target Rex block ID.
         block_id: String,
     },
+    /// Suspend an idle Claude Code pane into a stand-in.
+    Suspend {
+        /// Target Rex block ID.
+        block_id: String,
+        /// Whether the user confirmed forcing past an unsent prompt draft.
+        force: bool,
+    },
     /// The search text changed; the loop asks the daemon for matches.
     Search,
     /// A wheel report over a list, signed in lines: the loop queues it and

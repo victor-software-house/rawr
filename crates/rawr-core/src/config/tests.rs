@@ -169,3 +169,57 @@ fn an_unknown_key_names_the_file_and_line() {
     .to_string();
     assert!(error.contains("config.yaml:3:"), "{error}");
 }
+
+#[test]
+fn suspend_defaults_disable_auto_suspend_and_set_five_second_grace() {
+    let config = load("suspend-defaults", "{}\n").unwrap();
+    assert_eq!(config.suspend.after, None);
+    assert_eq!(config.suspend.grace, seconds(5));
+}
+
+#[test]
+fn suspend_parses_after_and_grace_and_rejects_zero() {
+    let config = load(
+        "suspend-values",
+        indoc! {"
+            suspend:
+              after: 24h
+              grace: 10s
+        "},
+    )
+    .unwrap();
+    assert_eq!(config.suspend.after, Some(seconds(24 * 3600)));
+    assert_eq!(config.suspend.grace, seconds(10));
+
+    for (name, body) in [
+        (
+            "suspend-zero-after",
+            indoc! {"
+                suspend:
+                  after: 0s
+            "},
+        ),
+        (
+            "suspend-zero-grace",
+            indoc! {"
+                suspend:
+                  grace: 0s
+            "},
+        ),
+    ] {
+        let error = load(name, body).unwrap_err().to_string();
+        assert!(error.contains("config.yaml:2:"), "{name}: {error}");
+    }
+
+    let invalid = Suspend {
+        after: Some(Duration::ZERO),
+        grace: Duration::from_secs(5),
+    };
+    let _ = invalid.validate().unwrap_err();
+
+    let zero_grace = Suspend {
+        after: None,
+        grace: Duration::ZERO,
+    };
+    let _ = zero_grace.validate().unwrap_err();
+}

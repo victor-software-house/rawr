@@ -28,6 +28,13 @@ fn mapped() -> Vec<(Action, Option<&'static str>)> {
             },
             Some("go"),
         ),
+        (
+            Action::Suspend {
+                block_id: "block:01a1d2ce-9e06-715b-a2fb-e1fcb3c7f67e".to_owned(),
+                force: false,
+            },
+            Some("suspend"),
+        ),
         (Action::Search, Some("search")),
         (Action::OpenFile(0), Some("show")),
         (Action::None, None),

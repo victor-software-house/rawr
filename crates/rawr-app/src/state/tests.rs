@@ -1081,3 +1081,57 @@ fn a_bar_the_pointer_leaves_fades_whichever_way_it_goes() {
     assert_eq!(app.bar_shade(Focus::Panes, t0 + ms(799)), Shade::Rest);
     assert_eq!(app.bar_shade(Focus::Panes, t0 + ms(1000)), Shade::Hidden);
 }
+
+#[test]
+fn suspend_action_handles_draft_refusal_and_confirmed_force() {
+    let mut app = App::new(None);
+    app.set_panes(vec![
+        pane("block-idle", "work/idle", Status::Idle, &["Fix lint"]),
+        pane("block-stopped", "work/stopped", Status::Stopped, &["Old"]),
+    ]);
+    app.focus = Focus::Panes;
+
+    // First `s` requests non-forced suspend of the selected live pane.
+    assert_eq!(
+        app.on_key(key(KeyCode::Char('s'))),
+        Action::Suspend {
+            block_id: "block-idle".to_owned(),
+            force: false,
+        }
+    );
+
+    // Daemon reports an unsent draft: notice explains how to force.
+    app.note_suspend_draft(
+        "block-idle".to_owned(),
+        "pane block-idle has an unsent prompt draft",
+    );
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("unsent prompt draft") && n.contains("press s again")),
+        "{:?}",
+        app.notice
+    );
+
+    // Confirming with a second `s` sends `force: true` and clears pending
+    // force.
+    assert_eq!(
+        app.on_key(key(KeyCode::Char('s'))),
+        Action::Suspend {
+            block_id: "block-idle".to_owned(),
+            force: true,
+        }
+    );
+    assert_eq!(
+        app.on_key(key(KeyCode::Char('s'))),
+        Action::Suspend {
+            block_id: "block-idle".to_owned(),
+            force: false,
+        }
+    );
+
+    // Pressing another key cancels pending forced confirmation.
+    app.note_suspend_draft("block-idle".to_owned(), "unsent draft");
+    let _ = app.on_key(key(KeyCode::Char('j')));
+    assert_eq!(app.on_key(key(KeyCode::Char('s'))), Action::None);
+}

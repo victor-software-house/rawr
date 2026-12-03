@@ -1,6 +1,7 @@
 //! What the picker knows about a Claude session: whether a running process has
 //! it open, its title, and how long ago it was active.
 
+mod idle;
 mod titles;
 
 use std::cmp::Reverse;
@@ -16,6 +17,7 @@ use std::time::{Duration, SystemTime};
 use std::{env, error, fmt, fs};
 
 use anyhow::{Context, Result, bail};
+pub use idle::{conversation_idle, last_conversation_time};
 use rustix::io::Errno;
 use rustix::process::{Pid, getpgrp, test_kill_process};
 use rustix::termios::tcgetpgrp;

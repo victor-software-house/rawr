@@ -52,6 +52,12 @@ pub fn from_records(records: &[StatusRecord]) -> Status {
     }
 }
 
+/// Whether any status record on the pane currently reports `State::Working`.
+#[must_use]
+pub fn has_working_record(records: &[StatusRecord]) -> bool {
+    records.iter().any(|record| record.state == State::Working)
+}
+
 /// The progress percentage and message line of the deciding Claude status
 /// record: waiting for the user first, then working, then the root.
 #[must_use]

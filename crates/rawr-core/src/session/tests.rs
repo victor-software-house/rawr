@@ -251,3 +251,35 @@ fn sanitize_drops_escape_sequences() {
     let multiline = ["two", "lines\tand a tab"].join("\n");
     assert_eq!(sanitize(&multiline), "two lines and a tab");
 }
+
+#[test]
+fn conversation_idle_ignores_trailing_system_and_handles_large_lines() {
+    let dir = env::temp_dir().join(format!("rawr-idle-{}", process::id()));
+    fs::create_dir_all(&dir).unwrap();
+
+    // Trailing system and progress records must not reset idle age.
+    let path = dir.join("trailing-system.jsonl");
+    let big_result = "x".repeat(250_000);
+    let content = format!(
+        "{}\n",
+        [
+            r#"{"type":"user","timestamp":"2026-11-30T10:00:00Z","message":{"content":"hello"}}"#,
+            r#"{"type":"assistant","timestamp":"2026-11-30T10:05:00Z","message":{"content":"hi"}}"#,
+            &format!(
+                r#"{{"type":"progress","timestamp":"2026-12-02T10:00:00Z","payload":"{big_result}"}}"#
+            ),
+            r#"{"type":"system","timestamp":"2026-12-02T11:50:00Z","subtype":"hook"}"#,
+        ]
+        .join("\n")
+    );
+    fs::write(&path, content).unwrap();
+
+    let now = idle::parse_rfc3339("2026-12-02T12:05:00Z").unwrap();
+    let age = conversation_idle(&path, now).unwrap();
+    assert_eq!(age, Duration::from_hours(50));
+
+    // Missing file returns None.
+    assert_eq!(last_conversation_time(&dir.join("missing.jsonl")), None);
+
+    fs::remove_dir_all(&dir).unwrap();
+}

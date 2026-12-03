@@ -17,16 +17,17 @@ mod startup;
 use std::env;
 
 use anyhow::{Context, Result};
-use cli::{Cli, Command, GoArgs, ResumeArgs, SearchArgs, ShowArgs, Target};
+use cli::{Cli, Command, GoArgs, ResumeArgs, SearchArgs, ShowArgs, SuspendArgs, Target};
 use ctl_core::prelude::*;
 use ctl_core::{format, shell};
 use outcome::Outcome;
 use rawr_app as app;
+use rawr_core::config::Config;
 #[cfg(test)]
 use rawr_core::session::Agent;
 use rawr_core::setup::{self, Mode};
 use rawr_core::{index, session, status as core_status};
-use rawr_daemon::{self as daemon, resume};
+use rawr_daemon::{self as daemon, resume, suspend};
 use rawr_rex::{Client, Endpoint, go, status};
 #[cfg(test)]
 use startup::{StartupEnv, in_rex_pane, stand_in_title};
@@ -42,6 +43,7 @@ fn main() -> ExitCode {
             Some(Command::Init(_) | Command::Completion(_)) => shell::view(None),
             Some(Command::Status(ref args)) => args.output.view(ColorMode::Auto),
             Some(Command::Resume(ref args)) => args.output.view(ColorMode::Auto),
+            Some(Command::Suspend(ref args)) => args.output.view(ColorMode::Auto),
             Some(Command::Go(ref args)) => args.output.view(ColorMode::Auto),
             Some(Command::Search(ref args)) => args.output.view(ColorMode::Auto),
             Some(Command::Show(ref args)) => args.output.view(ColorMode::Auto),
@@ -57,6 +59,7 @@ fn main() -> ExitCode {
             Some(Command::Status(args)) if args.sessions => list_sessions(),
             Some(Command::Status(_)) => list_panes(),
             Some(Command::Resume(args)) => resume_session(args),
+            Some(Command::Suspend(args)) => suspend_panes(&args),
             Some(Command::Go(args)) => go_to_pane(&args),
             Some(Command::Search(args)) => search_sessions(&args),
             Some(Command::Show(args)) => show_session(&args),
@@ -116,6 +119,39 @@ fn resume_all() -> Result<Outcome> {
         },
     )?;
     Ok(Outcome::ResumedAll { panes })
+}
+
+/// Suspends one target pane or every pane idle past `--idle`.
+fn suspend_panes(args: &SuspendArgs) -> Result<Outcome> {
+    let grace = Config::load()?.suspend.grace;
+    let options = suspend::Options {
+        busy: if args.wait {
+            suspend::BusyPolicy::Wait
+        } else {
+            suspend::BusyPolicy::Refuse
+        },
+        draft: if args.force {
+            suspend::DraftPolicy::Force
+        } else {
+            suspend::DraftPolicy::Skip
+        },
+        mode: if args.dry_run {
+            suspend::Mode::DryRun
+        } else {
+            suspend::Mode::Apply
+        },
+        grace,
+    };
+    if let Some(threshold) = args.idle {
+        let panes = suspend::idle(threshold, options)?;
+        return Ok(Outcome::SuspendedIdle { panes });
+    }
+    let target = args
+        .target
+        .as_ref()
+        .context("either a target or --idle is required")?;
+    let row = suspend::one(target, options)?;
+    Ok(Outcome::Suspended(row))
 }
 
 /// Shows the pane that recorded the session `args` names, in the Rex app.
