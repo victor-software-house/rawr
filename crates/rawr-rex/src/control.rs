@@ -2,13 +2,16 @@
 //! focusing a block, asking the Rex app to show a session, moving or
 //! floating a block, and reading and typing into a terminal.
 
+mod terminal;
+
 use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
-use serde_json::{Value, json};
+use serde_json::json;
+pub use terminal::{Input, Key, Process, Processes, Size};
 
 use super::client::Client;
 
@@ -134,6 +137,37 @@ struct ClientList {
     clients: Vec<Connected>,
 }
 
+#[derive(Debug, Deserialize)]
+struct Created {
+    #[serde(default)]
+    block_ids: Vec<String>,
+}
+
+/// Whether a newly opened Rex tab steals focus in its session.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TabFocus {
+    /// Keep focus on the user's current tab.
+    Background,
+}
+
+#[derive(Debug, Deserialize)]
+struct NewWindow {
+    window_id: String,
+    /// The schema allows `null` for the list and for each ID.
+    #[serde(default)]
+    block_ids: Option<Vec<Option<String>>>,
+}
+
+/// A tab [`Client::open_tab`] opened: its window and its one block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewTab {
+    /// Newly created Rex window identifier.
+    pub window_id: String,
+    /// The tab's block; `None` when the server sent no ID for it, which
+    /// the schema allows.
+    pub block_id: Option<String>,
+}
+
 impl Client {
     /// Returns the window and layer layout of `session_id`.
     ///
@@ -229,40 +263,6 @@ impl Client {
             .context("Rex opened the layer with no block")
     }
 
-    /// The size of the terminal in `block_id`: its columns and rows, and
-    /// the pixel size of one cell.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the server refuses the call.
-    pub fn terminal_size(&mut self, session_id: &str, block_id: &str) -> Result<Size> {
-        self.call(
-            "com.superlogical.terminal.size",
-            &json!({ "session_id": session_id, "block_id": block_id, "args": {} }),
-        )
-    }
-}
-
-#[derive(Debug, Deserialize)]
-struct Created {
-    #[serde(default)]
-    block_ids: Vec<String>,
-}
-
-/// A terminal's size, from `com.superlogical.terminal.size`.
-#[derive(Debug, Clone, Copy, Deserialize, serde::Serialize)]
-pub struct Size {
-    /// Width in terminal columns.
-    pub columns: u32,
-    /// Height in terminal rows.
-    pub rows: u32,
-    /// Width of one character cell in pixels.
-    pub cell_width_px: u32,
-    /// Height of one character cell in pixels.
-    pub cell_height_px: u32,
-}
-
-impl Client {
     /// Closes the one block `block_id`, by its ID, and nothing else: other
     /// blocks in its layer stay, and a label, which any program may set,
     /// never picks the block.
@@ -279,9 +279,7 @@ impl Client {
         )?;
         Ok(())
     }
-}
 
-impl Client {
     /// Undoes the zoom in the window that holds `block_id`, so every block
     /// in it shows.
     ///
@@ -313,16 +311,7 @@ impl Client {
         )?;
         Ok(())
     }
-}
 
-/// Whether a newly opened Rex tab steals focus in its session.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TabFocus {
-    /// Keep focus on the user's current tab.
-    Background,
-}
-
-impl Client {
     /// Opens a tab in `session_id`, labelled `label`, that runs `command` in
     /// `cwd` through the user's login shell, so it finds what their own
     /// terminals find.
@@ -373,145 +362,5 @@ impl Client {
         self.show(near, session_id, window_id)?;
         thread::sleep(Duration::from_millis(200));
         self.show(near, session_id, window_id)
-    }
-}
-
-#[derive(Debug, Deserialize)]
-struct NewWindow {
-    window_id: String,
-    /// The schema allows `null` for the list and for each ID.
-    #[serde(default)]
-    block_ids: Option<Vec<Option<String>>>,
-}
-
-/// A tab [`Client::open_tab`] opened: its window and its one block.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NewTab {
-    /// Newly created Rex window identifier.
-    pub window_id: String,
-    /// The tab's block; `None` when the server sent no ID for it, which
-    /// the schema allows.
-    pub block_id: Option<String>,
-}
-
-/// The processes of a terminal, from `com.superlogical.terminal.process`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct Processes {
-    /// The process in the foreground: the shell at its prompt, or the
-    /// command it runs.
-    #[serde(default)]
-    pub foreground: Option<Process>,
-    /// The process the terminal started, usually a shell, or `login` above
-    /// one.
-    #[serde(default)]
-    pub child: Option<Process>,
-    /// The processes between `foreground` and `child`, nearest first and
-    /// ending with `child`; absent when `foreground` is `child`.
-    #[serde(default)]
-    pub ancestors: Option<Vec<Process>>,
-}
-
-impl Processes {
-    /// Whether `pid` (or its `foreground_group`, provided only when this
-    /// process is in the foreground process group of its controlling terminal)
-    /// belongs to this Rex pane's foreground process tree.
-    ///
-    /// A background job receives `foreground_group = None` and fails when its
-    /// own PID is not foreground; an IDE or GUI terminal started from a Rex
-    /// shell runs in a separate PTY with a distinct process group.
-    #[must_use]
-    pub fn owns_process(&self, pid: u32, foreground_group: Option<u32>) -> bool {
-        self.foreground.as_ref().is_some_and(|proc| {
-            proc.pid == pid || foreground_group.is_some_and(|group| proc.pid == group)
-        }) || self.ancestors.iter().flatten().any(|proc| proc.pid == pid)
-    }
-}
-
-/// One process of a terminal.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct Process {
-    /// OS process identifier.
-    pub pid: u32,
-    /// The file name of the executable, such as `zsh`.
-    pub name: String,
-    /// The script an interpreter such as `node` or a shell runs.
-    #[serde(default)]
-    pub script: Option<String>,
-    /// The executable, with symlinks resolved; absent when Rex cannot read
-    /// it.
-    #[serde(default)]
-    pub path: Option<String>,
-}
-
-/// A key rawr presses in a pane.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Key {
-    /// Ctrl-E: the end of the input line.
-    CtrlE,
-    /// Ctrl-U: delete the input line before the cursor.
-    CtrlU,
-    /// Enter / Return key.
-    Enter,
-}
-
-impl Key {
-    /// The key as `block.event` takes it: the physical key, its modifiers,
-    /// and the code point it types without shift.
-    fn payload(self) -> Value {
-        let (key, mods, codepoint) = match self {
-            Self::CtrlE => ("key_e", "ctrl", 'e'),
-            Self::CtrlU => ("key_u", "ctrl", 'u'),
-            Self::Enter => ("enter", "", '\r'),
-        };
-        json!({
-            "key": key,
-            "mods": mods,
-            "consumed_mods": "",
-            "text": "",
-            "unshifted_codepoint": u32::from(codepoint),
-            "composing": false,
-            "action": "press",
-        })
-    }
-}
-
-/// An input event rawr sends to a pane.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Input<'a> {
-    /// Single synthetic key press.
-    Key(Key),
-    /// Text pasted as one piece.
-    Paste(&'a str),
-}
-
-impl Client {
-    /// The foreground process of the terminal `block_id` and the processes
-    /// below it.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the server refuses the call.
-    pub fn processes(&mut self, session_id: &str, block_id: &str) -> Result<Processes> {
-        self.call(
-            "com.superlogical.terminal.process",
-            &json!({ "session_id": session_id, "block_id": block_id, "args": {} }),
-        )
-    }
-
-    /// Sends `input` straight to `block_id`, past any key binding.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the server refuses the call.
-    pub fn send_input(&mut self, session_id: &str, block_id: &str, input: Input<'_>) -> Result<()> {
-        let event = match input {
-            Input::Key(key) => json!({ "type": "key", "payload": key.payload() }),
-            Input::Paste(text) => json!({ "type": "paste", "payload": { "text": text } }),
-        };
-        self.call::<_, IgnoredAny>(
-            "block.event",
-            &json!({ "session_id": session_id, "block_id": block_id, "event": event }),
-        )?;
-        Ok(())
     }
 }
