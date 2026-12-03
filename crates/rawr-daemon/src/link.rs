@@ -392,6 +392,10 @@ fn hello(
             marker: _,
         }
         | FromDaemon::Notice { text: _ }
+        | FromDaemon::SuspendDraft {
+            block: _,
+            reason: _,
+        }
         | FromDaemon::Panes { panes: _ }
         | FromDaemon::Link {
             state: _,

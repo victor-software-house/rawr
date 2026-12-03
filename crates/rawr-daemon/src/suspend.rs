@@ -396,7 +396,7 @@ fn wait_or_check_idle(
         let block = rawr_rex::Block {
             id: block_id.to_owned(),
             label: String::new(),
-            flavor: String::new(),
+            creator: None,
         };
         let records = client
             .program_status(&session, &block)?

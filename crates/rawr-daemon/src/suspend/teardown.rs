@@ -88,11 +88,11 @@ pub fn stop_process_group(
             "foreground pid {foreground_pid} shares process group with parent shell {shell_pid}; refusing to signal it"
         );
     }
-    send_group_signal(fg_pgid, Signal::Term)?;
+    send_group_signal(fg_pgid, Signal::TERM)?;
     if wait_until_shell(&mut shell_returned, grace)? {
         return Ok(());
     }
-    send_group_signal(fg_pgid, Signal::Kill)?;
+    send_group_signal(fg_pgid, Signal::KILL)?;
     if wait_until_shell(&mut shell_returned, KILL_WAIT)? {
         return Ok(());
     }
