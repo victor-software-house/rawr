@@ -146,8 +146,8 @@ pub(crate) struct Said {
     pub(crate) id: EntryId,
     pub(crate) at: Option<String>,
     pub(crate) text: String,
-    #[serde(default)]
-    pub(crate) kind: Kind,
+    #[serde(rename = "kind", default)]
+    pub(crate) role: EntryRole,
     /// The longer text the entry opens to, when it has one: a message's
     /// body, a sub-agent's prompt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -203,7 +203,8 @@ const RESULT_CHARS: usize = 2000;
 /// What an entry is, which sets the mark Claude Code draws before it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub(crate) enum Kind {
+// ast-grep-ignore: serde-buffered-input (daemon JSONL wire protocol)
+pub(crate) enum EntryRole {
     /// A prompt: `❯ text`.
     #[default]
     Prompt,
@@ -229,7 +230,7 @@ pub(crate) enum Kind {
     Tool { name: String },
 }
 
-impl Kind {
+impl EntryRole {
     /// Whether the user typed the entry, so it counts as a prompt.
     pub(crate) fn typed(&self) -> bool {
         matches!(
@@ -242,18 +243,18 @@ impl Kind {
 impl Said {
     /// What a filter matches the entry on.
     pub(crate) fn searched(&self) -> Cow<'_, str> {
-        match &self.kind {
-            Kind::Tool { name }
-            | Kind::Message { from: name }
-            | Kind::Idle { from: name, .. }
-            | Kind::Relayed { from: name } => Cow::Owned(format!("{name} {}", self.text)),
-            Kind::Prompt
-            | Kind::Command
-            | Kind::Shell
-            | Kind::Memory
-            | Kind::Ended { .. }
-            | Kind::Interrupted
-            | Kind::Reply => Cow::Borrowed(&self.text),
+        match &self.role {
+            EntryRole::Tool { name }
+            | EntryRole::Message { from: name }
+            | EntryRole::Idle { from: name, how: _ }
+            | EntryRole::Relayed { from: name } => Cow::Owned(format!("{name} {}", self.text)),
+            EntryRole::Prompt
+            | EntryRole::Command
+            | EntryRole::Shell
+            | EntryRole::Memory
+            | EntryRole::Ended { status: _ }
+            | EntryRole::Interrupted
+            | EntryRole::Reply => Cow::Borrowed(&self.text),
         }
     }
 }
@@ -273,7 +274,7 @@ pub(crate) struct Pr {
 #[derive(Debug, Deserialize)]
 struct Record<'line> {
     #[serde(rename = "type", borrow, default)]
-    kind: Cow<'line, str>,
+    tag: Cow<'line, str>,
     #[serde(borrow, default)]
     timestamp: Option<Cow<'line, str>>,
     #[serde(rename = "gitBranch", borrow, default)]
@@ -316,7 +317,7 @@ struct Usage {
 #[derive(Debug, Deserialize)]
 struct Part<'line> {
     #[serde(rename = "type", borrow, default)]
-    kind: Cow<'line, str>,
+    tag: Cow<'line, str>,
     #[serde(borrow, default)]
     text: Option<Cow<'line, str>>,
     #[serde(borrow, default)]
@@ -368,8 +369,8 @@ struct Input<'line> {
     url: Option<Cow<'line, str>>,
     #[serde(borrow, default)]
     query: Option<Cow<'line, str>>,
-    #[serde(borrow, default)]
-    subagent_type: Option<Cow<'line, str>>,
+    #[serde(rename = "subagent_type", borrow, default)]
+    subagent: Option<Cow<'line, str>>,
     #[serde(borrow, default)]
     to: Option<Cow<'line, str>>,
     #[serde(default)]
@@ -743,10 +744,9 @@ fn complete_line_start(file: &mut fs::File, byte: u64, len: u64) -> Option<u64> 
     // that is longer than the most read back too, the entries before it are
     // the nearest, so the place is where the last whole line ends.
     match start.checked_sub(1) {
-        Some(before) => match line_start(file, before).ok()? {
-            Some(found) => Some(found),
-            None => last_line_end(file, len),
-        },
+        Some(before) => line_start(file, before)
+            .ok()?
+            .or_else(|| last_line_end(file, len)),
         None => Some(0),
     }
 }
@@ -822,7 +822,7 @@ fn results_after(file: &mut fs::File, from: u64, len: u64, stretch: &mut Stretch
         }
         at += u64::try_from(read).ok()?;
         if let Ok(record) = serde_json::from_slice::<Record<'_>>(&line)
-            && record.kind == "user"
+            && record.tag == "user"
             && !record.is_meta
             && !record.summary
             && !record.sidechain
@@ -1093,7 +1093,7 @@ fn add(stretch: &mut Stretch, record: Record<'_>, line: u64) {
     if let Some(branch) = record.git_branch.filter(|branch| !branch.is_empty()) {
         facts.branch = Some(branch.into_owned());
     }
-    match record.kind.as_ref() {
+    match record.tag.as_ref() {
         "pr-link" => {
             if let (Some(repo), Some(number), Some(url)) =
                 (record.pr_repository, record.pr_number, record.pr_url)
@@ -1120,7 +1120,7 @@ fn add(stretch: &mut Stretch, record: Record<'_>, line: u64) {
             {
                 let cwd = record.cwd.as_deref();
                 for part in &parts {
-                    match part.kind.as_ref() {
+                    match part.tag.as_ref() {
                         "tool_use" => call(stretch, at, cwd, part, &mut place),
                         // Claude's own words, as its reply rows show them.
                         "text" => {
@@ -1133,7 +1133,7 @@ fn add(stretch: &mut Stretch, record: Record<'_>, line: u64) {
                                         id: place.take(),
                                         at: at.map(str::to_owned),
                                         text,
-                                        kind: Kind::Reply,
+                                        role: EntryRole::Reply,
                                         more: None,
                                         call: None,
                                         result: None,
@@ -1167,7 +1167,7 @@ fn add(stretch: &mut Stretch, record: Record<'_>, line: u64) {
                         id: place.take(),
                         at: record.timestamp.as_deref().map(str::to_owned),
                         text,
-                        kind,
+                        role: kind,
                         more,
                         call: None,
                         result: None,
@@ -1187,7 +1187,7 @@ fn entry(content: &RawValue) -> Option<Shown> {
         text.into_owned()
     } else {
         let parts = serde_json::from_str::<Vec<Part<'_>>>(content.get()).ok()?;
-        if parts.iter().any(|part| part.kind == "tool_result") {
+        if parts.iter().any(|part| part.tag == "tool_result") {
             return None;
         }
         parts
@@ -1209,7 +1209,7 @@ fn entry(content: &RawValue) -> Option<Shown> {
 }
 
 /// An entry's kind, the text it shows, and the longer text it opens to.
-type Shown = (Kind, String, Option<String>);
+type Shown = (EntryRole, String, Option<String>);
 
 /// How many characters of an entry's text the facts keep.
 const TEXT_CHARS: usize = 4000;
@@ -1241,7 +1241,7 @@ fn results(stretch: &mut Stretch, content: &RawValue) {
     let Ok(parts) = serde_json::from_str::<Vec<Part<'_>>>(content.get()) else {
         return;
     };
-    for part in parts.iter().filter(|part| part.kind == "tool_result") {
+    for part in parts.iter().filter(|part| part.tag == "tool_result") {
         let Some(call) = part.tool_use_id.as_deref() else {
             continue;
         };
@@ -1276,7 +1276,7 @@ fn result_text(content: &RawValue) -> String {
     serde_json::from_str::<Vec<Part<'_>>>(content.get()).map_or_default(|parts| {
         parts
             .iter()
-            .map(|part| match part.kind.as_ref() {
+            .map(|part| match part.tag.as_ref() {
                 "image" => "[Image]".to_owned(),
                 _ => part.text.as_deref().unwrap_or_default().to_owned(),
             })
@@ -1299,7 +1299,7 @@ fn said_as(text: &str) -> Option<Shown> {
     if text == "[Request interrupted by user]"
         || text == "[Request interrupted by user for tool use]"
     {
-        return Some((Kind::Interrupted, "Interrupted".to_owned(), None));
+        return Some((EntryRole::Interrupted, "Interrupted".to_owned(), None));
     }
     // A message's own lead line comes before its tag.
     let body = if text.starts_with(PEER_LEAD) || text.starts_with(RELAY_LEAD) {
@@ -1318,11 +1318,11 @@ fn said_as(text: &str) -> Option<Shown> {
         }
         return Some(match attribute(body, "summary") {
             Some(summary) => (
-                Kind::Message { from },
+                EntryRole::Message { from },
                 summary.to_owned(),
                 Some(inner.to_owned()),
             ),
-            None => (Kind::Message { from }, inner.to_owned(), None),
+            None => (EntryRole::Message { from }, inner.to_owned(), None),
         });
     }
     if body.starts_with("<cross-session-message") {
@@ -1336,39 +1336,41 @@ fn said_as(text: &str) -> Option<Shown> {
             .unwrap_or("peer");
         let what = element(body, "cross-session-message").unwrap_or_default();
         return Some((
-            Kind::Message {
+            EntryRole::Message {
                 from: from.to_owned(),
             },
             what.to_owned(),
             None,
         ));
     }
-    if body.starts_with("<channel source=\"") {
+    if body.starts_with(r#"<channel source=""#) {
         let source = attribute(body, "source").unwrap_or_default();
         let server = source.rsplit(':').next().unwrap_or(source);
-        let from = match attribute(body, "user") {
-            Some(user) => format!("{server} · {user}"),
-            None => server.to_owned(),
-        };
+        let from = attribute(body, "user")
+            .map_or_else(|| server.to_owned(), |user| format!("{server} · {user}"));
         let what = element(body, "channel").unwrap_or_default();
-        return Some((Kind::Relayed { from }, what.to_owned(), None));
+        return Some((EntryRole::Relayed { from }, what.to_owned(), None));
     }
     if text.starts_with("<command-name>") || text.starts_with("<command-message>") {
         let name = element(text, "command-name")
             .or_else(|| element(text, "command-message"))?
             .trim_start_matches('/');
         if element(text, "skill-format").is_some() {
-            return Some((Kind::Command, format!("Skill({name})"), None));
+            return Some((EntryRole::Command, format!("Skill({name})"), None));
         }
         let args = element(text, "command-args").unwrap_or_default();
-        return Some((Kind::Command, format!("/{name} {args}"), None));
+        return Some((EntryRole::Command, format!("/{name} {args}"), None));
     }
     if text.starts_with("<bash-input>") {
-        return Some((Kind::Shell, element(text, "bash-input")?.to_owned(), None));
+        return Some((
+            EntryRole::Shell,
+            element(text, "bash-input")?.to_owned(),
+            None,
+        ));
     }
     if text.contains("<user-memory-input>") {
         return Some((
-            Kind::Memory,
+            EntryRole::Memory,
             element(text, "user-memory-input")?.to_owned(),
             None,
         ));
@@ -1380,14 +1382,14 @@ fn said_as(text: &str) -> Option<Shown> {
         }
         let summary = element(text, "summary")?;
         let status = element(text, "status").unwrap_or_default().to_owned();
-        return Some((Kind::Ended { status }, summary.to_owned(), None));
+        return Some((EntryRole::Ended { status }, summary.to_owned(), None));
     }
     // Shell output, command output, ticks, caveats, wakes and the rest of
     // what Claude Code sends as a user line draw nothing here.
     if text.starts_with('<') {
         return None;
     }
-    Some((Kind::Prompt, text.to_owned(), None))
+    Some((EntryRole::Prompt, text.to_owned(), None))
 }
 
 /// One of the notes Claude Code's teammates send as JSON, as Claude Code
@@ -1418,7 +1420,7 @@ fn teammate_note(from: String, json: &str) -> Option<Shown> {
                 })
                 .unwrap_or_default();
             (
-                Kind::Idle {
+                EntryRole::Idle {
                     from,
                     how: how.to_owned(),
                 },
@@ -1432,14 +1434,14 @@ fn teammate_note(from: String, json: &str) -> Option<Shown> {
                 .map_or_default(|id| id.as_str().map_or_else(|| id.to_string(), str::to_owned));
             let subject = field("taskSubject").map_or_default(|subject| format!(" ({subject})"));
             (
-                Kind::Message { from },
+                EntryRole::Message { from },
                 format!("Completed task #{id}{subject}"),
                 None,
             )
         }
         "shutdown_approved" => return None,
         "shutdown_request" => (
-            Kind::Message { from },
+            EntryRole::Message { from },
             format!(
                 "Shutdown request{}",
                 field("reason").map_or_default(|reason| format!(": {reason}"))
@@ -1447,7 +1449,7 @@ fn teammate_note(from: String, json: &str) -> Option<Shown> {
             None,
         ),
         "shutdown_rejected" => (
-            Kind::Message { from },
+            EntryRole::Message { from },
             format!(
                 "Shutdown rejected{}",
                 field("reason").map_or_default(|reason| format!(": {reason}"))
@@ -1455,7 +1457,7 @@ fn teammate_note(from: String, json: &str) -> Option<Shown> {
             None,
         ),
         "plan_approval_request" => (
-            Kind::Message { from },
+            EntryRole::Message { from },
             "Plan approval request".to_owned(),
             field("planContent"),
         ),
@@ -1465,7 +1467,7 @@ fn teammate_note(from: String, json: &str) -> Option<Shown> {
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false);
             (
-                Kind::Message { from },
+                EntryRole::Message { from },
                 if approved {
                     "✓ Plan approved"
                 } else {
@@ -1476,7 +1478,7 @@ fn teammate_note(from: String, json: &str) -> Option<Shown> {
             )
         }
         "task_assignment" => (
-            Kind::Message { from },
+            EntryRole::Message { from },
             format!(
                 "Task #{} assigned: {}",
                 field("taskId").unwrap_or_default(),
@@ -1485,7 +1487,7 @@ fn teammate_note(from: String, json: &str) -> Option<Shown> {
             field("description"),
         ),
         _ => (
-            Kind::Message { from },
+            EntryRole::Message { from },
             field("content")
                 .or_else(|| field("summary"))
                 .unwrap_or_else(|| json.to_owned()),
@@ -1513,7 +1515,7 @@ fn element<'text>(text: &'text str, name: &str) -> Option<&'text str> {
 
 /// The value of the first `name="…"` attribute in `text`.
 fn attribute<'text>(text: &'text str, name: &str) -> Option<&'text str> {
-    let key = format!(" {name}=\"");
+    let key = format!(r#" {name}=""#);
     let start = text.find(&key)? + key.len();
     let end = start + text.get(start..)?.find('"')?;
     text.get(start..end)
@@ -1603,7 +1605,7 @@ fn call(
                 id: place.take(),
                 at: at.map(str::to_owned),
                 text: clean(&what),
-                kind: Kind::Tool { name: shown },
+                role: EntryRole::Tool { name: shown },
                 more: more
                     .map(|more| clean(&more))
                     .filter(|more| !more.is_empty()),
@@ -1652,16 +1654,16 @@ fn tool_line(
         ),
         "Grep" | "Glob" => {
             let mut what = format!(
-                "pattern: \"{}\"",
+                r#"pattern: "{}""#,
                 input.pattern.as_deref().unwrap_or_default()
             );
             if let Some(dir) = input.path.as_ref() {
-                let _ = write!(what, ", path: \"{}\"", shown_path(dir, cwd));
+                let _ = write!(what, r#", path: "{}""#, shown_path(dir, cwd));
             }
             ("Search".to_owned(), what)
         }
         "Agent" | "Task" => {
-            let shown = match input.subagent_type.as_deref() {
+            let shown = match input.subagent.as_deref() {
                 None | Some("" | "general-purpose") => "Agent",
                 Some(kind) => kind,
             };
@@ -1677,7 +1679,7 @@ fn tool_line(
         ),
         "WebSearch" => (
             "Web Search".to_owned(),
-            format!("\"{}\"", input.query.as_deref().unwrap_or_default()),
+            format!(r#""{}""#, input.query.as_deref().unwrap_or_default()),
         ),
         "Skill" => (
             "Skill".to_owned(),
@@ -1748,839 +1750,7 @@ fn shown_path(path: &str, cwd: Option<&str>) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::fmt::Write as _;
-    use std::fs::{self, File, OpenOptions};
-    use std::io::{BufRead, BufReader, ErrorKind, Write as _};
-    use std::os::unix::net::UnixStream;
-    use std::path::PathBuf;
-    use std::time::{Duration, Instant};
-    use std::{env, process, thread};
-
-    use serde_json::value::RawValue;
-    use serde_json::{Value, json};
-
-    use super::{
-        AHEAD, EntryId, Facts, KEEP, LINE_MOST, List, RESULT_CHARS, Reading, Said, Stretch,
-        TEXT_CHARS, Way, around, clean, page, read_forward, results, tasks,
-    };
-    use crate::daemon::{FromDaemon, ToDaemon};
-
-    /// A transcript of `turns` turns: a prompt, then a reply that creates
-    /// a task, edits a file and, every fifth turn, carries a long text, so
-    /// some lines are longer than one part.
-    fn transcript(turns: usize) -> String {
-        let mut text = String::new();
-        for turn in 0..turns {
-            let at = format!("2026-01-01T00:{:02}:{:02}Z", turn / 60 % 60, turn % 60);
-            // The last turn's edit gets its result at the start of this one.
-            if turn > 0 {
-                let _ = write!(
-                    text,
-                    r#"{{"type":"user","timestamp":"{at}","message":{{"content":[{{"type":"tool_result","tool_use_id":"e{}","content":"edited {}"}}]}}}}"#,
-                    turn - 1,
-                    turn - 1
-                );
-                text.push('\n');
-            }
-            let _ = write!(
-                text,
-                r#"{{"type":"user","timestamp":"{at}","gitBranch":"b{}","message":{{"content":"prompt {turn}"}}}}"#,
-                turn / 100
-            );
-            text.push('\n');
-            let long = if turn % 5 == 0 {
-                "x".repeat(300_000)
-            } else {
-                String::new()
-            };
-            let _ = write!(
-                text,
-                r#"{{"type":"assistant","timestamp":"{at}","message":{{"model":"m{}","usage":{{"output_tokens":{turn}}},"content":[{{"type":"text","text":"{long}"}},{{"type":"tool_use","name":"TaskCreate","input":{{"subject":"task {turn}"}}}},{{"type":"tool_use","name":"TaskUpdate","input":{{"taskId":"{}","status":"completed"}}}},{{"type":"tool_use","id":"e{turn}","name":"Edit","input":{{"file_path":"f{}"}}}}]}}}}"#,
-                turn / 50,
-                turn / 2 + 1,
-                turn % 7
-            );
-            text.push('\n');
-        }
-        text
-    }
-
-    #[test]
-    fn text_that_fits_once_cleaned_gets_no_ellipsis() {
-        let text = format!("{}{}", "a".repeat(TEXT_CHARS), "\u{1}".repeat(10));
-        assert_eq!(clean(&text), "a".repeat(TEXT_CHARS));
-    }
-
-    #[test]
-    fn a_long_tool_result_ends_with_an_ellipsis() {
-        let content = json!([{
-            "type": "tool_result",
-            "tool_use_id": "call-1",
-            "content": "x".repeat(RESULT_CHARS + 5),
-        }]);
-        let content = RawValue::from_string(content.to_string()).expect("a raw value");
-        let mut stretch = Stretch::default();
-        results(&mut stretch, &content);
-        let (call, outcome) = stretch.results.pop().expect("a result");
-        assert_eq!(call, "call-1");
-        assert_eq!(outcome.text.chars().count(), RESULT_CHARS + 1);
-        assert!(outcome.text.ends_with('…'));
-    }
-
-    fn file(name: &str, text: &str) -> PathBuf {
-        let path = env::temp_dir().join(format!("rawr-facts-{name}-{}.jsonl", process::id()));
-        fs::write(&path, text).expect("write the transcript");
-        path
-    }
-
-    /// The facts of the whole file, read from its first line on.
-    fn forward(path: &PathBuf) -> Facts {
-        let mut opened = File::open(path).expect("open the transcript");
-        let (stretch, _) = read_forward(&mut opened, 0).expect("read the transcript");
-        let mut facts = stretch.facts;
-        facts.tasks = tasks(&stretch.ops);
-        facts.whole = true;
-        facts
-    }
-
-    #[test]
-    fn reading_back_gives_what_reading_forward_does() {
-        let path = file("back", &transcript(400));
-        let mut reading = Reading::default();
-        assert_eq!(reading.catch_up(&path), Some(true));
-        let mut steps = 0;
-        while !reading.whole() {
-            reading.step_back(&path).expect("step back");
-            steps += 1;
-        }
-        assert!(steps > 1, "the transcript took {steps} parts");
-        assert_eq!(reading.facts(), forward(&path));
-        // Each edit but the last has its result, though parts split them.
-        let results = reading
-            .facts()
-            .activity
-            .iter()
-            .filter(|said| said.result.is_some())
-            .count();
-        assert_eq!(results, KEEP - 1);
-        let _ = fs::remove_file(path);
-    }
-
-    /// Every entry of the log and the activity, by id.
-    fn ids(facts: &Facts) -> Vec<EntryId> {
-        facts
-            .log
-            .iter()
-            .chain(&facts.activity)
-            .map(|said| said.id)
-            .collect()
-    }
-
-    #[test]
-    fn a_line_read_twice_gives_the_same_ids() {
-        let path = file("ids", &transcript(40));
-        let first = forward(&path);
-        // Read again, from the newest line back in parts, and once more
-        // from the first line.
-        let mut reading = Reading::default();
-        reading.catch_up(&path).expect("catch up");
-        while !reading.whole() {
-            reading.step_back(&path).expect("step back");
-        }
-        let again = reading.facts();
-        assert_eq!(ids(&first), ids(&again));
-        assert_eq!(ids(&first), ids(&forward(&path)));
-        let all = ids(&first);
-        assert!(all.len() > 1);
-        // No two entries share an id, and an assistant line that gives several
-        // entries numbers them in order.
-        let mut sorted = all.clone();
-        sorted.sort();
-        sorted.dedup();
-        assert_eq!(sorted.len(), all.len());
-        assert!(
-            sorted.iter().any(|id| id.index > 0),
-            "a line gave more than one entry"
-        );
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn the_newest_lines_come_first() {
-        let path = file("first", &transcript(400));
-        let mut reading = Reading::default();
-        reading.catch_up(&path).expect("catch up");
-        reading.step_back(&path).expect("step back");
-        let facts = reading.facts();
-        assert!(!facts.whole);
-        assert_eq!(facts.last_prompt.as_deref(), Some("prompt 399"));
-        assert_eq!(facts.model.as_deref(), Some("m7"));
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn every_entry_is_counted_past_the_ones_kept() {
-        let path = file("totals", &transcript(400));
-        let mut reading = Reading::default();
-        reading.catch_up(&path).expect("catch up");
-        reading.step_back(&path).expect("step back");
-        // Part of the transcript is read: the count is of the lines so far,
-        // and older entries may exist.
-        let partial = reading.facts();
-        assert!(!partial.whole);
-        assert!(partial.activity_total < 400, "{}", partial.activity_total);
-        assert!(partial.older(List::Activity));
-        while !reading.whole() {
-            reading.step_back(&path).expect("step back");
-        }
-        let facts = reading.facts();
-        // Each turn has one prompt and one edit, and every fifth turn a reply.
-        assert_eq!((facts.log_total, facts.activity_total), (480, 400));
-        assert_eq!((facts.log.len(), facts.activity.len()), (KEEP, KEEP));
-        assert!(facts.older(List::Log) && facts.older(List::Activity));
-        assert_eq!(facts, forward(&path));
-        let _ = fs::remove_file(path);
-
-        // A transcript that fits in the facts has nothing older.
-        let path = file("small", &transcript(40));
-        let mut reading = Reading::default();
-        reading.catch_up(&path).expect("catch up");
-        while !reading.whole() {
-            reading.step_back(&path).expect("step back");
-        }
-        let facts = reading.facts();
-        assert_eq!(facts.activity_total, 40);
-        assert!(!facts.older(List::Log) && !facts.older(List::Activity));
-        let _ = fs::remove_file(path);
-    }
-
-    /// One line of a transcript.
-    fn line(value: &Value) -> String {
-        format!("{value}\n")
-    }
-
-    fn prompt(text: &str) -> String {
-        line(&json!({
-            "type": "user",
-            "timestamp": "2026-01-01T00:00:00Z",
-            "message": {"content": text},
-        }))
-    }
-
-    /// A reply with `parts`, such as text and tool calls.
-    fn reply(parts: &[Value]) -> String {
-        line(&json!({
-            "type": "assistant",
-            "timestamp": "2026-01-01T00:00:01Z",
-            "message": {"model": "m", "content": parts},
-        }))
-    }
-
-    fn text(text: &str) -> Value {
-        json!({"type": "text", "text": text})
-    }
-
-    fn bash(id: &str, command: &str) -> Value {
-        json!({"type": "tool_use", "id": id, "name": "Bash", "input": {"command": command}})
-    }
-
-    /// What the call `id` gave back.
-    fn output(id: &str, out: &str) -> String {
-        line(&json!({
-            "type": "user",
-            "timestamp": "2026-01-01T00:00:02Z",
-            "message": {"content": [{"type": "tool_result", "tool_use_id": id, "content": out}]},
-        }))
-    }
-
-    /// `count` turns, each of three lines: a prompt, a reply with a call, and
-    /// the call's result.
-    fn turns(count: usize) -> Vec<String> {
-        (0..count)
-            .map(|turn| {
-                [
-                    prompt(&format!("prompt {turn}")),
-                    reply(&[
-                        text(&format!("reply {turn}")),
-                        bash(&format!("c{turn}"), &format!("echo {turn}")),
-                    ]),
-                    output(&format!("c{turn}"), &format!("out {turn}")),
-                ]
-                .concat()
-            })
-            .collect()
-    }
-
-    /// What `list` has of a transcript's facts.
-    fn of(facts: &Facts, list: List) -> Vec<Said> {
-        facts.entries(list).to_vec()
-    }
-
-    #[test]
-    fn a_page_holds_the_entries_before_the_one_asked() {
-        let all = turns(1000);
-        let path = file("older", &all.concat());
-        // The same lines, ending where the page ends, read as the daemon reads
-        // them for the facts.
-        let ends = |turns: usize| forward(&file("prefix", &all[..turns].concat()));
-        let window = forward(&path);
-        for (list, ended) in [(List::Activity, 700), (List::Log, 850)] {
-            let first = of(&window, list)[0].id;
-            let got = page(&path, Way::Older, list, first, 100).expect("a page");
-            assert_eq!(got.entries, of(&ends(ended), list)[200..], "{list:?}");
-            assert!(got.more, "{list:?}");
-        }
-        let got = page(
-            &path,
-            Way::Older,
-            List::Activity,
-            of(&window, List::Activity)[0].id,
-            100,
-        )
-        .expect("a page");
-        // Counted from the newest of 1,000 calls, the newest 300 are held, and
-        // the page is calls 301 to 400.
-        let texts: Vec<_> = got.entries.iter().map(|said| said.text.as_str()).collect();
-        assert_eq!(texts.first(), Some(&"echo 600"));
-        assert_eq!(texts.last(), Some(&"echo 699"));
-        assert!(got.entries.iter().all(|said| said.result.is_some()));
-        let _ = fs::remove_file(path);
-        let _ = fs::remove_file(
-            env::temp_dir().join(format!("rawr-facts-prefix-{}.jsonl", process::id())),
-        );
-    }
-
-    #[test]
-    fn the_first_entries_of_a_session() {
-        let path = file("first-entries", &turns(3).concat());
-        let all = of(&forward(&path), List::Activity);
-        let got = page(&path, Way::Older, List::Activity, all[1].id, 100).expect("a page");
-        assert_eq!(got.entries, all[..1]);
-        assert!(!got.more);
-        let got = page(&path, Way::Older, List::Activity, all[0].id, 100).expect("a page");
-        assert_eq!((got.entries.len(), got.more), (0, false));
-        let _ = fs::remove_file(path);
-    }
-
-    /// A reply with the calls `one` and `two`, then the result of `one`, that
-    /// is `one_out`, after `between`, then the result of `two`.
-    fn two_calls(between: &str, one_out: &str) -> String {
-        [
-            prompt("run both"),
-            reply(&[
-                text("both"),
-                bash("one", "echo one"),
-                bash("two", "echo two"),
-            ]),
-            between.to_owned(),
-            output("one", one_out),
-            output("two", "two out"),
-        ]
-        .concat()
-    }
-
-    #[test]
-    fn a_result_just_past_the_page() {
-        let path = file("past", &two_calls("", "one out"));
-        let both = of(&forward(&path), List::Activity);
-        // The page ends inside the reply that makes both calls, so the result
-        // of the first is on a line after the page's last.
-        let got = page(&path, Way::Older, List::Activity, both[1].id, 100).expect("a page");
-        assert_eq!(got.entries.len(), 1);
-        assert_eq!(got.entries[0].id, both[0].id);
-        assert_eq!(
-            got.entries[0]
-                .result
-                .as_ref()
-                .map(|outcome| outcome.text.as_str()),
-            Some("one out")
-        );
-        assert!(!got.more);
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn a_result_far_past_the_page_is_left_out() {
-        let filler = line(&json!({
-            "type": "user",
-            "timestamp": "2026-01-01T00:00:01Z",
-            "message": {"content": [{"type": "text", "text": "x".repeat(usize::try_from(AHEAD).expect("a size"))}]},
-        }));
-        let path = file("far", &two_calls(&filler, "one out"));
-        let both = of(&forward(&path), List::Activity);
-        let got = page(&path, Way::Older, List::Activity, both[1].id, 100).expect("a page");
-        assert_eq!(got.entries.len(), 1);
-        assert_eq!(got.entries[0].result, None);
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn a_result_in_a_line_longer_than_the_cap_is_left_out() {
-        let long = "x".repeat(usize::try_from(LINE_MOST).expect("a size") + (1 << 20));
-        let path = file("long", &two_calls("", &long));
-        let both = of(&forward(&path), List::Activity);
-        let got = page(&path, Way::Older, List::Activity, both[1].id, 100).expect("a page");
-        assert_eq!(got.entries.len(), 1);
-        assert_eq!(got.entries[0].result, None);
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn a_page_of_a_sparse_list_stops_at_the_cap_and_the_next_goes_on() {
-        // Ten prompts, each followed by a call that gives no entry of the
-        // conversation and a result of 1.5 MiB.
-        let turns: Vec<String> = (0..10)
-            .map(|turn| {
-                [
-                    prompt(&format!("prompt {turn}")),
-                    reply(&[bash(&format!("c{turn}"), "echo")]),
-                    output(&format!("c{turn}"), &"x".repeat(3 << 19)),
-                ]
-                .concat()
-            })
-            .collect();
-        let path = file("sparse", &turns.concat());
-        let last = of(&forward(&path), List::Log)[9].id;
-        let mut at = last;
-        let mut found = Vec::new();
-        let mut pages = 0;
-        loop {
-            let got = page(&path, Way::Older, List::Log, at, 100).expect("a page");
-            pages += 1;
-            // A page reads about 4 MiB past its first entry, and holds the
-            // entries it found, so a long list takes several.
-            assert!(got.entries.len() < 5, "{} entries", got.entries.len());
-            found.splice(0..0, got.entries.iter().map(|said| said.text.clone()));
-            let Some(first) = got.entries.first() else {
-                break;
-            };
-            at = first.id;
-            if !got.more {
-                break;
-            }
-            assert!(pages < 20);
-        }
-        assert!(pages > 2);
-        let expected: Vec<String> = (0..9).map(|turn| format!("prompt {turn}")).collect();
-        assert_eq!(found, expected);
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn pages_chain_back_to_the_first_line() {
-        let path = file("chain", &turns(1000).concat());
-        let window = of(&forward(&path), List::Activity);
-        let mut at = window[0].id;
-        let mut texts = Vec::new();
-        let mut pages = 0;
-        loop {
-            let got = page(&path, Way::Older, List::Activity, at, 100).expect("a page");
-            pages += 1;
-            texts.splice(0..0, got.entries.iter().map(|said| said.text.clone()));
-            let Some(first) = got.entries.first() else {
-                break;
-            };
-            at = first.id;
-            if !got.more {
-                break;
-            }
-        }
-        assert_eq!(pages, 7);
-        let expected: Vec<String> = (0..700).map(|turn| format!("echo {turn}")).collect();
-        assert_eq!(texts, expected);
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn a_newer_page_reloads_what_follows_an_entry() {
-        let path = file("newer", &turns(1000).concat());
-        let window = of(&forward(&path), List::Activity);
-        let got = page(&path, Way::Newer, List::Activity, window[10].id, 50).expect("a page");
-        assert_eq!(got.entries, window[11..61]);
-        assert!(got.more);
-        let end = page(&path, Way::Newer, List::Activity, window[290].id, 50).expect("a page");
-        assert_eq!(end.entries, window[291..]);
-        assert!(!end.more);
-        let log = of(&forward(&path), List::Log);
-        let got = page(&path, Way::Newer, List::Log, log[10].id, 50).expect("a page");
-        assert_eq!(got.entries, log[11..61]);
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn a_page_around_the_start_or_the_end_gives_the_hundred_nearest_that_edge() {
-        let text = turns(250).concat();
-        let path = file("around-ends", &text);
-        let calls = of(&forward(&path), List::Activity);
-        assert_eq!(calls.len(), 250);
-        let start = around(&path, List::Activity, 0, 100).expect("a page");
-        assert_eq!(start.entries, calls[..100]);
-        assert_eq!(start.place, Some(calls[0].id));
-        assert!(!start.older && start.newer);
-        let last = u64::try_from(text.len()).expect("a size");
-        let end = around(&path, List::Activity, last, 100).expect("a page");
-        assert_eq!(end.entries, calls[150..]);
-        assert_eq!(end.place, Some(calls[249].id));
-        assert!(end.older && !end.newer);
-        // A place past the end is the end.
-        let past = around(&path, List::Activity, u64::MAX, 100).expect("a page");
-        assert_eq!(past, end);
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn a_page_around_the_middle_has_the_entries_either_side_of_the_place() {
-        let all = turns(250);
-        let text = all.concat();
-        let path = file("around-middle", &text);
-        let calls = of(&forward(&path), List::Activity);
-        for share in [250_000, 500_000, 731_000] {
-            let byte = text.len() * share / 1_000_000;
-            let at = u64::try_from(byte).expect("a size");
-            let got = around(&path, List::Activity, at, 100).expect("a page");
-            assert_eq!(got.entries.len(), 100, "{share}");
-            assert!(got.older && got.newer, "{share}");
-            // The entries follow one another in the transcript.
-            let first = calls
-                .iter()
-                .position(|said| said.id == got.entries[0].id)
-                .expect("an entry of the transcript");
-            assert_eq!(got.entries, calls[first..first + 100], "{share}");
-            // The place is the first entry at or after the line the byte is
-            // in, and half the page is before it.
-            let line = text[..byte].rfind('\n').map_or(0, |at| at + 1);
-            let place = got.place.expect("a place");
-            assert!(
-                place.line >= u64::try_from(line).expect("a small number"),
-                "{share}"
-            );
-            let at = got.entries.iter().position(|said| said.id == place);
-            assert_eq!(at, Some(50), "{share}");
-            assert!(got.entries[49].id.line < u64::try_from(line).expect("a small number"));
-        }
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn a_page_around_a_byte_in_a_line_not_yet_whole_stops_before_it() {
-        let mut text = turns(250).concat();
-        let calls = of(&forward(&file("around-whole", &text)), List::Activity);
-        text.push_str(r#"{"type":"assistant","message":{"content":[{"type":"tool_"#);
-        let path = file("around-partial", &text);
-        let got = around(&path, List::Activity, u64::MAX, 100).expect("a page");
-        assert_eq!(got.entries, calls[150..]);
-        // A transcript of one line with no break has nothing to give.
-        let only = file("around-one", "{\"type\":\"user\"");
-        let got = around(&only, List::Log, 500_000, 100).expect("a page");
-        assert_eq!(got.entries, []);
-        assert_eq!(got.place, None);
-        let _ = fs::remove_file(path);
-        let _ = fs::remove_file(only);
-    }
-
-    #[test]
-    fn a_page_around_a_place_in_a_line_longer_than_the_cap_gives_entries_not_an_error() {
-        let before = turns(100).concat();
-        // A prompt 1 MiB over the most a line is read back, then more turns.
-        let long = prompt(&"x".repeat(usize::try_from(LINE_MOST).expect("a size") + (1 << 20)));
-        let text = [before.as_str(), long.as_str(), turns(100).concat().as_str()].concat();
-        let path = file("around-long", &text);
-        let calls = of(&forward(&path), List::Activity);
-        assert_eq!(calls.len(), 200);
-        // A byte in the line's tail, more than the cap past where it starts.
-        let at = u64::try_from(before.len()).expect("a size") + LINE_MOST + (512 << 10);
-        let got = around(&path, List::Activity, at, 100).expect("a page, not an error");
-        // The line after the long one is the nearest to start at.
-        assert_eq!(got.place, Some(calls[100].id));
-        assert_eq!(got.entries, calls[50..150]);
-        assert!(got.older && got.newer);
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn a_page_around_a_place_in_a_last_line_longer_than_the_cap_gives_the_entries_before_it() {
-        let long = prompt(&"x".repeat(usize::try_from(LINE_MOST).expect("a size") + (1 << 20)));
-        let text = [turns(100).concat().as_str(), long.as_str()].concat();
-        let path = file("around-last-long", &text);
-        let calls = of(&forward(&path), List::Activity);
-        assert_eq!(calls.len(), 100);
-        // A byte in the tail of the last line, more than the cap past its
-        // start.
-        let at = u64::try_from(text.len() - (512 << 10)).expect("a size");
-        let got = around(&path, List::Activity, at, 100).expect("a page, not an error");
-        assert_eq!(got.entries, calls);
-        assert_eq!(got.place, Some(calls[99].id));
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn a_page_around_a_place_in_a_last_line_over_the_cap_not_yet_whole_stops_before_it() {
-        let whole = turns(100).concat();
-        let long = prompt(&"x".repeat(usize::try_from(LINE_MOST).expect("a size") + (1 << 20)));
-        // The line has no line break yet.
-        let text = [whole.as_str(), long.trim_end()].concat();
-        let path = file("around-last-partial", &text);
-        // A prompt and a reply for each turn.
-        let said = of(&forward(&path), List::Log);
-        assert_eq!(said.len(), 200);
-        let at = u64::try_from(text.len() - (512 << 10)).expect("a size");
-        let got = around(&path, List::Log, at, 100).expect("a page, not an error");
-        assert_eq!(got.entries, said[100..]);
-        assert_eq!(got.place, Some(said[199].id));
-        let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn a_page_around_a_transcript_that_is_gone_is_an_error() {
-        let path = env::temp_dir().join("rawr-facts-around-gone.jsonl");
-        let error = around(&path, List::Log, 0, 100).expect_err("no page");
-        assert_eq!(error.kind(), ErrorKind::NotFound);
-    }
-
-    #[test]
-    fn a_page_of_a_transcript_that_is_gone_is_an_error() {
-        let path = env::temp_dir().join("rawr-facts-gone.jsonl");
-        let id = EntryId { line: 0, index: 0 };
-        let error = page(&path, Way::Older, List::Log, id, 100).expect_err("no page");
-        assert_eq!(error.kind(), ErrorKind::NotFound);
-    }
-
-    /// The size of the result of tool call `turn` of the timing transcript: a
-    /// few calls give long results, as a build or a file read does.
-    const fn result_size(turn: usize) -> usize {
-        match turn % 50 {
-            0 => 120_000,
-            1..=5 => 12_000,
-            _ => 1_500,
-        }
-    }
-
-    /// The time at the 95th percentile of `times`.
-    fn p95(times: &mut [Duration]) -> Duration {
-        times.sort();
-        times[times.len() * 95 / 100]
-    }
-
-    /// Round trips of a page of 100 entries of each list, over a socket pair as
-    /// the daemon and a window talk, on an invented transcript of 50 MB, in a
-    /// release build:
-    /// `cargo test --release -- --ignored page_round_trip --nocapture`.
-    #[test]
-    #[ignore = "a timing run, in a release build"]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one run that writes the transcript, serves the pages and times them"
-    )]
-    fn page_round_trip_on_a_transcript_of_fifty_megabytes() {
-        // Turns of a prompt, a reply with a call, and its result, until the
-        // transcript is 50 MB; the offsets of the lines the pages start at.
-        let mut body = String::new();
-        let mut starts = Vec::new();
-        while body.len() < 50 << 20 {
-            let turn = starts.len();
-            let prompt_at = body.len();
-            body.push_str(&prompt(&format!("prompt {turn}: change the tax code")));
-            let reply_at = body.len();
-            body.push_str(&reply(&[
-                text(&format!("reply {turn}: reading the file first")),
-                bash(&format!("c{turn}"), &format!("grep -rn tax src/part{turn}")),
-            ]));
-            let out = "a line of the output of the command\n".repeat(result_size(turn) / 36);
-            body.push_str(&output(&format!("c{turn}"), &out));
-            starts.push((prompt_at, reply_at));
-        }
-        let path = file("timing", &body);
-        let turns = starts.len();
-        drop(body);
-        let (client, server) = UnixStream::pair().expect("a socket pair");
-        let daemon = {
-            let path = path.clone();
-            thread::spawn(move || {
-                let mut requests = BufReader::new(server.try_clone().expect("a clone"));
-                let mut server = server;
-                let mut line = String::new();
-                while requests.read_line(&mut line).is_ok_and(|read| read > 0) {
-                    let ToDaemon::Older {
-                        list,
-                        before,
-                        count,
-                        ..
-                    } = serde_json::from_str(&line).expect("a request")
-                    else {
-                        panic!("the request is an older");
-                    };
-                    let got = page(&path, Way::Older, list, before, count).expect("a page");
-                    let mut answer = serde_json::to_vec(&FromDaemon::Page {
-                        path: path.clone(),
-                        list,
-                        way: Way::Older,
-                        at: before,
-                        entries: got.entries,
-                        more: got.more,
-                        failed: None,
-                    })
-                    .expect("an answer");
-                    answer.push(b'\n');
-                    server.write_all(&answer).expect("write the answer");
-                    line.clear();
-                }
-            })
-        };
-        let mut answers = BufReader::new(client.try_clone().expect("a clone"));
-        let mut client = client;
-        let mut times = Vec::new();
-        let mut line = String::new();
-        // A fixed run of pseudo-random places in the transcript, past the first
-        // pages, for both lists.
-        let mut seed: u64 = 7;
-        for round in 0..400 {
-            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-            let turn = 150 + usize::try_from(seed >> 33).expect("a number") % (turns - 150);
-            let (list, line_at, index) = if round % 2 == 0 {
-                (List::Activity, starts[turn].1, 1)
-            } else {
-                (List::Log, starts[turn].0, 0)
-            };
-            let before = EntryId {
-                line: u64::try_from(line_at).expect("an offset"),
-                index,
-            };
-            let began = Instant::now();
-            let mut request = serde_json::to_vec(&ToDaemon::Older {
-                path: path.clone(),
-                list,
-                before,
-                count: 100,
-            })
-            .expect("a request");
-            request.push(b'\n');
-            client.write_all(&request).expect("send the request");
-            line.clear();
-            answers.read_line(&mut line).expect("read the answer");
-            let FromDaemon::Page { entries, .. } = serde_json::from_str(&line).expect("an answer")
-            else {
-                panic!("the answer is a page");
-            };
-            times.push(began.elapsed());
-            assert_eq!(entries.len(), 100);
-        }
-        drop(client);
-        drop(answers);
-        daemon.join().expect("the daemon thread ends");
-        let size = fs::metadata(&path).expect("the file").len();
-        times.sort();
-        let (median, slowest) = (times[times.len() / 2], times[times.len() - 1]);
-        let p95 = p95(&mut times);
-        eprintln!(
-            "{turns} turns, {} MiB; 400 pages of 100 entries: median {median:?}, p95 {p95:?}, max {slowest:?}",
-            size >> 20,
-        );
-        let _ = fs::remove_file(path);
-        assert!(p95 < Duration::from_millis(20), "p95 {p95:?}");
-    }
-
-    #[test]
-    fn lines_written_later_add_to_a_partial_read() {
-        let all = transcript(400);
-        let cut = all.len() / 2 + 3;
-        // The cut falls inside a line, which waits until it is whole.
-        let path = file("grow", &all[..cut]);
-        let mut reading = Reading::default();
-        reading.catch_up(&path).expect("catch up");
-        reading.step_back(&path).expect("step back");
-        let mut more = OpenOptions::new()
-            .append(true)
-            .open(&path)
-            .expect("open to append");
-        more.write_all(&all.as_bytes()[cut..]).expect("append");
-        assert_eq!(reading.catch_up(&path), Some(true));
-        while !reading.whole() {
-            reading.step_back(&path).expect("step back");
-        }
-        assert_eq!(reading.facts(), forward(&path));
-        assert_eq!(reading.catch_up(&path), Some(false));
-        let _ = fs::remove_file(path);
-    }
-}
+mod tests;
 
 #[cfg(test)]
-mod entries {
-    use super::{Kind, said_as};
-
-    fn shown(text: &str) -> Option<(Kind, String, Option<String>)> {
-        said_as(text)
-    }
-
-    #[test]
-    fn user_lines_show_as_claude_code_draws_them() {
-        assert_eq!(
-            shown("fix the build"),
-            Some((Kind::Prompt, "fix the build".to_owned(), None))
-        );
-        assert_eq!(
-            shown(
-                "<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>42</command-args>"
-            ),
-            Some((Kind::Command, "/review 42".to_owned(), None))
-        );
-        assert_eq!(
-            shown("<bash-input>ls -la</bash-input>"),
-            Some((Kind::Shell, "ls -la".to_owned(), None))
-        );
-        assert_eq!(
-            shown(
-                "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Build finished</summary>\n</task-notification>"
-            ),
-            Some((
-                Kind::Ended {
-                    status: "completed".to_owned()
-                },
-                "Build finished".to_owned(),
-                None
-            ))
-        );
-        assert_eq!(
-            shown(
-                "Another Claude session sent a message:\n<cross-session-message from-name=\"notes\">Done with the draft</cross-session-message>"
-            ),
-            Some((
-                Kind::Message {
-                    from: "notes".to_owned()
-                },
-                "Done with the draft".to_owned(),
-                None
-            ))
-        );
-        assert_eq!(
-            shown(
-                "<teammate-message teammate_id=\"writer\" summary=\"Draft ready\">\nThe draft is in place.\n</teammate-message>"
-            ),
-            Some((
-                Kind::Message {
-                    from: "writer".to_owned()
-                },
-                "Draft ready".to_owned(),
-                Some("The draft is in place.".to_owned())
-            ))
-        );
-        assert_eq!(
-            shown("[Request interrupted by user]"),
-            Some((Kind::Interrupted, "Interrupted".to_owned(), None))
-        );
-        assert_eq!(
-            shown("<bash-stdout>out</bash-stdout><bash-stderr></bash-stderr>"),
-            None
-        );
-        assert_eq!(
-            shown("<local-command-caveat>Caveat</local-command-caveat>"),
-            None
-        );
-        assert_eq!(
-            shown(
-                "<task-notification>\n<tool-use-id>t1</tool-use-id>\n<task-type>tool_call</task-type>\n<summary>x</summary></task-notification>"
-            ),
-            None
-        );
-    }
-}
+mod entries;

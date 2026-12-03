@@ -2,8 +2,8 @@ use std::mem;
 use std::time::{Duration, Instant};
 
 use super::{
-    BEAT_REPORTS, BEAT_STEP, Clock, FPS, Focus, Pacer, Report, Wait, Wake, WheelBeat, WheelQueue,
-    state,
+    BEAT_REPORTS, BEAT_STEP, Clock, FPS, Focus, Motion, Pacer, Report, Wait, Wake, WheelBeat,
+    WheelQueue, state,
 };
 
 /// Lines one wheel report moves in these tests.
@@ -182,7 +182,12 @@ fn play_scene(
     for _ in 0..100_000 {
         let spinner = (now < t0 + scene.spinner_until)
             .then(|| t0 + SPIN * u32::try_from(spin_at(now) + 1).expect("a small number"));
-        let wait = pacer.wait(now < t0 + scene.moving_until, &[spinner]);
+        let motion = if now < t0 + scene.moving_until {
+            Motion::Moving
+        } else {
+            Motion::Still
+        };
+        let wait = pacer.wait(motion, &[spinner]);
         let next = script.peek().map(|input| input.0);
         let (at, by_input) = match (next, wait) {
             (Some(input), Some(wait)) if input >= wait.at => (wait.at, false),
@@ -272,7 +277,7 @@ fn a_gesture_draws_evenly_spaced_frames() {
             "{gap:?}"
         );
     }
-    assert_eq!(pacer.wait(false, &[None]), None);
+    assert_eq!(pacer.wait(Motion::Still, &[None]), None);
 }
 
 /// A batch of 6 reports every 16 ms moves 6 lines on each of the 2 frames
@@ -665,9 +670,9 @@ fn only_a_frame_the_wheel_moves_spins() {
     let t0 = Instant::now();
     let ms = Duration::from_millis;
     let mut pacer = Pacer::new(t0);
-    assert_eq!(pacer.wait(false, &[None]), None);
+    assert_eq!(pacer.wait(Motion::Still, &[None]), None);
     assert_eq!(
-        pacer.wait(true, &[None]),
+        pacer.wait(Motion::Moving, &[None]),
         Some(Wait {
             at: t0 + ms(16),
             spin: false
@@ -687,17 +692,17 @@ fn only_a_frame_the_wheel_moves_spins() {
     };
     pacer.wake(&wake);
     let next = pacer.clock.next();
-    assert_eq!(pacer.wait(false, &[None]), None);
+    assert_eq!(pacer.wait(Motion::Still, &[None]), None);
     pacer.queues[state::slot(Focus::Session)].push(LINES, t0 + ms(2));
     assert_eq!(
-        pacer.wait(false, &[Some(next + ms(5))]),
+        pacer.wait(Motion::Still, &[Some(next + ms(5))]),
         Some(Wait {
             at: next,
             spin: true
         })
     );
     assert_eq!(
-        pacer.wait(false, &[Some(t0 + ms(2))]),
+        pacer.wait(Motion::Still, &[Some(t0 + ms(2))]),
         Some(Wait {
             at: t0 + ms(2),
             spin: false
@@ -705,7 +710,7 @@ fn only_a_frame_the_wheel_moves_spins() {
     );
     // A list whose scroll was set another way has no report left to move it.
     pacer.reset(&[Focus::Session], &mut Vec::new());
-    assert_eq!(pacer.wait(false, &[None]), None);
+    assert_eq!(pacer.wait(Motion::Still, &[None]), None);
 }
 
 /// While focus is on the move it draws every 16 ms. The pointer's wakes every

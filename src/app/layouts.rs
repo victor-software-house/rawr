@@ -28,12 +28,19 @@ pub(crate) struct Laid {
     pub(crate) tail: Option<usize>,
 }
 
+/// Whether an entry is laid out folded or expanded.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) enum Folding {
+    Folded,
+    Open,
+}
+
 /// The laid out entries of the transcript shown, at one width.
 #[derive(Debug, Default)]
 pub(crate) struct Layouts {
     transcript: Option<PathBuf>,
     width: usize,
-    entries: HashMap<(EntryId, bool), Laid>,
+    entries: HashMap<(EntryId, Folding), Laid>,
     /// How many entries were laid out, for the tests.
     #[cfg(test)]
     laid: usize,
@@ -52,8 +59,13 @@ impl Layouts {
     }
 
     /// The entry `id`, open or folded, laid out by `lay` unless it is held.
-    pub(crate) fn get(&mut self, id: EntryId, open: bool, lay: impl FnOnce() -> Laid) -> &Laid {
-        self.entries.entry((id, open)).or_insert_with(|| {
+    pub(crate) fn get(
+        &mut self,
+        id: EntryId,
+        folding: Folding,
+        lay: impl FnOnce() -> Laid,
+    ) -> &Laid {
+        self.entries.entry((id, folding)).or_insert_with(|| {
             #[cfg(test)]
             {
                 self.laid += 1;
@@ -91,14 +103,14 @@ impl Layouts {
 mod tests {
     use std::path::Path;
 
-    use super::{Laid, Layouts};
+    use super::{Folding, Laid, Layouts};
     use crate::app::facts::EntryId;
 
     #[test]
     fn clear_drops_entries_and_resets_transcript_state() {
         let mut layouts = Layouts::default();
         layouts.show(Path::new("/work/session.jsonl"), 80);
-        let _ = layouts.get(EntryId { line: 1, index: 0 }, false, || Laid {
+        let _ = layouts.get(EntryId { line: 1, index: 0 }, Folding::Folded, || Laid {
             lines: Vec::new(),
             indent: 0,
             folds: false,

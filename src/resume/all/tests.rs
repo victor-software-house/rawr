@@ -10,8 +10,14 @@ use super::*;
 use crate::resume::Place;
 use crate::rex::fake::FakeServer;
 
-const HANDSHAKE: &str = include_str!("../../../testdata/rex/handshake.jsonl");
-const LISTING: &str = include_str!("../../../testdata/rex/resume-all-listing.jsonl");
+const HANDSHAKE: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/testdata/rex/handshake.jsonl"
+));
+const LISTING: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/testdata/rex/resume-all-listing.jsonl"
+));
 
 const REX_SESSION: &str = "session:0190a000-0000-7000-8000-00000000000a";
 const UNPASTEABLE: &str = "the rawr binary's path has a character a shell could read as syntax";

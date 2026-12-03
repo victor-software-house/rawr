@@ -37,13 +37,13 @@ const KEYWORDS: [&str; 22] = [
 /// left out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Slot {
-    pub(crate) kind: SlotKind,
+    pub(crate) shape: SlotShape,
     pub(crate) optional: bool,
 }
 
 /// What an argument holds, in Rex's words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SlotKind {
+pub(crate) enum SlotShape {
     /// A flag that takes no value.
     Boolean,
     /// An argument that takes several values.
@@ -54,16 +54,16 @@ pub(crate) enum SlotKind {
 
 impl Slot {
     /// The type as `rex.action`'s `args` writes it, such as `string?`.
-    pub(crate) fn rex_type(self) -> String {
-        let kind = match self.kind {
-            SlotKind::Boolean => "boolean",
-            SlotKind::Array => "array",
-            SlotKind::String => "string",
+    pub(crate) fn rex_signature(self) -> String {
+        let shape = match self.shape {
+            SlotShape::Boolean => "boolean",
+            SlotShape::Array => "array",
+            SlotShape::String => "string",
         };
         if self.optional {
-            format!("{kind}?")
+            format!("{shape}?")
         } else {
-            kind.to_owned()
+            shape.to_owned()
         }
     }
 }
@@ -91,22 +91,20 @@ fn slot(arg: &Arg) -> Slot {
         || arg
             .get_num_args()
             .is_some_and(|range| range.max_values() > 1);
-    let kind = if !arg.get_action().takes_values() {
-        SlotKind::Boolean
+    let shape = if !arg.get_action().takes_values() {
+        SlotShape::Boolean
     } else if several {
-        SlotKind::Array
+        SlotShape::Array
     } else {
-        SlotKind::String
+        SlotShape::String
     };
     Slot {
-        kind,
+        shape,
         optional: !arg.is_required_set(),
     }
 }
 
-/// The fixed part of `rawr.lua`: the probe for the binary, the shared `run`
-/// function, and the loop that registers each entry of `actions`.
-const BODY: &str = include_str!("rawr.lua");
+use crate::assets::RAWR_LUA as BODY;
 
 /// `rawr.lua` for the binary at `exe`: `bin` and one `actions` entry for
 /// each of [`ACTIONS`] that `command` has, then [`BODY`]. The file does
@@ -138,7 +136,7 @@ fn entry(path: &[&str], command: &Command) -> String {
         .map_or_else(|| about.clone(), ToString::to_string);
     let args: Vec<String> = slots(command)
         .into_iter()
-        .map(|(key, slot)| format!("{} = {}", lua_key(&key), lua_string(&slot.rex_type())))
+        .map(|(key, slot)| format!("{} = {}", lua_key(&key), lua_string(&slot.rex_signature())))
         .collect();
     let args = if args.is_empty() {
         "{}".to_owned()

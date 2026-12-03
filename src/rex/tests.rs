@@ -8,18 +8,48 @@ use anyhow::Result;
 
 use super::events::Event;
 use super::fake::{FakeServer, after_hang_up};
-use super::{Block, Client, Endpoint, Kind, Session, State, StatusRecord};
+use super::{Block, BlockReason, Client, Endpoint, Session, State, StatusRecord};
 
-const HANDSHAKE: &str = include_str!("../../testdata/rex/handshake.jsonl");
-const LISTING: &str = include_str!("../../testdata/rex/listing.jsonl");
-const PROGRAM_STATUS: &str = include_str!("../../testdata/rex/program-status.jsonl");
-const REFUSED: &str = include_str!("../../testdata/rex/refused.jsonl");
-const EVENTS: &str = include_str!("../../testdata/rex/events.jsonl");
-const EVENTS_MALFORMED: &str = include_str!("../../testdata/rex/events-malformed.jsonl");
-const HANGUP_SENDS: &str = include_str!("../../testdata/rex/hangup-sends.jsonl");
-const HANGUP_EXPECT: &str = include_str!("../../testdata/rex/hangup-expect.jsonl");
-const REVISION_WELCOME: &str = include_str!("../../testdata/rex/revision-welcome.jsonl");
-const REVISION_REFUSED: &str = include_str!("../../testdata/rex/revision-refused.jsonl");
+const HANDSHAKE: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/testdata/rex/handshake.jsonl"
+));
+const LISTING: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/testdata/rex/listing.jsonl"
+));
+const PROGRAM_STATUS: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/testdata/rex/program-status.jsonl"
+));
+const REFUSED: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/testdata/rex/refused.jsonl"
+));
+const EVENTS: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/testdata/rex/events.jsonl"
+));
+const EVENTS_MALFORMED: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/testdata/rex/events-malformed.jsonl"
+));
+const HANGUP_SENDS: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/testdata/rex/hangup-sends.jsonl"
+));
+const HANGUP_EXPECT: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/testdata/rex/hangup-expect.jsonl"
+));
+const REVISION_WELCOME: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/testdata/rex/revision-welcome.jsonl"
+));
+const REVISION_REFUSED: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/testdata/rex/revision-refused.jsonl"
+));
 
 const WORK: &str = "session:0190a000-0000-7000-8000-00000000000a";
 const SHELL: &str = "block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f08";
@@ -45,7 +75,7 @@ fn claude(id: &str, state: State, app: Option<&str>) -> StatusRecord {
         state,
         app: app.map(str::to_owned),
         effective_app: Some("claude-code".to_owned()),
-        kind: None,
+        wait: None,
         progress: None,
         msg: None,
     }
@@ -68,9 +98,9 @@ fn an_endpoint_is_a_percent_decoded_unix_path() {
             "/home/dev/Library/Application Support/rex/server.sock"
         ))
     );
-    assert!(Endpoint::parse("tcp://127.0.0.1:7000").is_err());
-    assert!(Endpoint::parse("unix:///rex%2").is_err());
-    assert!(Endpoint::parse("unix:///rex%zz").is_err());
+    let _ = Endpoint::parse("tcp://127.0.0.1:7000").expect_err("tcp scheme is refused");
+    let _ = Endpoint::parse("unix:///rex%2").expect_err("short percent escape is refused");
+    let _ = Endpoint::parse("unix:///rex%zz").expect_err("non-hex percent escape is refused");
 }
 
 #[test]
@@ -145,7 +175,7 @@ fn program_status_reads_the_records_and_a_closed_block_or_session_has_none() {
         state: State::Idle,
         app: None,
         effective_app: None,
-        kind: None,
+        wait: None,
         progress: None,
         msg: None,
     };
@@ -153,7 +183,7 @@ fn program_status_reads_the_records_and_a_closed_block_or_session_has_none() {
         records,
         Some(vec![
             StatusRecord {
-                kind: Some(Kind::Permission),
+                wait: Some(BlockReason::Permission),
                 ..claude("", State::Blocked, Some("claude-code"))
             },
             claude("agent-1", State::Working, None),

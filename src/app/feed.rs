@@ -212,15 +212,25 @@ fn follow(updates: &Sender<Update>) -> Result<()> {
                 }
                 true
             }
-            Event::ProgramStatusRemoved { block_id, ids, .. } => match panes.get_mut(&block_id) {
+            Event::ProgramStatusRemoved {
+                session_id: _,
+                block_id,
+                ids,
+            } => match panes.get_mut(&block_id) {
                 Some(pane) => {
                     pane.records.retain(|record| !ids.contains(&record.id));
                     true
                 }
                 None => false,
             },
-            Event::BlockClosed { block_id, .. } => panes.remove(&block_id).is_some(),
-            Event::BlockCreated { session_id, .. } => {
+            Event::BlockClosed {
+                session_id: _,
+                block_id,
+            } => panes.remove(&block_id).is_some(),
+            Event::BlockCreated {
+                session_id,
+                block_id: _,
+            } => {
                 relist(&mut lister, &watch.sessions, &session_id, &mut panes)?;
                 true
             }

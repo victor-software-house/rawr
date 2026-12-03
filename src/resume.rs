@@ -20,7 +20,7 @@ use serde::Serialize;
 
 use crate::daemon::link;
 use crate::index::{self, BlockId};
-use crate::rex::{Client, Endpoint, Input, Key, Processes, Session, session_is_gone};
+use crate::rex::{Client, Endpoint, Input, Key, Processes, Session, TabFocus, session_is_gone};
 use crate::session::Agent;
 use crate::{catalog, session};
 
@@ -44,8 +44,8 @@ impl SessionId {
 }
 
 impl fmt::Display for SessionId {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.0)
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
     }
 }
 
@@ -73,8 +73,8 @@ impl FromStr for SessionId {
 pub(crate) struct ParseSessionIdError;
 
 impl fmt::Display for ParseSessionIdError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a session ID is a UUID, such as 0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10")
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a session ID is a UUID, such as 0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10")
     }
 }
 
@@ -398,8 +398,8 @@ fn tab_session(home: Option<Session>, near: Option<&str>) -> Result<String> {
 pub(crate) struct PaneOnlyRefused(String);
 
 impl fmt::Display for PaneOnlyRefused {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.0)
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
     }
 }
 
@@ -752,7 +752,7 @@ fn open_tab(
             "--resume".to_owned(),
             session.to_string(),
         ],
-        false,
+        TabFocus::Background,
     )?;
     if focus == Focus::Show {
         client.show_new_tab(near.unwrap_or(rex_session), rex_session, &tab.window_id)?;

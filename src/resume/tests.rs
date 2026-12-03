@@ -1,18 +1,39 @@
 //! `rawr resume` against recorded process results under
 //! `testdata/process/` and a fake Rex server.
 
-use std::{env, fs, process};
+use std::env;
 
 use super::*;
 use crate::rex::fake::FakeServer;
 
-const HANDSHAKE: &str = include_str!("../../testdata/rex/handshake.jsonl");
-const PANE: &str = include_str!("../../testdata/rex/resume-pane.jsonl");
-const CHANGED: &str = include_str!("../../testdata/rex/resume-changed.jsonl");
-const WINDOW: &str = include_str!("../../testdata/rex/resume-window.jsonl");
-const OTHER_PROGRAM: &str = include_str!("../../testdata/rex/resume-other-program.jsonl");
-const PLACE_SHELL: &str = include_str!("../../testdata/rex/resume-place-shell.jsonl");
-const TAB_NEAR: &str = include_str!("../../testdata/rex/resume-tab-near.jsonl");
+const HANDSHAKE: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/testdata/rex/handshake.jsonl"
+));
+const PANE: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/testdata/rex/resume-pane.jsonl"
+));
+const CHANGED: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/testdata/rex/resume-changed.jsonl"
+));
+const WINDOW: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/testdata/rex/resume-window.jsonl"
+));
+const OTHER_PROGRAM: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/testdata/rex/resume-other-program.jsonl"
+));
+const PLACE_SHELL: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/testdata/rex/resume-place-shell.jsonl"
+));
+const TAB_NEAR: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/testdata/rex/resume-tab-near.jsonl"
+));
 
 const SESSION: &str = "0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10";
 const REX_SESSION: &str = "session:0190a000-0000-7000-8000-00000000000a";
@@ -105,8 +126,10 @@ fn a_live_session_is_refused_and_names_its_block() {
         error.to_string(),
         format!("session {SESSION} already runs, in block {BLOCK}; rawr started nothing")
     );
-    assert!(refuse_live(&session(), &live, None).is_err());
-    assert!(refuse_live(&session(), &HashSet::new(), Some(&block(BLOCK))).is_ok());
+    let _ =
+        refuse_live(&session(), &live, None).expect_err("live session without block is refused");
+    refuse_live(&session(), &HashSet::new(), Some(&block(BLOCK)))
+        .expect("non-live session is accepted");
 }
 
 #[test]
@@ -228,7 +251,7 @@ fn the_newest_index_entry_wins_over_older_ones_and_the_transcript() {
 
 /// A fixture under `testdata/`. The index entries that name an existing
 /// transcript give its path from the package root, where `cargo test` runs.
-fn data(folder: &str) -> PathBuf {
+fn fixture_dir(folder: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("testdata")
         .join(folder)
@@ -240,8 +263,8 @@ const SHOP: &str = "5e2a7c10-93b4-4d68-a1f5-7c0e4b9d3a21";
 #[test]
 fn the_newest_entry_whose_transcript_exists_wins() {
     let found = locate(
-        &data("locate/missing-newest"),
-        &data("claude"),
+        &fixture_dir("locate/missing-newest"),
+        &fixture_dir("claude"),
         &SHOP.parse().unwrap(),
     )
     .unwrap();
@@ -255,8 +278,13 @@ fn the_newest_entry_whose_transcript_exists_wins() {
 
 #[test]
 fn no_entry_with_a_transcript_takes_the_catalog_folder_and_the_newest_block() {
-    let claude = data("claude");
-    let found = locate(&data("locate/none-exist"), &claude, &SHOP.parse().unwrap()).unwrap();
+    let claude = fixture_dir("claude");
+    let found = locate(
+        &fixture_dir("locate/none-exist"),
+        &claude,
+        &SHOP.parse().unwrap(),
+    )
+    .unwrap();
     assert_eq!(
         found.block,
         Some(block("0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f21"))
@@ -271,7 +299,7 @@ fn no_entry_with_a_transcript_takes_the_catalog_folder_and_the_newest_block() {
 
 #[test]
 fn an_entry_whose_transcript_nothing_has_is_still_found() {
-    let found = locate(&data("state"), &data("claude"), &session()).unwrap();
+    let found = locate(&fixture_dir("state"), &fixture_dir("claude"), &session()).unwrap();
     assert_eq!(
         found.block,
         Some(block("0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f01"))

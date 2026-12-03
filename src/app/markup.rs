@@ -278,7 +278,12 @@ impl Markdown {
     fn start(&mut self, tag: Tag<'_>) {
         match tag {
             Tag::Paragraph | Tag::Table(_) => self.start_block(),
-            Tag::Heading { level, .. } => {
+            Tag::Heading {
+                level,
+                id: _,
+                classes: _,
+                attrs: _,
+            } => {
                 self.start_block();
                 self.push(|style| match level {
                     HeadingLevel::H1 => {
@@ -329,7 +334,12 @@ impl Markdown {
             Tag::Emphasis => self.push(|style| style.add_modifier(Modifier::ITALIC)),
             Tag::Strong => self.push(|style| style.add_modifier(Modifier::BOLD)),
             Tag::Strikethrough => self.push(|style| style.add_modifier(Modifier::CROSSED_OUT)),
-            Tag::Link { .. } => self.push(|style| style.add_modifier(Modifier::UNDERLINED)),
+            Tag::Link {
+                link_type: _,
+                dest_url: _,
+                title: _,
+                id: _,
+            } => self.push(|style| style.add_modifier(Modifier::UNDERLINED)),
             Tag::TableCell => {
                 if !self.runs.is_empty() {
                     self.runs.push(Span::styled(" │ ", dim()));
@@ -344,7 +354,12 @@ impl Markdown {
             | Tag::TableRow
             | Tag::Superscript
             | Tag::Subscript
-            | Tag::Image { .. }
+            | Tag::Image {
+                link_type: _,
+                dest_url: _,
+                title: _,
+                id: _,
+            }
             | Tag::MetadataBlock(_) => {}
         }
     }

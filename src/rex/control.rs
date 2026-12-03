@@ -40,7 +40,8 @@ pub(crate) struct Window {
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct Layer {
     /// `tiled` for the layer that fills the window; anything else floats.
-    pub(crate) kind: String,
+    #[serde(rename = "kind")]
+    pub(crate) layout: String,
     /// `[x, y, w, h]`, fractions of the window.
     pub(crate) bounds: [f64; 4],
     /// `minimized` for a floating layer that is not drawn.
@@ -59,7 +60,7 @@ pub(crate) struct LayerBlock {
 
 impl Layer {
     pub(crate) fn floats(&self) -> bool {
-        self.kind != "tiled"
+        self.layout != "tiled"
     }
 
     pub(crate) fn minimized(&self) -> bool {
@@ -98,15 +99,16 @@ impl View {
 #[derive(Debug, Deserialize)]
 struct Connected {
     client_id: String,
-    #[serde(default)]
-    info: Option<ClientInfo>,
+    #[serde(rename = "info", default)]
+    client: Option<ClientIdentity>,
     #[serde(default)]
     session_ids: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
-struct ClientInfo {
-    kind: String,
+struct ClientIdentity {
+    #[serde(rename = "kind")]
+    role: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -148,7 +150,12 @@ impl Client {
         let apps: Vec<&Connected> = list
             .clients
             .iter()
-            .filter(|client| client.info.as_ref().is_some_and(|info| info.kind == "app"))
+            .filter(|connected| {
+                connected
+                    .client
+                    .as_ref()
+                    .is_some_and(|identity| identity.role == "app")
+            })
             .collect();
         let app = apps
             .iter()
@@ -285,11 +292,16 @@ impl Client {
     }
 }
 
+/// Whether a newly opened Rex tab steals focus in its session.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TabFocus {
+    Background,
+}
+
 impl Client {
     /// Opens a tab in `session_id`, labelled `label`, that runs `command` in
     /// `cwd` through the user's login shell, so it finds what their own
-    /// terminals find. With `focus` the tab becomes the session's active
-    /// one; without it the user's view stays where it is.
+    /// terminals find.
     ///
     /// # Errors
     ///
@@ -300,14 +312,16 @@ impl Client {
         label: &str,
         cwd: &str,
         command: &[String],
-        focus: bool,
+        focus: TabFocus,
     ) -> Result<NewTab> {
         let created: NewWindow = self.call(
             "session.new_window",
             &json!({
                 "session_id": session_id,
                 "window_label": label,
-                "focus": focus,
+                "focus": match focus {
+                    TabFocus::Background => false,
+                },
                 "layout": { "block": {
                     "flavor": "com.superlogical.terminal.shell",
                     "label": "claude",
