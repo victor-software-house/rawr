@@ -22,15 +22,16 @@ mod show;
 mod status;
 
 use std::collections::HashSet;
-use std::env;
 use std::io::{self, IsTerminal};
 use std::path::Path;
+use std::{env, process};
 
 use anyhow::{Context, Result};
 use ctl_core::completion::CompletionCommand;
 use ctl_core::format;
 use ctl_core::prelude::*;
 use ctl_core::shell::{self, Script};
+use ctl_core::shell_init::{Hook, InitCommand};
 use serde::Serialize;
 
 use crate::config::Config;
@@ -130,6 +131,8 @@ enum Command {
         #[command(subcommand)]
         target: Target,
     },
+    #[command(flatten)]
+    Init(InitCommand),
     #[command(flatten)]
     Completion(CompletionCommand),
 }
@@ -272,6 +275,8 @@ enum Outcome {
         module: String,
         init: String,
     },
+    /// `init` printed a shell's startup hook script.
+    Init(Script),
     /// `completion` printed a shell's registration script.
     Completion(Script),
 }
@@ -309,7 +314,7 @@ impl Present for Outcome {
                 }
                 Change::Unchanged => format!("{module} is current, and {init} requires it"),
             }),
-            Self::Completion(script) => script.present(),
+            Self::Init(script) | Self::Completion(script) => script.present(),
         }
     }
 
@@ -330,6 +335,7 @@ impl Present for Outcome {
                 module: _,
                 init: _,
             }
+            | Self::Init(_)
             | Self::Completion(_) => 0,
             Self::Nothing => 1,
         }
@@ -340,9 +346,10 @@ fn main() -> ExitCode {
     App::<Cli>::new("rawr")
         .completion()
         // The script is the whole result, so it prints plain whatever the
-        // terminal, as `source <(rawr completion zsh)` needs.
+        // terminal, as `eval "$(rawr init zsh)"` and
+        // `source <(rawr completion zsh)` need.
         .view(|cli| match cli.command {
-            Some(Command::Completion(_)) => shell::view(None),
+            Some(Command::Init(_) | Command::Completion(_)) => shell::view(None),
             Some(Command::Status(ref args)) => args.output.view(ColorMode::Auto),
             Some(Command::Resume(ref args)) => args.output.view(ColorMode::Auto),
             Some(Command::Go(ref args)) => args.output.view(ColorMode::Auto),
@@ -369,6 +376,7 @@ fn main() -> ExitCode {
             Some(Command::Setup {
                 target: Target::Rex { dry_run },
             }) => setup_rex(if dry_run { Mode::DryRun } else { Mode::Write }),
+            Some(Command::Init(command)) => init_script(&command),
             Some(Command::Completion(command)) => Ok(Outcome::Completion(command.script("rawr")?)),
         })
 }
@@ -415,16 +423,47 @@ fn pane_agents(live: &HashSet<String>) -> Result<Vec<Agent>> {
 /// otherwise prints nothing and returns [`Outcome::Closed`], since a new
 /// shell runs it in every pane.
 fn startup() -> Result<Outcome> {
-    if !io::stderr().is_terminal()
-        || in_other_terminal(
-            env::var("TERM_PROGRAM").ok().as_deref(),
-            env::var("TERMINAL_EMULATOR").ok().as_deref(),
-        )
-    {
+    if !io::stderr().is_terminal() {
+        return Ok(Outcome::Closed);
+    }
+    let term_program = env::var("TERM_PROGRAM").ok();
+    let rex_block = env::var("REX_BLOCK").ok();
+    let rex_session = env::var("REX_SESSION").ok();
+    let terminal_emulator = env::var("TERMINAL_EMULATOR").ok();
+    let vscode_pid = env::var("VSCODE_PID").ok();
+    let cursor_agent = env::var("CURSOR_AGENT").ok();
+    let startup_env = StartupEnv {
+        term_program: term_program.as_deref(),
+        rex_block: rex_block.as_deref(),
+        rex_session: rex_session.as_deref(),
+        terminal_emulator: terminal_emulator.as_deref(),
+        vscode_pid: vscode_pid.as_deref(),
+        cursor_agent: cursor_agent.as_deref(),
+    };
+    if !in_rex_pane(&startup_env) {
         return Ok(Outcome::Closed);
     }
     let agents = pane_agents(&session::live_sessions()?)?;
     // The pane, as Rex names its blocks, so the stand-in finds it in its list.
+    let (Some(newest), Some(block), Some(rex_session)) = (agents.first(), rex_block, rex_session)
+    else {
+        return Ok(Outcome::Closed);
+    };
+    if !pane_owns_current_process(&rex_session, &block) {
+        return Ok(Outcome::Closed);
+    }
+    let title = stand_in_title(newest);
+    open_app(None, &app::Mode::StandIn { block, title })
+}
+
+/// Opens this pane's stand-in for an explicit `rawr resume` with no session
+/// argument, without applying the silent shell-hook Rex ownership gate.
+fn resume_stand_in() -> Result<Outcome> {
+    if !io::stderr().is_terminal() {
+        eprintln!("rawr needs a terminal; rawr resume <session> resumes without one");
+        return Ok(Outcome::Nothing);
+    }
+    let agents = pane_agents(&session::live_sessions()?)?;
     let (Some(newest), Ok(block)) = (agents.first(), env::var("REX_BLOCK")) else {
         return Ok(Outcome::Closed);
     };
@@ -432,13 +471,59 @@ fn startup() -> Result<Outcome> {
     open_app(None, &app::Mode::StandIn { block, title })
 }
 
-/// Whether the terminal environment names a non-Rex emulator, such as an IDE
-/// integrated terminal that inherited `REX_BLOCK` from a GUI app launched out
-/// of a Rex shell.
-fn in_other_terminal(term_program: Option<&str>, terminal_emulator: Option<&str>) -> bool {
-    terminal_emulator.is_some_and(|value| !value.is_empty())
-        || term_program
-            .is_some_and(|program| !program.is_empty() && !program.eq_ignore_ascii_case("rex"))
+/// Environment markers checked before `rawr --startup` claims a terminal.
+#[derive(Clone, Copy)]
+struct StartupEnv<'a> {
+    term_program: Option<&'a str>,
+    rex_block: Option<&'a str>,
+    rex_session: Option<&'a str>,
+    terminal_emulator: Option<&'a str>,
+    vscode_pid: Option<&'a str>,
+    cursor_agent: Option<&'a str>,
+}
+
+/// Whether the environment positively identifies a Rex terminal pane, rather
+/// than an IDE integrated terminal or GUI app that inherited `REX_BLOCK`.
+fn in_rex_pane(env: &StartupEnv<'_>) -> bool {
+    env.term_program
+        .is_some_and(|program| program.eq_ignore_ascii_case("rex"))
+        && env.rex_block.is_some_and(|value| !value.is_empty())
+        && env.rex_session.is_some_and(|value| !value.is_empty())
+        && env.terminal_emulator.is_none_or(str::is_empty)
+        && env.vscode_pid.is_none_or(str::is_empty)
+        && env.cursor_agent.is_none_or(str::is_empty)
+}
+
+/// Verifies with the Rex server that this process belongs to `block`'s
+/// foreground PTY process tree, failing closed if Rex cannot confirm ownership.
+fn pane_owns_current_process(rex_session: &str, block: &str) -> bool {
+    let Ok(endpoint) = Endpoint::from_environment() else {
+        return false;
+    };
+    let Ok(mut client) = Client::connect(&endpoint) else {
+        return false;
+    };
+    let Ok(processes) = client.processes(rex_session, block) else {
+        return false;
+    };
+    processes.owns_process(process::id())
+}
+
+/// Builds the guarded `rawr init <shell>` hook script through `ctl-core`.
+///
+/// Rex sets lowercase `TERM_PROGRAM=rex`, so the static shell guard compares
+/// literally against `rex` (working across bash 3.2, zsh, and fish without
+/// spawning a subshell); `in_rex_pane` additionally accepts any ASCII case
+/// when `rawr --startup` is invoked directly.
+fn init_script(command: &InitCommand) -> Result<Outcome> {
+    let hook = Hook::command("rawr", ["--startup"])?
+        .require_equals("TERM_PROGRAM", "rex")?
+        .require_set("REX_BLOCK")?
+        .require_set("REX_SESSION")?
+        .require_unset("TERMINAL_EMULATOR")?
+        .require_unset("VSCODE_PID")?
+        .require_unset("CURSOR_AGENT")?;
+    Ok(Outcome::Init(command.script(&hook)))
 }
 
 /// What a stand-in calls its pane: the title of the newest resumable
@@ -472,7 +557,7 @@ fn resume_session(args: ResumeArgs) -> Result<Outcome> {
         return resume_all();
     }
     let Some(session) = args.session else {
-        return startup();
+        return resume_stand_in();
     };
     if args.exec {
         match resume::exec(&session)? {}

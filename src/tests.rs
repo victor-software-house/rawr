@@ -41,19 +41,78 @@ fn startup_parses_bare_and_not_beside_a_verb() {
 }
 
 #[test]
-fn in_other_terminal_skips_ide_and_non_rex_emulators() {
-    assert!(!super::in_other_terminal(Some("rex"), None));
-    assert!(!super::in_other_terminal(Some("Rex"), None));
-    assert!(!super::in_other_terminal(None, None));
-    assert!(super::in_other_terminal(
-        Some("vscode"),
-        Some("JetBrains-JediTerm")
-    ));
-    assert!(super::in_other_terminal(
-        Some("rex"),
-        Some("JetBrains-JediTerm")
-    ));
-    assert!(super::in_other_terminal(Some("vscode"), None));
+fn in_rex_pane_requires_positive_rex_environment_and_no_ide_markers() {
+    let rex = super::StartupEnv {
+        term_program: Some("rex"),
+        rex_block: Some("block:01a1d2ce-9e06-715b-a2fb-e1fcb3c7f67e"),
+        rex_session: Some("session:0190a000-0000-7000-8000-00000000000a"),
+        terminal_emulator: None,
+        vscode_pid: None,
+        cursor_agent: None,
+    };
+    assert!(super::in_rex_pane(&rex));
+    assert!(super::in_rex_pane(&super::StartupEnv {
+        term_program: Some("Rex"),
+        ..rex
+    }));
+    assert!(!super::in_rex_pane(&super::StartupEnv {
+        term_program: None,
+        ..rex
+    }));
+    assert!(!super::in_rex_pane(&super::StartupEnv {
+        term_program: Some("vscode"),
+        ..rex
+    }));
+    assert!(!super::in_rex_pane(&super::StartupEnv {
+        rex_block: None,
+        ..rex
+    }));
+    assert!(!super::in_rex_pane(&super::StartupEnv {
+        rex_block: Some(""),
+        ..rex
+    }));
+    assert!(!super::in_rex_pane(&super::StartupEnv {
+        rex_session: None,
+        ..rex
+    }));
+    assert!(!super::in_rex_pane(&super::StartupEnv {
+        terminal_emulator: Some("JetBrains-JediTerm"),
+        ..rex
+    }));
+    assert!(!super::in_rex_pane(&super::StartupEnv {
+        vscode_pid: Some("12345"),
+        ..rex
+    }));
+    assert!(!super::in_rex_pane(&super::StartupEnv {
+        cursor_agent: Some("1"),
+        ..rex
+    }));
+}
+
+#[test]
+fn init_prints_guarded_shell_hook_for_bash_zsh_and_fish() {
+    use clap::Parser;
+    for shell in ["bash", "zsh", "fish"] {
+        let cli = Cli::try_parse_from(["rawr", "init", shell]).expect("init parses");
+        let Some(super::Command::Init(command)) = cli.command else {
+            panic!("init is the init verb");
+        };
+        let outcome = super::init_script(&command).expect("init script renders");
+        let (text, _) = shown(&outcome);
+        assert!(text.contains("command rawr --startup"), "{shell}: {text}");
+        for marker in [
+            "TERM_PROGRAM",
+            "rex",
+            "REX_BLOCK",
+            "REX_SESSION",
+            "TERMINAL_EMULATOR",
+            "VSCODE_PID",
+            "CURSOR_AGENT",
+        ] {
+            assert!(text.contains(marker), "{shell} missing {marker}: {text}");
+        }
+        assert_eq!(outcome.exit_code(), 0);
+    }
 }
 
 #[test]

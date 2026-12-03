@@ -19,7 +19,7 @@ ignored = ["clap"]
 [dependencies]
 anyhow = "1.0.104"
 clap = { version = "4.6.7", features = ["derive"] }
-ctl-core = { version = "=0.8.0-rc.4", default-features = false, features = [
+ctl-core = { version = "=0.8.0-rc.5", default-features = false, features = [
   "app",
   "completion",
   "input",
@@ -27,6 +27,7 @@ ctl-core = { version = "=0.8.0-rc.4", default-features = false, features = [
   # document: what a Rex action sends.
   "input-document",
   "input-json",
+  "shell-init",
 ] }
 # ctl-core's `input` loader validates a type that derives garde's `Validate`,
 # whose expansion names `::garde`; ctl-core pins the same version.
