@@ -10,7 +10,7 @@ use rawr_rex::{Client, Processes};
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal, getpgid, kill_process_group};
 
-use crate::resume::pane::{SHELLS, Typed, own_shell, type_into};
+use crate::resume::pane::{Typed, is_shell_name, own_shell, type_into};
 
 /// Polling cadence while waiting for the foreground process group to exit.
 const POLL: Duration = Duration::from_millis(100);
@@ -20,8 +20,8 @@ const POLL: Duration = Duration::from_millis(100);
 const KILL_WAIT: Duration = Duration::from_secs(3);
 
 /// Returns whether the pane's foreground process is Claude Code itself (either
-/// the native `claude` binary or an interpreter running a `claude` script),
-/// rather than a child editor, pager, or `!` shell command.
+/// the native `claude` binary or a JS runtime executing a Claude Code script),
+/// rather than a child editor, pager, or unrelated script.
 #[must_use]
 pub fn is_claude_foreground(processes: &Processes) -> bool {
     let Some(foreground) = processes.foreground.as_ref() else {
@@ -30,10 +30,15 @@ pub fn is_claude_foreground(processes: &Processes) -> bool {
     if foreground.name == "claude" {
         return true;
     }
-    if foreground
-        .script
-        .as_deref()
-        .is_some_and(|script| script.contains("claude"))
+    if matches!(foreground.name.as_str(), "node" | "bun" | "deno")
+        && foreground.script.as_deref().is_some_and(|script| {
+            Path::new(script).components().any(|component| {
+                matches!(
+                    component.as_os_str().to_str(),
+                    Some("claude" | "claude-code" | "@anthropic-ai")
+                )
+            })
+        })
     {
         return true;
     }
@@ -60,14 +65,14 @@ pub fn underlying_shell(processes: &Processes) -> Option<u32> {
     let child = processes.child.as_ref()?;
     let ancestors = processes.ancestors.as_deref().unwrap_or(&[]);
     let is_plain_shell =
-        |proc: &rawr_rex::Process| SHELLS.contains(&proc.name.as_str()) && proc.script.is_none();
+        |proc: &rawr_rex::Process| is_shell_name(&proc.name) && proc.script.is_none();
 
     let (shell, between) = if is_plain_shell(child) {
         let between = ancestors
             .strip_suffix(slice::from_ref(child))
             .unwrap_or(ancestors);
         (child, between)
-    } else if !SHELLS.contains(&child.name.as_str()) {
+    } else if !is_shell_name(&child.name) {
         // Non-shell first process such as `login`: the pane's own shell is its
         // immediate child, which sits just before `child` at the end of
         // `ancestors`.
@@ -85,10 +90,7 @@ pub fn underlying_shell(processes: &Processes) -> Option<u32> {
     // Refuse nested shells (such as `zsh -> bash -> claude`): when Claude
     // exits, `bash` would take the foreground and `own_shell` would never see
     // the pane's first shell return.
-    if between
-        .iter()
-        .any(|proc| SHELLS.contains(&proc.name.as_str()))
-    {
+    if between.iter().any(|proc| is_shell_name(&proc.name)) {
         return None;
     }
     (shell.pid != foreground.pid).then_some(shell.pid)
@@ -128,9 +130,9 @@ pub fn stop_process_group(
     let shell = pid_from_u32(shell_pid)?;
     let fg_pgid = getpgid(Some(fg))
         .with_context(|| format!("read process group of foreground pid {foreground_pid}"))?;
-    let shell_pgid = getpgid(Some(shell))
+    let parent_pgid = getpgid(Some(shell))
         .with_context(|| format!("read process group of parent shell pid {shell_pid}"))?;
-    if fg_pgid == shell_pgid {
+    if fg_pgid == parent_pgid {
         bail!(
             "foreground pid {foreground_pid} shares process group with parent shell {shell_pid}; refusing to signal it"
         );

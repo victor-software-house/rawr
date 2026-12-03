@@ -59,7 +59,7 @@ fn main() -> ExitCode {
             Some(Command::Status(args)) if args.sessions => list_sessions(),
             Some(Command::Status(_)) => list_panes(),
             Some(Command::Resume(args)) => resume_session(args),
-            Some(Command::Suspend(args)) => suspend_panes(args),
+            Some(Command::Suspend(args)) => suspend_panes(&args),
             Some(Command::Go(args)) => go_to_pane(&args),
             Some(Command::Search(args)) => search_sessions(&args),
             Some(Command::Show(args)) => show_session(&args),
@@ -122,7 +122,7 @@ fn resume_all() -> Result<Outcome> {
 }
 
 /// Suspends one target pane or every pane idle past `--idle`.
-fn suspend_panes(args: SuspendArgs) -> Result<Outcome> {
+fn suspend_panes(args: &SuspendArgs) -> Result<Outcome> {
     let grace = Config::load()?.suspend.grace;
     let options = suspend::Options {
         busy: if args.wait {
@@ -148,8 +148,9 @@ fn suspend_panes(args: SuspendArgs) -> Result<Outcome> {
     }
     let target = args
         .target
+        .as_ref()
         .context("either a target or --idle is required")?;
-    let row = suspend::one(&target, options)?;
+    let row = suspend::one(target, options)?;
     Ok(Outcome::Suspended(row))
 }
 

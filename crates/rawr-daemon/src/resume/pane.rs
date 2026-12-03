@@ -16,6 +16,13 @@ use rawr_rex::{Client, Input, Key, Processes};
 /// The shells whose prompt rawr types into.
 pub(crate) const SHELLS: [&str; 5] = ["bash", "zsh", "fish", "sh", "dash"];
 
+/// Returns whether `name` names one of [`SHELLS`], normalizing a leading `-`
+/// login-shell prefix.
+pub(crate) fn is_shell_name(name: &str) -> bool {
+    let stripped = name.strip_prefix('-').unwrap_or(name);
+    SHELLS.contains(&stripped)
+}
+
 /// How long rawr waits for `claude` to take the pane after Return.
 const START: Duration = Duration::from_secs(3);
 
@@ -48,13 +55,13 @@ pub(crate) enum Via {
 pub(crate) fn own_shell(processes: &Processes) -> Option<u32> {
     let foreground = processes.foreground.as_ref()?;
     let child = processes.child.as_ref()?;
-    if !SHELLS.contains(&foreground.name.as_str()) || foreground.script.is_some() {
+    if !is_shell_name(&foreground.name) || foreground.script.is_some() {
         return None;
     }
     let first = foreground.pid == child.pid
         || matches!(
             processes.ancestors.as_deref(),
-            Some([only]) if only.pid == child.pid && !SHELLS.contains(&child.name.as_str())
+            Some([only]) if only.pid == child.pid && !is_shell_name(&child.name)
         );
     first.then_some(foreground.pid)
 }

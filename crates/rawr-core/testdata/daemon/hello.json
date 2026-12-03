@@ -1,6 +1,6 @@
 {
   "type": "hello",
-  "protocol": 2,
+  "protocol": 1,
   "view": 7,
   "here": {
     "session": "session:0190a000-0000-7000-8000-00000000000a",

@@ -172,7 +172,7 @@ fn an_unknown_key_names_the_file_and_line() {
 
 #[test]
 fn suspend_defaults_disable_auto_suspend_and_set_five_second_grace() {
-    let config = load("suspend-defaults", "").unwrap();
+    let config = load("suspend-defaults", "{}\n").unwrap();
     assert_eq!(config.suspend.after, None);
     assert_eq!(config.suspend.grace, seconds(5));
 }

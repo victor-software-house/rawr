@@ -83,6 +83,14 @@ fn underlying_shell_detects_parent_shell_and_rejects_shell_less_panes() {
     };
     assert_eq!(underlying_shell(&nested_shell), None);
 
+    // Login-shell child prefixed with `-` (`-zsh -> claude`) is detected.
+    let login_shell = Processes {
+        foreground: Some(process_entry(200, "claude")),
+        child: Some(process_entry(100, "-zsh")),
+        ancestors: Some(vec![process_entry(100, "-zsh")]),
+    };
+    assert_eq!(underlying_shell(&login_shell), Some(100));
+
     // Pane already at its own shell prompt: nothing to suspend (None).
     let at_shell = Processes {
         foreground: Some(process_entry(100, "zsh")),
@@ -119,6 +127,30 @@ fn is_claude_foreground_recognizes_binary_and_node_script_only() {
         ancestors: Some(vec![process_entry(100, "zsh")]),
     };
     assert!(!is_claude_foreground(&editor));
+
+    let unrelated_node = Processes {
+        foreground: Some(Process {
+            pid: 203,
+            name: "node".to_owned(),
+            script: Some("/work/claude-notes/server.js".to_owned()),
+            path: Some("/opt/node/bin/node".to_owned()),
+        }),
+        child: Some(process_entry(100, "zsh")),
+        ancestors: Some(vec![process_entry(100, "zsh")]),
+    };
+    assert!(!is_claude_foreground(&unrelated_node));
+
+    let unrelated_python = Processes {
+        foreground: Some(Process {
+            pid: 204,
+            name: "python".to_owned(),
+            script: Some("/work/claude/tool.py".to_owned()),
+            path: Some("/usr/bin/python".to_owned()),
+        }),
+        child: Some(process_entry(100, "zsh")),
+        ancestors: Some(vec![process_entry(100, "zsh")]),
+    };
+    assert!(!is_claude_foreground(&unrelated_python));
 }
 
 #[test]
