@@ -1,10 +1,51 @@
-//! The rawr app: every Rex pane that has a Claude session, what each Claude
-//! is doing, and the way back to a session.
+//! Ratatui terminal interface for
+//! [rawr](https://github.com/victor-software-house/rawr): live Rex panes,
+//! Claude session transcripts with `nishiki` syntax highlighting, smooth
+//! scrolling, and low-footprint stand-in hibernation.
 //!
-//! Two threads feed one channel: the terminal's input and the Rex feed. The
-//! loop drains the channel and draws once after each batch of anything but
-//! wheel reports. Those wait for a clock of frames, which runs while a
-//! report waits or something moves, and at rest the loop blocks on input.
+//! All terminal drawing goes to `stderr` so `stdout` stays empty for shell
+//! integration. When the user chooses a session, [`run`] restores the terminal
+//! and returns the selected [`Agent`] so the caller can replace its process
+//! with `claude --resume <id>`.
+//!
+//! ## Quick start
+//!
+//! Open the full three-column app or a single-pane stand-in:
+//!
+//! ```no_run
+//! use rawr_app::{Mode, run};
+//!
+//! // Full app across every Rex pane and local session search.
+//! if let Some(agent) = run(None, &Mode::Full)? {
+//!     println!("resume {} in {}", agent.session_id, agent.cwd);
+//! }
+//!
+//! // Single-pane stand-in launched by `rawr --startup` in a Rex pane.
+//! let stand_in = Mode::StandIn {
+//!     block: "block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f08".to_owned(),
+//!     title: "Fix flaky test".to_owned(),
+//! };
+//! let _chosen = run(None, &stand_in)?;
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! ## Modes and hibernation
+//!
+//! - [`Mode::Full`] lists every Rex pane, its sessions, and local prompt
+//!   search.
+//! - [`Mode::StandIn`] shows only the pane's own sessions and hibernates its
+//!   double screen buffers, laid-out lines, markdown cache, and transcript
+//!   histories after `FocusLost` or five seconds untouched, blocking on input
+//!   with zero periodic polling until woken.
+//! - Two threads feed one channel (terminal input and daemon updates); wheel
+//!   reports pace to a frame clock while keys and clicks draw immediately.
+//!
+//! ## Modules
+//!
+//! | Module | Responsibility |
+//! |:--|:--|
+//! | [`commands`] | Exhaustive mapping from interactive [`state::Action`] values to CLI subcommand names |
+//! | [`state`] | Pure terminal-independent application state and [`state::Action`] model |
 
 pub mod commands;
 pub(crate) mod history;

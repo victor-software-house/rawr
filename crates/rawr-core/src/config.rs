@@ -9,6 +9,9 @@
 //! drain:
 //!   interrupt: 2m
 //!   grace: 1m
+//! suspend:
+//!   after: 24h
+//!   grace: 5s
 //! files:
 //!   open: [png, pdf]
 //!   text: [md, rs, py]
@@ -17,12 +20,10 @@
 //!   reveal_runnable: true
 //! ```
 //!
-//! Every key is optional, and an absent file holds the defaults. ctl-core's
-//! `input` loader reads the file, so a bad value is reported with the file's
-//! name and the line it sits on.
-
-// Public API fields are already exposed; remove module-level dead_code
-// suppression because `restart` and `drain` are now `pub`.
+//! Every key is optional, and an absent file holds the defaults
+//! (`suspend.after` is omitted by default, so automatic suspension is opt-in).
+//! `ctl-core`'s `input` loader reads the file, so a bad value is reported with
+//! the file's name and the line it sits on.
 
 use std::env;
 use std::io::ErrorKind;

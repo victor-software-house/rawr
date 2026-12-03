@@ -3,10 +3,10 @@
     reason = "in-process fake Rex WebSocket server used only by test suites"
 )]
 
-//! A fake Rex server that replays an exchange written by hand, for tests.
+//! A fake Rex server that replays a scripted control exchange for tests.
 //!
-//! A script is JSON lines under `testdata/rex/`, each one a step: a message
-//! the client must send next, a message the server sends, or a close.
+//! A script is newline-delimited JSON steps: a message the client must send
+//! next, a message the server sends, or a close.
 
 use std::collections::VecDeque;
 use std::io::ErrorKind;

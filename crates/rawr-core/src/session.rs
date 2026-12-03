@@ -1,5 +1,5 @@
-//! What the picker knows about a Claude session: whether a running process has
-//! it open, its title, and how long ago it was active.
+//! What `rawr` knows about a Claude session: whether a running process has it
+//! open, its title, and how long ago it was active.
 
 mod idle;
 mod titles;
