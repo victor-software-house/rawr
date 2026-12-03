@@ -5,6 +5,7 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::fs::{self, File};
+use std::hash::BuildHasher;
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -348,7 +349,11 @@ impl Titles {
 /// The pane's sessions that still have a transcript and no live process,
 /// newest first. `titles` spares the read of a title whose transcript is
 /// unchanged.
-pub fn resumable(entries: &[Entry], live: &HashSet<String>, titles: &mut Titles) -> Vec<Agent> {
+pub fn resumable<S: BuildHasher>(
+    entries: &[Entry],
+    live: &HashSet<String, S>,
+    titles: &mut Titles,
+) -> Vec<Agent> {
     let now = SystemTime::now();
     entries
         .iter()
@@ -432,6 +437,8 @@ pub fn transcript_cwd(path: &Path) -> Option<String> {
         .find_map(|line| serde_json::from_str::<Row>(&line).ok()?.cwd)
 }
 
+/// Reads the latest user-assigned or generated title from a transcript file,
+/// or its sibling `custom-title.json`, without scanning the entire file.
 #[must_use]
 pub fn transcript_title(path: &Path) -> Option<String> {
     let mut file = File::open(path).ok()?;

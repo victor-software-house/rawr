@@ -10,13 +10,13 @@
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "fake-server"))]
 mod assets;
 pub mod client;
 pub mod control;
 pub mod events;
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(docsrs, doc(cfg(feature = "test-support")))]
+#[cfg(any(test, feature = "fake-server"))]
+#[cfg_attr(docsrs, doc(cfg(feature = "fake-server")))]
 pub mod fake;
 pub mod go;
 pub mod index;

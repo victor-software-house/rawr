@@ -10,6 +10,7 @@ use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
+use std::hash::BuildHasher;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -78,7 +79,7 @@ fn holds_all(text: &str, terms: &[String]) -> bool {
 ///
 /// Fails when `history.jsonl` or the projects folder exists but cannot be
 /// read. A missing one means no sessions.
-pub fn load(claude: &Path, live: &HashSet<String>) -> Result<Vec<Found>> {
+pub fn load<S: BuildHasher>(claude: &Path, live: &HashSet<String, S>) -> Result<Vec<Found>> {
     let transcripts = transcripts(&claude.join("projects"))?;
     let path = claude.join("history.jsonl");
     let file = match File::open(&path) {
@@ -251,7 +252,7 @@ pub struct Hit {
 /// The longest snippet, in characters.
 const SNIPPET_CHARS: usize = 160;
 
-/// `text` cut to about [`SNIPPET_CHARS`] around the first place `term`
+/// `text` cut to about `SNIPPET_CHARS` around the first place `term`
 /// occurs, on one line and safe to draw. `term` is lowercased with
 /// [`str::to_lowercase`], as [`terms`] does, since the text is lowercased the
 /// same way to find it.
@@ -318,10 +319,10 @@ pub fn hits(pane: &[Agent], catalog: &[Found], terms: &[String]) -> Vec<Hit> {
 /// prompt or title does: what Claude wrote, tool output, file names. Each
 /// transcript is read line by line through one buffer, and only until every
 /// term has turned up; `skip` holds the sessions already found.
-pub fn deep(
+pub fn deep<S: BuildHasher>(
     catalog: &[Found],
     terms: &[String],
-    skip: &HashSet<String>,
+    skip: &HashSet<String, S>,
     stale: impl Fn() -> bool,
 ) -> Vec<Hit> {
     let Some(first) = terms.first() else {

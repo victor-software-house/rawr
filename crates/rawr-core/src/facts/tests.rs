@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, ErrorKind, Write as _};
+use std::io::{self, BufRead, BufReader, ErrorKind, Write as _};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -728,7 +728,8 @@ fn page_round_trip_on_a_transcript_of_fifty_megabytes() {
     times.sort();
     let (median, slowest) = (times[times.len() / 2], times[times.len() - 1]);
     let p95 = p95(&mut times);
-    eprintln!(
+    let _ = writeln!(
+        io::stderr(),
         "{turns} turns, {} MiB; 400 pages of 100 entries: median {median:?}, p95 {p95:?}, max {slowest:?}",
         size >> 20,
     );

@@ -1,3 +1,4 @@
+use std::io::{self, Write as _};
 use std::path::Path;
 use std::time::Instant;
 
@@ -1348,7 +1349,8 @@ fn frame_time_with_three_thousand_entries() {
     );
     let first = resized[0];
     let (scroll, resize) = (p99(&mut scrolling), p99(&mut resized));
-    eprintln!(
+    let _ = writeln!(
+        io::stderr(),
         "scrolling: p99 {scroll:?}, max {:?}; after a width change: first {first:?}, p99 {resize:?}, max {:?}",
         scrolling.last().expect("frames"),
         resized.last().expect("frames"),

@@ -2,6 +2,7 @@
 //! one, each in its own pane, and opens no tab.
 
 use std::collections::HashSet;
+use std::hash::BuildHasher;
 use std::path::Path;
 
 use anyhow::Result;
@@ -69,10 +70,10 @@ impl Row {
 ///
 /// Fails when the Rex server refuses a listing. A pane index that cannot be
 /// read is a failed row, not an error.
-pub fn run(
+pub fn run<S: BuildHasher>(
     client: &mut Client,
     state: &Path,
-    live: &HashSet<String>,
+    live: &HashSet<String, S>,
     mut resume: impl FnMut(&SessionId, &BlockId) -> Result<Resumed>,
 ) -> Result<Vec<Row>> {
     let mut resumed = HashSet::new();
@@ -129,9 +130,9 @@ fn skipped(reason: impl Into<String>) -> Done {
 /// Resumes `newest` in `block`, or says why it did not.
 /// A session it resumes joins `resumed`, so a session that is newest in two
 /// panes resumes once.
-fn attempt(
+fn attempt<S: BuildHasher>(
     pane: (&BlockId, &Entry),
-    live: &HashSet<String>,
+    live: &HashSet<String, S>,
     resumed: &mut HashSet<String>,
     resume: &mut impl FnMut(&SessionId, &BlockId) -> Result<Resumed>,
 ) -> Result<Done> {

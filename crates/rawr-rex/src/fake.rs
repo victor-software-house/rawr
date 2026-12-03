@@ -5,7 +5,7 @@
 
 //! A fake Rex server that replays an exchange written by hand, for tests.
 //!
-//! A script is JSON lines under `testdata/rex/`, each one a [`Step`]: a message
+//! A script is JSON lines under `testdata/rex/`, each one a step: a message
 //! the client must send next, a message the server sends, or a close.
 
 use std::collections::VecDeque;

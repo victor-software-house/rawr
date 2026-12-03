@@ -22,7 +22,7 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
-rawr-rex = { workspace = true, features = ["test-support"] }
+rawr-rex = { workspace = true, features = ["fake-server"] }
 
 [lints]
 workspace = true

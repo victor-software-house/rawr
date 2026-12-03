@@ -2,6 +2,7 @@
 //! that last ran in that pane, newest first.
 
 use std::collections::HashSet;
+use std::hash::BuildHasher;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -243,7 +244,11 @@ pub fn state_dir() -> Result<PathBuf> {
 /// # Errors
 ///
 /// Fails when `dir` cannot be read or a stale index file cannot be removed.
-pub fn prune_except(dir: &Path, live: &HashSet<BlockId>, listed: SystemTime) -> Result<()> {
+pub fn prune_except<S: BuildHasher>(
+    dir: &Path,
+    live: &HashSet<BlockId, S>,
+    listed: SystemTime,
+) -> Result<()> {
     let keep: HashSet<String> = live.iter().map(BlockId::file_name).collect();
     for entry in fs::read_dir(dir).with_context(|| format!("list {}", dir.display()))? {
         let entry = entry?;

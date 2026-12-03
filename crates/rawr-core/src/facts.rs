@@ -208,7 +208,7 @@ impl Place {
     }
 }
 
-/// What a tool call gave back: its text, cut to [`RESULT_CHARS`], and
+/// What a tool call gave back: its text, cut to `RESULT_CHARS`, and
 /// whether the tool reported an error.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
 pub struct Outcome {
@@ -568,7 +568,7 @@ pub struct Page {
 /// Up to `count` (at most [`KEEP`]) entries of `list` just before or after the
 /// entry `at`, read from the transcript at `path` and kept nowhere. The ids are
 /// those the whole transcript's reading gives the same lines. A tool call's
-/// result written after the page shows, when it is within [`AHEAD`] of it.
+/// result written after the page shows, when it is within `AHEAD` of it.
 ///
 /// # Errors
 ///
@@ -845,7 +845,7 @@ fn line_at(file: &mut fs::File, at: u64) -> Option<Vec<u8>> {
 }
 
 /// Gives the calls of `stretch`'s activity the results written from byte `from`
-/// on, up to [`AHEAD`] of it and up to `len`, until every call has one.
+/// on, up to `AHEAD` of it and up to `len`, until every call has one.
 fn results_after(file: &mut fs::File, from: u64, len: u64, stretch: &mut Stretch) -> Option<()> {
     let stop = len.min(from.saturating_add(AHEAD));
     file.seek(SeekFrom::Start(from)).ok()?;

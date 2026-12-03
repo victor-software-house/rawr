@@ -15,7 +15,7 @@ rustdoc-args = ["--cap-lints", "warn"]
 
 [features]
 # Exposes the in-process fake Rex WebSocket server for integration tests.
-test-support = []
+fake-server = []
 
 [dependencies]
 anyhow.workspace = true
