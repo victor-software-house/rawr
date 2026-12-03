@@ -21,7 +21,7 @@ use crate::status::Status;
 /// The daemon admits a client that sends its own version, whatever binary the
 /// client runs, so a release that changes no message leaves running windows
 /// and the daemon in place.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 /// Where keyboard focus stands: one of the three columns, or the search over
 /// them.
@@ -312,6 +312,15 @@ pub enum ToDaemon {
         /// Optional Rex block ID whose sessions rank first.
         pane: Option<String>,
     },
+    /// Suspend the live Claude Code session in `block` into a stand-in.
+    Suspend {
+        /// Target Rex block ID.
+        block: String,
+        /// Suspend even when an unsent prompt draft is detected or the screen
+        /// capture cannot be read.
+        #[serde(default)]
+        force: bool,
+    },
     /// Ask an older-protocol daemon to shut down cleanly.
     Shutdown,
 }
@@ -346,6 +355,15 @@ pub enum FromDaemon {
     Notice {
         /// Human-readable notice text.
         text: String,
+    },
+    /// A suspend request was refused because the pane holds an unsent prompt
+    /// draft or its screen capture could not be read; the user may confirm a
+    /// forced suspend.
+    SuspendDraft {
+        /// Target Rex block ID.
+        block: String,
+        /// Explanation shown in the app notice bar.
+        reason: String,
     },
     /// Handshake rejected because the client protocol differs from `protocol`.
     Refused {

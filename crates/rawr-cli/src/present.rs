@@ -6,6 +6,7 @@ use rawr_core::session;
 use rawr_core::status::Status;
 use rawr_core::status::sessions::Recorded;
 use rawr_daemon::resume::all::Row as ResumeAllRow;
+use rawr_daemon::suspend::Row as SuspendRow;
 use rawr_rex::status::Row as StatusRow;
 
 /// `path` as text that links to the file or folder it names, or as plain text
@@ -90,6 +91,35 @@ pub(crate) fn resume_all_table(rows: &[ResumeAllRow]) -> Table {
             ])
         },
     )
+}
+
+/// The table of pane outcomes printed by `rawr suspend --idle`.
+pub(crate) fn suspend_table(rows: &[SuspendRow]) -> Table {
+    rows.iter().fold(
+        Table::new(["Session", "Block", "Idle", "Outcome", "Reason"]),
+        |table, row| {
+            let idle = row.idle_secs.map_or_else(String::new, format_idle_seconds);
+            table.row([
+                Text::plain(row.session.as_str()),
+                Text::plain(row.block.as_str()),
+                Text::plain(idle),
+                Text::plain(row.outcome.word()),
+                Text::plain(row.reason.as_deref().unwrap_or_default()),
+            ])
+        },
+    )
+}
+
+fn format_idle_seconds(secs: u64) -> String {
+    if secs >= 86_400 {
+        format!("{}d", secs / 86_400)
+    } else if secs >= 3600 {
+        format!("{}h", secs / 3600)
+    } else if secs >= 60 {
+        format!("{}m", secs / 60)
+    } else {
+        format!("{secs}s")
+    }
 }
 
 #[cfg(test)]

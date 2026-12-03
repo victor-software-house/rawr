@@ -35,7 +35,7 @@ use garde::Validate;
 use serde::{Deserialize, Deserializer, de};
 
 /// The seconds in each unit a duration may be written in.
-const UNITS: [(char, u64); 3] = [('s', 1), ('m', 60), ('h', 3600)];
+const UNITS: [(char, u64); 4] = [('s', 1), ('m', 60), ('h', 3600), ('d', 86_400)];
 
 /// The whole config file.
 #[derive(Debug, Clone, Default, Deserialize, Validate)]
@@ -50,6 +50,9 @@ pub struct Config {
     /// Drain timing settings.
     #[garde(skip)]
     pub drain: Drain,
+    /// Idle session suspension settings.
+    #[garde(dive)]
+    pub suspend: Suspend,
     /// File-opening rules for the Files tab.
     #[garde(skip)]
     pub files: Files,
@@ -83,6 +86,23 @@ pub struct Drain {
     /// How long a session with no rawr mod reads idle before it counts as
     /// settled.
     #[serde(deserialize_with = "positive_duration")]
+    pub grace: Duration,
+}
+
+/// Settings for `rawr suspend` and optional `rawr daemon` auto-suspend.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Validate)]
+#[serde(default, deny_unknown_fields)]
+pub struct Suspend {
+    /// Minimum conversation idle duration before `rawr daemon` automatically
+    /// suspends an unfocused idle pane. Omitted (`None`) disables automatic
+    /// suspension.
+    #[serde(default, deserialize_with = "optional_positive_duration")]
+    #[garde(custom(optional_non_zero_duration))]
+    pub after: Option<Duration>,
+    /// How long to wait after `SIGTERM` before sending `SIGKILL` to the
+    /// foreground Claude Code process group. Defaults to 5 seconds.
+    #[serde(deserialize_with = "positive_duration")]
+    #[garde(custom(non_zero_duration))]
     pub grace: Duration,
 }
 
@@ -190,6 +210,15 @@ impl Default for Drain {
     }
 }
 
+impl Default for Suspend {
+    fn default() -> Self {
+        Self {
+            after: None,
+            grace: Duration::from_secs(5),
+        }
+    }
+}
+
 /// A rule for a count that must leave room for one.
 #[expect(
     clippy::trivially_copy_pass_by_ref,
@@ -198,6 +227,28 @@ impl Default for Drain {
 fn at_least_one(count: &usize, _: &()) -> garde::Result {
     if *count == 0 {
         return Err(garde::Error::new("must be at least 1"));
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "garde passes the value and the validation context by reference"
+)]
+fn non_zero_duration(value: &Duration, _: &()) -> garde::Result {
+    if value.is_zero() {
+        return Err(garde::Error::new("must be longer than zero"));
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "garde passes the value and the validation context by reference"
+)]
+fn optional_non_zero_duration(value: &Option<Duration>, _: &()) -> garde::Result {
+    if let Some(duration) = value {
+        non_zero_duration(duration, &())?;
     }
     Ok(())
 }
@@ -246,18 +297,34 @@ fn path() -> Result<PathBuf> {
     Ok(config_home()?.join("rawr/config.yaml"))
 }
 
-/// Reads a length of time written as whole seconds, minutes or hours, such as
-/// `90s`, `5m` or `2h`, and refuses zero and negative ones.
+/// Reads a length of time written as whole seconds, minutes, hours, or days,
+/// such as `90s`, `5m`, `2h`, or `1d`, and refuses zero and negative ones.
 fn positive_duration<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Duration, D::Error> {
     let text = String::deserialize(deserializer)?;
-    parse_duration(&text).map_err(de::Error::custom)
+    parse_positive_duration(&text).map_err(de::Error::custom)
 }
 
-fn parse_duration(text: &str) -> Result<Duration, String> {
+fn optional_positive_duration<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Duration>, D::Error> {
+    let text = Option::<String>::deserialize(deserializer)?;
+    text.as_deref()
+        .map(parse_positive_duration)
+        .transpose()
+        .map_err(de::Error::custom)
+}
+
+/// Parses a positive duration string (`90s`, `5m`, `24h`, `2d`).
+///
+/// # Errors
+///
+/// Returns an error message when the unit is missing, the count is not a
+/// positive whole number, or the duration overflows `u64` seconds.
+pub fn parse_positive_duration(text: &str) -> Result<Duration, String> {
     let unit = UNITS
         .iter()
         .find(|(suffix, _)| text.ends_with(*suffix))
-        .ok_or_else(|| format!("`{text}` needs a unit: write it as 90s, 5m or 2h"))?;
+        .ok_or_else(|| format!("`{text}` needs a unit: write it as 90s, 5m, 2h or 1d"))?;
     let digits = &text[..text.len() - 1];
     if digits.starts_with('-') {
         return Err(format!("`{text}` must be longer than zero"));

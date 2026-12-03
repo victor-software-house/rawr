@@ -76,6 +76,9 @@ pub(crate) struct App {
     pub(crate) help: bool,
     /// One line for the search box's border, such as the Rex app's refusal.
     pub(crate) notice: Option<String>,
+    /// Rex block ID awaiting a second `s` press to confirm forced suspend
+    /// after an unsent prompt draft refusal.
+    pending_force_suspend: Option<String>,
     /// The block this app runs in, so its own pane is marked.
     pub(crate) here: Option<String>,
     /// What the pointer is over.
@@ -185,6 +188,7 @@ impl App {
             filtering: false,
             help: false,
             notice: None,
+            pending_force_suspend: None,
             here,
             hover: None,
             frame: 0,
@@ -282,6 +286,13 @@ impl App {
             Focus::Search => self.back,
             Focus::Panes | Focus::Sessions | Focus::Session => self.focus,
         }
+    }
+
+    /// Records a draft refusal from the daemon so a second `s` press on the
+    /// same pane confirms a forced suspend.
+    pub(crate) fn note_suspend_draft(&mut self, block: String, reason: &str) {
+        self.pending_force_suspend = Some(block);
+        self.notice = Some(format!("{reason}; press s again to force suspend"));
     }
 
     pub(crate) fn carry(&self) -> Carry {

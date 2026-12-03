@@ -35,4 +35,4 @@ None.
 2. Updated modules: `src/main.rs` (command registration), `src/config.rs` (`Suspend` config table), `src/daemon.rs` and `src/daemon/server.rs` (auto-suspend timer and `PROTOCOL` bump if a client request is added), `src/app/commands.rs` and `src/app.rs` (app action).
 3. `AGENTS.md`: extend rule 4 so `rawr suspend` may type `<running-binary> --startup` into a foreground shell once Claude Code exits and launch `<running-binary> --startup` as a fourth allowed program alongside `rawr daemon`, `claude`, and `open`.
 
-[drain]: ../drain-and-restart/proposal.md
+[drain]: ../../drain-and-restart/proposal.md

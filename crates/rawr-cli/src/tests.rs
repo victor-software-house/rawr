@@ -425,3 +425,51 @@ fn locate_prefers_newest_existing_transcript_and_falls_back_to_catalog() {
     );
     assert_eq!(state_only.cwd, PathBuf::from("/work/shop"));
 }
+
+#[test]
+fn suspend_cli_parses_target_idle_flags_and_rejects_bare_invocation() {
+    use std::time::Duration;
+
+    use clap::Parser;
+
+    assert!(Cli::try_parse_from(["rawr", "suspend"]).is_err());
+    assert!(
+        Cli::try_parse_from([
+            "rawr",
+            "suspend",
+            "11111111-2222-4333-8444-555555555555",
+            "--idle",
+            "24h",
+        ])
+        .is_err()
+    );
+    assert!(Cli::try_parse_from(["rawr", "suspend", "--idle", "0s"]).is_err());
+    assert!(Cli::try_parse_from(["rawr", "suspend", "--idle", "24h", "--wait"]).is_err());
+
+    let single = Cli::try_parse_from([
+        "rawr",
+        "suspend",
+        "block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f08",
+        "--wait",
+        "--dry-run",
+        "--force",
+    ])
+    .unwrap();
+    let Some(super::Command::Suspend(args)) = single.command else {
+        panic!("expected Suspend command");
+    };
+    assert!(args.target.is_some());
+    assert_eq!(args.idle, None);
+    assert!(args.wait);
+    assert!(args.dry_run);
+    assert!(args.force);
+
+    let batch = Cli::try_parse_from(["rawr", "suspend", "--idle", "24h", "--dry-run"]).unwrap();
+    let Some(super::Command::Suspend(args)) = batch.command else {
+        panic!("expected Suspend command");
+    };
+    assert_eq!(args.target, None);
+    assert_eq!(args.idle, Some(Duration::from_secs(24 * 3600)));
+    assert!(args.dry_run);
+    assert!(!args.force);
+}

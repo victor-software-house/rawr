@@ -20,6 +20,10 @@ pub const fn command(action: &Action) -> Option<&'static str> {
             session_id: _,
             block_id: _,
         } => Some("go"),
+        Action::Suspend {
+            block_id: _,
+            force: _,
+        } => Some("suspend"),
         Action::Search => Some("search"),
         Action::OpenFile(_) => Some("show"),
         Action::None | Action::Quit | Action::FilterFolder(_) | Action::Wheel(..) => None,

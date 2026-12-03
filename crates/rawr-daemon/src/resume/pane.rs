@@ -14,7 +14,7 @@ use rawr_core::session::SessionId;
 use rawr_rex::{Client, Input, Key, Processes};
 
 /// The shells whose prompt rawr types into.
-const SHELLS: [&str; 5] = ["bash", "zsh", "fish", "sh", "dash"];
+pub(crate) const SHELLS: [&str; 5] = ["bash", "zsh", "fish", "sh", "dash"];
 
 /// How long rawr waits for `claude` to take the pane after Return.
 const START: Duration = Duration::from_secs(3);

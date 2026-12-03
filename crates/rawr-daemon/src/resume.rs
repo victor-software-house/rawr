@@ -6,7 +6,7 @@
 
 /// `rawr resume --all` orchestration.
 pub mod all;
-mod pane;
+pub(crate) mod pane;
 
 use std::collections::HashSet;
 use std::convert::Infallible;

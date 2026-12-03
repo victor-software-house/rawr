@@ -185,6 +185,7 @@ pub(super) fn help(frame: &mut Frame<'_>, mode: HelpMode) {
             ("↑ ↓ j k", "move the selection, or scroll the session"),
             ("enter", "go to the pane; open the session; resume it"),
             ("g  r", "go to the pane; resume the session here"),
+            ("s", "suspend an idle pane into a stand-in"),
             ("x", "close an opened pane"),
             ("[  ]", "the session's tabs"),
             ("/", "filter what has focus; esc clears it"),

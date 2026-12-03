@@ -23,11 +23,11 @@ The README describes the behaviour; this file holds the rules for changing it.
    An app operation that reaches outside the window runs the same function from its key and from its command: `rawr_rex::go::show_pane`, `rawr_core::catalog`, and `rawr_core::facts`.
    `rawr_app::commands::command` names the command for each app `Action`, so a new action does not compile until it is mapped.
 4. The binary talks to the Rex server over its control protocol instead of starting `rex`.
-   It starts three programs and nothing else: its own `rawr daemon`, `claude` on a resume, and `/usr/bin/open` (`xdg-open` off macOS) for a file the user clicks.
-   Nothing resumes and nothing opens without the user's choice.
+   It starts four programs and nothing else: its own `rawr daemon`, `claude` on a resume, `/usr/bin/open` (`xdg-open` off macOS) for a file the user clicks, and `<running-binary> --startup` when replacing a suspended Claude Code pane in place.
+   Nothing resumes, opens, or suspends without the user's choice or an explicit opt-in `suspend.after` setting in `config.yaml`.
    A resume asked for by session ID, from the command line or a Rex action, is the user's choice.
    So is `rawr resume --all`, asked for from the command line or a Rex action, which opens no tab.
-   It types into a pane only while that pane's own shell is in the foreground, and it types only the path of the running binary, `resume --exec` and the checked session ID.
+   It types into a pane only while that pane's own shell is in the foreground, and it types only `<running-binary> resume --exec <session>` or, after Claude Code exits during a suspend, `<running-binary> --startup`.
    A pane that shows a rawr window, such as a stand-in, gets no typing: `rawr resume` asks the running daemon, which it never starts, to tell that window to replace itself with `claude --resume`.
    Only a pane that runs another program, or is gone, gets a new tab, and `rawr resume --all` skips it.
    The tab opens in that pane's Rex session, else in the caller's: `REX_SESSION` for the command line, the window's own session for the app.

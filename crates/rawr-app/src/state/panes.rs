@@ -262,6 +262,24 @@ impl App {
         }
     }
 
+    /// Suspends the selected live pane into a stand-in, confirming force on a
+    /// second `s` press after a prompt-draft refusal.
+    pub(super) fn suspend(&mut self) -> Action {
+        if self.is_stand_in() {
+            return Action::None;
+        }
+        let Some(pane) = self.selected() else {
+            return Action::None;
+        };
+        if pane.closed || pane.opened || pane.status == Status::Stopped {
+            return Action::None;
+        }
+        let block_id = pane.block_id.clone();
+        let force = self.pending_force_suspend.as_deref() == Some(block_id.as_str());
+        self.pending_force_suspend = None;
+        Action::Suspend { block_id, force }
+    }
+
     /// The session the session column shows: the search hit, or the
     /// selected session of the selected pane.
     pub(crate) fn current(&self) -> Option<&Agent> {

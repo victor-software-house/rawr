@@ -189,6 +189,7 @@ Going to a pane switches the Rex app to it, which needs Remote Control turned on
 | Move the selection or scroll | `↑` `↓`, `j` `k` | Click a row, scroll the wheel, or drag the scrollbar |
 | Go to the pane in the Rex app | `Enter` on a pane, `g` | Click the selected pane |
 | Resume the session | `Enter` on a session, `r` | Click the selected session |
+| Suspend an idle pane into a stand-in | `s` (`s` again confirms force past a draft) | |
 | Close an opened pane | `x` | Click its `×` |
 | Filter the focused column | `/`; `Esc` clears the filter | |
 | Search all sessions by prompt, title, folder or ID | `Ctrl+F`; `Esc` closes the search | |
@@ -248,6 +249,23 @@ rawr completion fish | source    # ~/.config/fish/config.fish
 
 rawr reads `$XDG_CONFIG_HOME/rawr/config.yaml`, or `~/.config/rawr/config.yaml` when that variable is unset.
 Every key is optional, and each key you leave out keeps its default.
+
+The `suspend` key configures `rawr suspend` and optional automatic suspension in `rawr daemon`:
+
+```yaml
+suspend:
+  after: 24h   # optional; omitted disables daemon auto-suspend
+  grace: 5s    # wait after SIGTERM before SIGKILL (default 5s)
+```
+
+With `rawr suspend`:
+
+```sh
+rawr suspend <session-id|block-id> [--wait] [--dry-run] [--force]
+rawr suspend --idle 24h [--dry-run] [--force]
+```
+
+`rawr suspend` measures idle age from the newest `user` or `assistant` transcript message (ignoring trailing `system` and `progress` entries), refuses panes with no underlying shell, and skips panes holding an unsent prompt draft unless `--force` is passed.
 
 The `files` key sets how a click in the Files tab opens a file.
 The lists contain file extensions, matched without regard to case.

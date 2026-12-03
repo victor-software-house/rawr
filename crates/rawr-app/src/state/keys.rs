@@ -20,6 +20,9 @@ impl App {
         }
         self.touched = true;
         self.notice = None;
+        if key.code != KeyCode::Char('s') {
+            self.pending_force_suspend = None;
+        }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match (ctrl, key.code) {
             (true, KeyCode::Char('c')) => return Action::Quit,
@@ -138,6 +141,7 @@ impl App {
             }
             KeyCode::Char('r') => self.resume(),
             KeyCode::Char('g') => self.go_to(),
+            KeyCode::Char('s') => self.suspend(),
             KeyCode::Char('x') => {
                 self.close_opened(self.pane);
                 Action::None

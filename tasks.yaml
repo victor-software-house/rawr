@@ -39,7 +39,7 @@ queue:
     plan: openspec/changes/setup-and-tap/proposal.md
     notes:
       - 2026-11-13, overlaps RAWR-006 and RAWR-008, whose install-and-shells change predates the daemon; one of the two changes should absorb the other.
-
+archive:
   - id: RAWR-044
     title: Suspend idle Claude Code panes into rawr stand-ins on demand and automatically
     scope: supervisor
@@ -47,11 +47,12 @@ queue:
       rawr suspend replaces idle Claude Code panes with rawr --startup stand-ins on
       demand, and optional config.yaml suspend.after lets rawr daemon reclaim idle panes
       automatically
-    blocked_by: []
-    acceptance:
-      - Every task in openspec/changes/suspend-idle-sessions/tasks.md passes CI and openspec validate --strict
-    plan: openspec/changes/suspend-idle-sessions/proposal.md
-archive:
+    plan: openspec/changes/archive/2026-12-03-suspend-idle-sessions/proposal.md
+    completed: 2026-12-03T06:28:20
+    evidence:
+      - Implemented rawr suspend (<target> and --idle with --wait, --dry-run, --force), Suspend config (after/grace), transcript conversation_idle tail reader, Rex VT capture prompt-draft detection, safe process-group teardown, opt-in daemon auto-suspend, and in-app s suspend action with force confirmation; archived openspec/changes/archive/2026-12-03-suspend-idle-sessions/.
+    disposition: completed
+
   - id: RAWR-037
     title: Review the whole codebase and split it into modules of 500 to 800 lines
     scope: code

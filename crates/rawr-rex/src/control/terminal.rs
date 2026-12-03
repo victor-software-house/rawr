@@ -110,7 +110,84 @@ pub enum Input<'a> {
     Paste(&'a str),
 }
 
+/// Maximum bytes requested per `com.superlogical.terminal.format` or
+/// `blob_read` reply.
+const CAPTURE_CHUNK: u64 = 256 << 10;
+
+#[derive(Debug, Deserialize)]
+struct FormattedScreen {
+    content: String,
+    #[serde(default)]
+    id: Option<u64>,
+    #[serde(default)]
+    total: Option<u64>,
+    #[serde(default)]
+    eof: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+struct BlobChunk {
+    #[serde(rename = "data")]
+    text: String,
+    eof: bool,
+}
+
 impl Client {
+    /// Captures the terminal screen (or its trailing [`CAPTURE_CHUNK`] bytes
+    /// when scrollback is larger) as VT escape sequences with trailing spaces
+    /// trimmed.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the server refuses `com.superlogical.terminal.format` or
+    /// `com.superlogical.terminal.blob_read`.
+    pub fn capture_vt(&mut self, session_id: &str, block_id: &str) -> Result<String> {
+        let first: FormattedScreen = self.call(
+            "com.superlogical.terminal.format",
+            &json!({
+                "session_id": session_id,
+                "block_id": block_id,
+                "args": {
+                    "format": "vt",
+                    "trim": true,
+                    "max_bytes": CAPTURE_CHUNK,
+                },
+            }),
+        )?;
+        let Some(blob_id) = first.id else {
+            return Ok(first.content);
+        };
+        if first.eof == Some(true) {
+            return Ok(first.content);
+        }
+        let mut offset = first.total.map_or_else(
+            || u64::try_from(first.content.len()).unwrap_or(0),
+            |total| total.saturating_sub(CAPTURE_CHUNK),
+        );
+        let mut tail = String::new();
+        for _ in 0..8 {
+            let chunk: BlobChunk = self.call(
+                "com.superlogical.terminal.blob_read",
+                &json!({
+                    "session_id": session_id,
+                    "block_id": block_id,
+                    "args": {
+                        "id": blob_id,
+                        "offset": offset,
+                        "max_bytes": CAPTURE_CHUNK,
+                    },
+                }),
+            )?;
+            let read_len = u64::try_from(chunk.text.len()).unwrap_or(0);
+            tail.push_str(&chunk.text);
+            if chunk.eof || read_len == 0 {
+                break;
+            }
+            offset = offset.saturating_add(read_len);
+        }
+        Ok(tail)
+    }
+
     /// The size of the terminal in `block_id`: its columns and rows, and
     /// the pixel size of one cell.
     ///

@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 use std::{fs, process, thread};
 
 use anyhow::{Error, Result, anyhow};
+use rawr_core::config::Config;
 use rawr_core::facts::Way;
+use rawr_core::index::BlockId;
 use rawr_core::protocol::{FromDaemon, Here, PROTOCOL, Reach, Role, ToDaemon, Visibility};
 use rawr_core::session::{Agent, SessionId};
 
@@ -17,6 +19,7 @@ use super::state::{Client, FactsJob, Handoff, PageJob, SearchJob, expire, hold, 
 use super::workers::Job;
 use crate::actions;
 use crate::resume::{self, Asked, Focus, Resumed};
+use crate::suspend::{self, BusyPolicy, DraftPolicy, DraftRefused, Mode, Options, Target};
 
 /// How long a go-to waits for the copy it started to take over before the
 /// daemon gives up on the hand-off.
@@ -313,6 +316,42 @@ impl Mux {
                 state.enqueue(id, FromDaemon::Execed { sent: took });
                 drop(state);
                 self.hub.wake();
+            }
+            ToDaemon::Suspend { block, force } => {
+                let hub = Arc::clone(&self.hub);
+                thread::spawn(move || {
+                    let grace = Config::load()
+                        .map_or_else(|_| Duration::from_secs(5), |config| config.suspend.grace);
+                    let draft = if force {
+                        DraftPolicy::Force
+                    } else {
+                        DraftPolicy::Skip
+                    };
+                    let outcome = BlockId::try_new(&block).and_then(|block_id| {
+                        suspend::one(
+                            &Target::Block(block_id),
+                            Options {
+                                busy: BusyPolicy::Refuse,
+                                draft,
+                                mode: Mode::Apply,
+                                grace,
+                            },
+                        )
+                    });
+                    if let Err(error) = outcome {
+                        if let Some(refused) = error.downcast_ref::<DraftRefused>() {
+                            let _ = hub.send_to(
+                                id,
+                                FromDaemon::SuspendDraft {
+                                    block: refused.block.clone(),
+                                    reason: refused.reason.clone(),
+                                },
+                            );
+                        } else {
+                            notice(&hub, id, &error);
+                        }
+                    }
+                });
             }
             ToDaemon::Shutdown => shut_down(&self.socket_path),
         }

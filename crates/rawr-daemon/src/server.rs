@@ -6,6 +6,7 @@ mod conn;
 mod dispatch;
 mod mux;
 mod state;
+pub(crate) mod suspend;
 mod workers;
 
 use std::fs::{self, File};
@@ -20,6 +21,7 @@ use anyhow::{Context, Result, bail};
 #[cfg(test)]
 use dispatch::resume_answer;
 use mux::Mux;
+use rawr_core::config::Config;
 use rawr_core::protocol::{FromDaemon, Reach, folder, socket};
 use rustix::process::setsid;
 #[cfg(test)]
@@ -69,6 +71,13 @@ pub fn run() -> Result<()> {
         // connected; stand-ins never display closed sessions.
         let hub = Arc::clone(&hub);
         thread::spawn(move || watch_closed(&hub));
+    }
+    if let Ok(config) = Config::load()
+        && config.suspend.after.is_some()
+    {
+        let hub = Arc::clone(&hub);
+        let suspend_config = config.suspend;
+        thread::spawn(move || suspend::run_auto_suspend(&hub, &suspend_config));
     }
     let mut out = io::stdout();
     writeln!(out, "ready").context("say ready")?;

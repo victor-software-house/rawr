@@ -7,5 +7,6 @@ pub mod feed;
 pub mod link;
 pub mod resume;
 pub mod server;
+pub mod suspend;
 
 pub use server::run as serve;

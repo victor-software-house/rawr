@@ -240,6 +240,9 @@ pub(crate) fn handle_daemon(
                     }
                 }
                 FromDaemon::Notice { text } => app.notice = Some(text),
+                FromDaemon::SuspendDraft { block, reason } => {
+                    app.note_suspend_draft(block, &reason);
+                }
                 FromDaemon::Hits {
                     id: _,
                     hits: _,
@@ -310,6 +313,10 @@ pub(crate) fn apply_action(
             session: session_id,
             block: block_id,
             carry: app.carry(),
+        }),
+        Action::Suspend { block_id, force } => daemon.send(ToDaemon::Suspend {
+            block: block_id,
+            force,
         }),
         Action::Search => {
             session.generation += 1;
