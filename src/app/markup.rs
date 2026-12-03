@@ -10,7 +10,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::mem;
 
 use nishiki::{
-    Color as NishikiColor, Detection, Detector, FontStyle, Grammar, Highlighter, Language, State,
+    Color as NishikiColor, Detector, FontStyle, Grammar, Highlighter, Language, State,
     Style as NishikiStyle, Syntax, grammars, themes,
 };
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
@@ -83,12 +83,12 @@ fn highlight_code(text: &str, token: &str) -> Option<Vec<Line<'static>>> {
     let detector = Detector::new();
     let canonical = detector
         .canonical_id(token)
-        .or_else(|| detector.detect_filename(token).map(Detection::language))
+        .or_else(|| detector.detect_filename(token).map(|hit| hit.language()))
         .or_else(|| {
             let synthetic = format!("file.{token}");
             detector
                 .detect_filename(&synthetic)
-                .map(Detection::language)
+                .map(|hit| hit.language())
         })?;
     if let Some(language) = Language::from_name(canonical) {
         let mut highlighter = Highlighter::new(language);
@@ -111,6 +111,8 @@ fn highlight_with<S: Syntax>(highlighter: &mut Highlighter<S>, text: &str) -> Ve
     let mut state = State::default();
     let mut tokens = Vec::new();
     let mut out = Vec::new();
+    // `Highlighter::line` explicitly expects each line without its trailing
+    // line ending (`\n` / `\r\n`), which `str::lines()` strips.
     for line in text.lines() {
         tokens.clear();
         let _ = highlighter.line(line, &mut state, &mut tokens);
@@ -118,10 +120,12 @@ fn highlight_with<S: Syntax>(highlighter: &mut Highlighter<S>, text: &str) -> Ve
         let mut start = 0;
         for token in &tokens {
             let end = token.end().min(line.len());
-            if end <= start {
+            let Some(run) = line.get(start..end) else {
+                continue;
+            };
+            if run.is_empty() {
                 continue;
             }
-            let run = &line[start..end];
             start = end;
             let style = highlighter.style(theme, token.stack());
             spans.push(Span::styled(
@@ -129,8 +133,10 @@ fn highlight_with<S: Syntax>(highlighter: &mut Highlighter<S>, text: &str) -> Ve
                 to_ratatui_style(style, default_fg),
             ));
         }
-        if start < line.len() {
-            spans.push(Span::raw(line[start..].to_owned()));
+        if let Some(rest) = line.get(start..)
+            && !rest.is_empty()
+        {
+            spans.push(Span::raw(rest.to_owned()));
         }
         out.push(Line::from(spans));
     }
