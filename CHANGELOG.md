@@ -1,5 +1,21 @@
 # Changelog
 
+## rawr 0.0.12
+
+### Breaking
+
+- Replaced `syntect`, `two-face`, and C `onig_sys` with pure-Rust `nishiki = "=0.2.0-rc.1"` (`all`, `themes`, `grammars`, `detect`), using pre-baked static `MONOKAI` tables in `.rodata` with zero runtime theme decompression and dropping the `RUSTSEC-2025-0141` (`bincode`) advisory exception ([`7e200b0`](https://github.com/victor-software-house/rawr/commit/7e200b0ad87a94d2b2c6e382e59f95eb200ef45e)).
+- Unfocused `rawr --startup` stand-ins now hibernate their screen buffers, markdown caches, and transcript histories without leaving the alternate screen, load syntax highlighting lazily, and stop polling every 200 ms while idle.
+  `rawr daemon` multiplexes client sockets on a single `poll` loop with shared workers, scopes updates for stand-ins to their own pane when active, pauses closed-session scans when no full window is open, and evicts cached transcripts when idle.
+  Legacy pre-protocol `Build` handshake fields and shims are removed while keeping daemon `PROTOCOL` at 1 ([`a23bbfa`](https://github.com/victor-software-house/rawr/commit/a23bbfa8c6526fce9f141617f836b152f4a1fed8)).
+- `rawr --startup` now requires a positive Rex terminal environment (`TERM_PROGRAM=rex`, `REX_BLOCK`, `REX_SESSION`, and no IDE terminal markers) and verifies through Rex that the current process belongs to that pane's PTY before claiming the terminal.
+  Added `rawr init <bash|zsh|fish>` via `ctl-core` so each supported shell loads the guarded startup hook from one line ([`8b27887`](https://github.com/victor-software-house/rawr/commit/8b27887dd40d669186288de14fd832cac4ed08b8)).
+- Split `rawr` into five publishable Cargo workspace crates under `crates/` (`rawr-core`, `rawr-rex`, `rawr-daemon`, `rawr-app`, and `rawr-cli` shipping the `rawr` binary) with `cargo-deny` wrapper bans isolating transport, terminal, syntax highlighting, and CLI dependencies ([`37c0547`](https://github.com/victor-software-house/rawr/commit/37c054763809d75fe4c485dbb2c11b38090cabdd)).
+
+### Changed
+
+- Add `rawr suspend` (`<target>` and `--idle <duration>`, with `--wait`, `--dry-run`, and `--force`), opt-in `suspend.after` / `suspend.grace` daemon auto-suspend in `config.yaml`, prompt-draft detection from Rex VT captures, and an in-app `s` suspend action with forced confirmation ([`0c9acd5`](https://github.com/victor-software-house/rawr/commit/0c9acd5f590bc0cc200d21305f4b86129169bd66)).
+
 ## rawr 0.0.11
 
 ### Breaking
