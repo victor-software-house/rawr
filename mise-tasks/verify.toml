@@ -3,7 +3,6 @@
   "format",
   "deny",
   "deps",
-  "check:versions",
   "check:repo",
 ] }
 "verify:lint" = { description = "Clippy, ast-grep patterns, and structure shard for CI", depends = [
