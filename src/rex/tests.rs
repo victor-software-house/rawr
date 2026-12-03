@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 
+use super::control::{Process, Processes};
 use super::events::Event;
 use super::fake::{FakeServer, after_hang_up};
 use super::{Block, BlockReason, Client, Endpoint, Session, State, StatusRecord};
@@ -285,4 +286,43 @@ fn a_client_that_hangs_up_with_an_expect_due_fails_the_exchange() {
         error.to_string(),
         r#"the client hung up with 1 expected message(s) unplayed: {"type":"request","id":"3","method":"session.list"}"#
     );
+}
+
+#[test]
+fn processes_owns_process_matches_pane_foreground_and_rejects_external_ptys() {
+    let proc = |pid, name: &str| Process {
+        pid,
+        name: name.to_owned(),
+        script: None,
+        path: None,
+    };
+    let in_pane = Processes {
+        foreground: Some(proc(420, "rawr")),
+        child: Some(proc(100, "zsh")),
+        ancestors: Some(vec![proc(100, "zsh")]),
+    };
+    assert!(in_pane.owns_process(420, 100));
+    assert!(!in_pane.owns_process(900, 899));
+
+    let shell_fg = Processes {
+        foreground: Some(proc(100, "zsh")),
+        child: Some(proc(100, "zsh")),
+        ancestors: None,
+    };
+    assert!(shell_fg.owns_process(420, 100));
+    assert!(!shell_fg.owns_process(900, 899));
+
+    let wrapped = Processes {
+        foreground: Some(proc(500, "child")),
+        child: Some(proc(100, "zsh")),
+        ancestors: Some(vec![proc(420, "rawr"), proc(100, "zsh")]),
+    };
+    assert!(wrapped.owns_process(420, 100));
+
+    let empty = Processes {
+        foreground: None,
+        child: Some(proc(100, "zsh")),
+        ancestors: None,
+    };
+    assert!(!empty.owns_process(420, 100));
 }

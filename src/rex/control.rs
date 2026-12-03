@@ -391,6 +391,21 @@ pub(crate) struct Processes {
     pub(crate) ancestors: Option<Vec<Process>>,
 }
 
+impl Processes {
+    /// Whether `pid` (or its parent `ppid`, when running inside the shell's
+    /// process group) belongs to this Rex pane's foreground process tree.
+    ///
+    /// A GUI app or IDE started from a Rex shell inherits `REX_BLOCK` and
+    /// `REX_SESSION`, yet its integrated terminal runs in a separate PTY
+    /// outside this pane's foreground chain.
+    pub(crate) fn owns_process(&self, pid: u32, ppid: u32) -> bool {
+        self.foreground
+            .as_ref()
+            .is_some_and(|proc| proc.pid == pid || proc.pid == ppid)
+            || self.ancestors.iter().flatten().any(|proc| proc.pid == pid)
+    }
+}
+
 /// One process of a terminal.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub(crate) struct Process {

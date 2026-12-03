@@ -202,50 +202,14 @@ In the stand-in, `1`, `g` and `Ctrl+F` do nothing, and `Esc` quits.
 
 ### Shell startup
 
-After a Rex restart, these lines open rawr in every pane where Claude was running.
+After a Rex restart, `rawr init <shell>` prints a one-time first-prompt hook that opens rawr only inside an actual Rex pane.
+It guards on `TERM_PROGRAM=rex`, `REX_BLOCK`, `REX_SESSION`, and the absence of IDE terminal markers (`TERMINAL_EMULATOR`, `VSCODE_PID`, `CURSOR_AGENT`), and `rawr --startup` also verifies with Rex that the current process belongs to that pane's PTY.
 
-For zsh, in `~/.zshrc`:
-
-```zsh
-if [[ -n $REX_BLOCK ]] && (( $+commands[rawr] )); then
-  autoload -Uz add-zsh-hook
-  _rawr_once() {
-    add-zsh-hook -d precmd _rawr_once
-    rawr --startup
-  }
-  add-zsh-hook precmd _rawr_once
-fi
+```sh
+eval "$(rawr init zsh)"        # ~/.zshrc
+eval "$(rawr init bash)"       # ~/.bashrc
+rawr init fish | source        # ~/.config/fish/config.fish
 ```
-
-<details>
-<summary>bash, in ~/.bashrc</summary>
-
-```bash
-if [[ -n $REX_BLOCK ]] && command -v rawr >/dev/null; then
-  _rawr_once() {
-    PROMPT_COMMAND=${PROMPT_COMMAND#_rawr_once;}
-    unset -f _rawr_once
-    rawr --startup
-  }
-  PROMPT_COMMAND="_rawr_once;${PROMPT_COMMAND}"
-fi
-```
-
-</details>
-
-<details>
-<summary>fish, in ~/.config/fish/config.fish</summary>
-
-```fish
-if set -q REX_BLOCK; and type -q rawr
-    function _rawr_once --on-event fish_prompt
-        functions -e _rawr_once
-        rawr --startup
-    end
-end
-```
-
-</details>
 
 ### Claude Code hook
 
@@ -326,6 +290,7 @@ To open another type of file in its default app, add its extension to `open`.
 | `rawr show <session>` | You, a script or a Rex action | Prints what the app's session panel shows: title, folder, model, branch, pull requests, start and last activity, prompts, replies, tokens out, sub-agents, tasks, last prompt, the files the session changed and the files it read with their counts, and the transcript's path. `--format json` gives each as a field, and `open <path>` opens a file from the lists |
 | `rawr setup claude` | You, once | Adds the hook that runs `rawr record` to Claude Code's settings |
 | `rawr setup rex` | You, after each install | Writes `rawr.lua` beside Rex's `init.lua` and requires it, so `rex do rawr_resume session=<id>`, `rex do rawr_status`, `rex do rawr_status sessions=true`, `rex do rawr_go session=<id>`, `rex do rawr_search --args '{"words": ["<word>"]}'` and `rex do rawr_show session=<id>` run rawr |
+| `rawr init <shell>` | Your shell, at start | Prints the guarded first-prompt hook for bash, zsh or fish |
 | `rawr completion <shell>` | Your shell, at start | Prints the completion script for bash, zsh or fish |
 
 rawr identifies each pane by its Rex block ID, which survives a server restart.
