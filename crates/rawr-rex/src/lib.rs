@@ -8,12 +8,15 @@
 //!
 //! Nothing outside this crate sees WebSocket types.
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
 #[cfg(any(test, feature = "test-support"))]
 mod assets;
 pub mod client;
 pub mod control;
 pub mod events;
 #[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(docsrs, doc(cfg(feature = "test-support")))]
 pub mod fake;
 pub mod go;
 pub mod index;
