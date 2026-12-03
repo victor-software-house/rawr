@@ -1,8 +1,6 @@
 //! `rawr resume` against recorded process results under
 //! `testdata/process/` and a fake Rex server.
 
-use std::env;
-
 use rawr_rex::fake::{FakeServer, HANDSHAKE};
 
 use super::*;

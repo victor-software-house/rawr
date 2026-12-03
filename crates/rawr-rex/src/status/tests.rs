@@ -1,8 +1,5 @@
 use std::{env, fs, process};
 
-use rawr_core::session;
-use rawr_core::status::Status;
-
 use super::*;
 use crate::fake::{FakeServer, HANDSHAKE};
 

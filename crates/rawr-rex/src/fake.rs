@@ -27,10 +27,11 @@ use tungstenite::protocol::CloseFrame;
 use tungstenite::protocol::frame::coding::CloseCode;
 
 use super::Endpoint;
+use crate::assets;
 
 /// Standard Rex revision-13 control WebSocket handshake script shared across
 /// integration tests.
-pub const HANDSHAKE: &str = crate::assets::HANDSHAKE;
+pub const HANDSHAKE: &str = assets::HANDSHAKE;
 
 /// How long the fake server waits for the client before it fails the test.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -67,6 +68,11 @@ pub struct FakeServer {
 
 impl FakeServer {
     /// Starts a server that plays the lines of `parts`, in order.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a script line is not valid JSON or if the temporary test
+    /// directory or Unix socket cannot be created.
     #[must_use]
     pub fn start(name: &str, parts: &[&str]) -> Self {
         let steps = script(parts);
@@ -84,6 +90,11 @@ impl FakeServer {
 
     /// Waits for the script to end, and fails if the client broke it. Drop the
     /// client first: the server waits for it to hang up.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the fake server thread panicked, failed to match an expected
+    /// message, or if the temporary socket directory cannot be removed.
     pub fn finish(self) {
         let outcome = self.thread.join().unwrap();
         fs::remove_dir_all(&self.dir).unwrap();
