@@ -15,12 +15,12 @@ use std::{env, error, fmt, fs};
 
 use anyhow::{Context, Result, bail, ensure};
 pub use pane::write_marker;
-#[cfg(test)]
-use pane::{Typed, confirmed, own_shell, read_marker};
 use pane::{
-    Via, command_line, lock_session, marker_path, remove_marker, shell_at, type_into,
+    Typed, Via, command_line, lock_session, marker_path, remove_marker, shell_at, type_into,
     wait_for_agent,
 };
+#[cfg(test)]
+use pane::{confirmed, own_shell, read_marker};
 use rawr_core::index::{self, BlockId};
 use rawr_core::session::{self, Agent};
 pub use rawr_core::session::{ParseSessionIdError, Recorded, SessionId, locate};
@@ -76,21 +76,22 @@ pub struct Resumed {
 }
 
 impl Resumed {
-    /// One human line telling where the session resumed.
+    /// The one line `rawr resume` prints.
     #[must_use]
     pub fn line(&self) -> String {
         match self.into {
-            Place::Pane => format!("resumed {} in pane {}", self.session, self.block),
-            Place::Tab => format!(
-                "resumed {} in a new tab of {} (pane {})",
-                self.session, self.rex_session, self.block
-            ),
+            Place::Pane => format!("Resumed {} in pane {}", self.session, self.block),
+            Place::Tab => format!("Resumed {} in a new tab, {}", self.session, self.block),
         }
     }
 }
 
-/// Refuses to resume `session` when a running Claude process already has it
-/// open, naming the pane if one recorded it.
+/// Refuses `session` when a running Claude process has it open, naming the
+/// block that recorded it when one did.
+///
+/// # Errors
+///
+/// Fails when `live` contains the session.
 pub(crate) fn refuse_live(
     session: &SessionId,
     live: &HashSet<String>,
@@ -101,10 +102,10 @@ pub(crate) fn refuse_live(
     }
     match block {
         Some(block) => bail!(
-            "session {session} is already running (recorded by {})",
+            "session {session} already runs, in block {}; rawr started nothing",
             block.rex_id()
         ),
-        None => bail!("session {session} is already running"),
+        None => bail!("session {session} already runs; rawr started nothing"),
     }
 }
 

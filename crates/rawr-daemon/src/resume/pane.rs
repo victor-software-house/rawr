@@ -41,43 +41,44 @@ pub(crate) enum Via {
     Window,
 }
 
-/// The pid of the pane's own shell if it is what sits in the foreground,
-/// waiting at its prompt. Any child running in it, or a nested shell, gives
-/// `None`.
+/// The pid of the foreground process when it is the pane's own shell: a
+/// shell that is the pane's first process, or whose only ancestor is that
+/// first process when it is no shell, such as `login`. A shell that runs a
+/// script, or that another program or shell started, is not.
 pub(crate) fn own_shell(processes: &Processes) -> Option<u32> {
     let foreground = processes.foreground.as_ref()?;
     let child = processes.child.as_ref()?;
-    let name = foreground
-        .name
-        .strip_prefix('-')
-        .unwrap_or(&foreground.name);
-    if !SHELLS.contains(&name) {
+    if !SHELLS.contains(&foreground.name.as_str()) || foreground.script.is_some() {
         return None;
     }
-    let direct = foreground.pid == child.pid;
-    let via_login = child.name == "login"
-        && processes
-            .ancestors
-            .as_deref()
-            .is_some_and(|ancestors| ancestors.len() == 1 && ancestors[0].pid == child.pid);
-    (direct || via_login).then_some(foreground.pid)
+    let first = foreground.pid == child.pid
+        || matches!(
+            processes.ancestors.as_deref(),
+            Some([only]) if only.pid == child.pid && !SHELLS.contains(&child.name.as_str())
+        );
+    first.then_some(foreground.pid)
 }
 
-/// The pid of `block`'s own shell if it is in the foreground right now.
+/// The pid of the pane's own shell when it is in the foreground of `block`
+/// now, as [`own_shell`] reads it from what the Rex server reports.
+///
+/// # Errors
+///
+/// Fails when the Rex server refuses the call.
 pub(crate) fn shell_at(client: &mut Client, rex_session: &str, block: &str) -> Result<Option<u32>> {
     Ok(own_shell(&client.processes(rex_session, block)?))
 }
 
-/// The line rawr types into a pane's shell: `rawr resume --exec <session>`.
-/// `None` when `exe`'s path has a character a shell could read as syntax,
-/// since rawr types nothing it would have to quote for an unknown shell.
+/// The line rawr pastes into a pane: the running binary's path, then
+/// `resume --exec` and the session. `None` when the path holds a character
+/// outside letters, digits and `/._+-`, which a shell could read as syntax.
 pub(crate) fn command_line(exe: &Path, session: &SessionId) -> Option<String> {
-    let exe = exe.to_str()?;
-    let safe = !exe.is_empty()
-        && exe
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"/-_.@:+".contains(&byte));
-    safe.then(|| format!("{exe} resume --exec {session}"))
+    let path = exe.to_str()?;
+    let plain = !path.is_empty()
+        && path
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '+' | '-'));
+    plain.then(|| format!("{path} resume --exec {session}"))
 }
 
 /// Types `line` and Return into `block` after clearing its input line,

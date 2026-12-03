@@ -354,7 +354,7 @@ pub struct Reading {
 }
 
 impl Reading {
-    pub(super) const fn from_stretch(len: u64, boundary: u64, stretch: Stretch) -> Self {
+    const fn from_stretch(len: u64, boundary: u64, stretch: Stretch) -> Self {
         Self {
             len,
             back: boundary,
@@ -364,11 +364,11 @@ impl Reading {
         }
     }
 
-    pub(super) const fn back(&self) -> u64 {
+    const fn back(&self) -> u64 {
         self.back
     }
 
-    pub(super) const fn stretch_mut(&mut self) -> &mut Stretch {
+    const fn stretch_mut(&mut self) -> &mut Stretch {
         &mut self.stretch
     }
 
