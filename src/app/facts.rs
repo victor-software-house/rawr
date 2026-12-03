@@ -537,7 +537,7 @@ pub(crate) fn page(
         Way::Older => older(&mut file, path, len, list, at, count),
         Way::Newer => newer(&mut file, len, list, at, count),
     }
-    .ok_or_else(|| io::Error::new(io::ErrorEntryRole::InvalidData, "a line could not be read"))
+    .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "a line could not be read"))
 }
 
 /// The entries of `list` in `stretch`.
@@ -665,7 +665,7 @@ pub(crate) fn around(path: &Path, list: List, at: u64, count: usize) -> io::Resu
     let count = count.clamp(1, KEEP);
     let mut file = fs::File::open(path)?;
     let len = file.metadata()?.len();
-    let invalid = || io::Error::new(io::ErrorEntryRole::InvalidData, "a line could not be read");
+    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "a line could not be read");
     let start = complete_line_start(&mut file, at.min(len), len).ok_or_else(invalid)?;
     // No line is whole yet.
     if start == 0 && line_at(&mut file, start).is_none() {

@@ -1,6 +1,6 @@
 //! `rawr search` against the Claude Code folder under `testdata/claude/`.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::{env, fs, process};
 
 use ctl_core::format;

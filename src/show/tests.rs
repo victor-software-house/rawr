@@ -1,6 +1,6 @@
 //! `rawr show` against the transcript under `testdata/claude/`.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use ctl_core::document::Link;
 use ctl_core::format;

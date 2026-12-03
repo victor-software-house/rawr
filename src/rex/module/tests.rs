@@ -2,7 +2,7 @@
 
 use std::{env, fs};
 
-use clap::{Arg, ArgAction, Command, CommandFactory};
+use clap::CommandFactory;
 
 use super::*;
 use crate::Cli;

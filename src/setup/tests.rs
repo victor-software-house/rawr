@@ -1,4 +1,3 @@
-use std::env;
 use std::os::unix::fs::symlink;
 
 use indoc::indoc;

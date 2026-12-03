@@ -1,8 +1,6 @@
 use std::path::Path;
 use std::time::Instant;
 
-use ratatui::Terminal;
-use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{
     KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
@@ -547,7 +545,7 @@ fn opening_an_entry_lays_out_that_entry() {
     let mut rig = Rig::new(3000);
     rig.draw();
     let click = MouseEvent {
-        kind: MouseEventEntryRole::Down(MouseButton::Left),
+        kind: MouseEventKind::Down(MouseButton::Left),
         column: 20,
         row: 20,
         modifiers: KeyModifiers::NONE,
@@ -716,8 +714,8 @@ fn dragging_the_thumb_five_rows_down_moves_it_and_the_list_with_it() {
     let (top, size) = track.geometry.thumb();
     assert_eq!(top, 0);
     let (x, y) = (track.area.x, track.area.y);
-    rig.pointer(MouseEventEntryRole::Down(LEFT), x, y);
-    rig.pointer(MouseEventEntryRole::Drag(LEFT), x, y + 5);
+    rig.pointer(MouseEventKind::Down(LEFT), x, y);
+    rig.pointer(MouseEventKind::Drag(LEFT), x, y + 5);
     let shown = rig.entries();
     let size = usize::try_from(size).expect("a small number");
     assert_eq!(
@@ -738,11 +736,11 @@ fn a_drag_goes_on_when_the_pointer_leaves_the_bar_column() {
     rig.draw();
     let track = rig.track();
     let (x, y) = (track.area.x, track.area.y);
-    rig.pointer(MouseEventEntryRole::Down(LEFT), x, y);
-    rig.pointer(MouseEventEntryRole::Drag(LEFT), x - 30, y + 5);
+    rig.pointer(MouseEventKind::Down(LEFT), x, y);
+    rig.pointer(MouseEventKind::Drag(LEFT), x - 30, y + 5);
     rig.draw();
     assert_eq!(rig.track().geometry.thumb().0, 5);
-    rig.pointer(MouseEventEntryRole::Up(LEFT), x - 30, y + 5);
+    rig.pointer(MouseEventKind::Up(LEFT), x - 30, y + 5);
     assert_eq!(rig.app.held_thumb(Focus::Session), None);
 }
 
@@ -753,7 +751,7 @@ fn a_press_on_the_track_below_the_thumb_pages_down_by_the_lists_height() {
     let track = rig.track();
     let height = usize::from(track.area.height);
     rig.pointer(
-        MouseEventEntryRole::Down(LEFT),
+        MouseEventKind::Down(LEFT),
         track.area.x,
         track.area.bottom() - 1,
     );
@@ -767,7 +765,7 @@ fn a_press_on_the_track_below_the_thumb_pages_down_by_the_lists_height() {
     // A press above the thumb pages back to the top.
     let thumb = rig.track().geometry.thumb().0;
     assert!(thumb > 0);
-    rig.pointer(MouseEventEntryRole::Down(LEFT), track.area.x, track.area.y);
+    rig.pointer(MouseEventKind::Down(LEFT), track.area.x, track.area.y);
     assert!(rig.entries()[0].contains("file-299.rs"));
 }
 
@@ -854,11 +852,7 @@ fn hovering_the_last_column_shows_the_bar_with_the_thumb_a_full_cell() {
     rig.draw();
     let track = rig.track();
     assert!(rig.glyphs().iter().all(|glyph| glyph == " "));
-    rig.pointer(
-        MouseEventEntryRole::Moved,
-        track.area.x,
-        track.area.bottom() - 1,
-    );
+    rig.pointer(MouseEventKind::Moved, track.area.x, track.area.bottom() - 1);
     rig.draw();
     let (top, size) = track.geometry.thumb();
     let (top, size) = (
@@ -871,7 +865,7 @@ fn hovering_the_last_column_shows_the_bar_with_the_thumb_a_full_cell() {
     );
     // The pointer going off it leaves the thumb a line again, for a while.
     rig.app.now = at(t0, 50);
-    rig.pointer(MouseEventEntryRole::Moved, 10, 10);
+    rig.pointer(MouseEventKind::Moved, 10, 10);
     rig.draw();
     assert_eq!(
         rows_of(&rig.glyphs(), "┃"),
@@ -889,9 +883,9 @@ fn a_drag_past_the_held_entries_keeps_the_view_where_it_was() {
     rig.draw();
     let track = rig.track();
     let (x, y) = (track.area.x, track.area.y);
-    rig.pointer(MouseEventEntryRole::Down(LEFT), x, y);
+    rig.pointer(MouseEventKind::Down(LEFT), x, y);
     // One row down stands for a place among the 300 held.
-    rig.pointer(MouseEventEntryRole::Drag(LEFT), x, y + 1);
+    rig.pointer(MouseEventKind::Drag(LEFT), x, y + 1);
     // The rows, less the thumb at their end.
     let text = |rig: &mut Rig| -> Vec<String> {
         rig.entries()
@@ -902,7 +896,7 @@ fn a_drag_past_the_held_entries_keeps_the_view_where_it_was() {
     let held = text(&mut rig);
     assert!(!held[0].contains("file-5799.rs"), "{held:?}");
     for row in 2..track.area.height {
-        rig.pointer(MouseEventEntryRole::Drag(LEFT), x, y + row);
+        rig.pointer(MouseEventKind::Drag(LEFT), x, y + row);
         assert_eq!(text(&mut rig), held, "row {row}");
     }
     // The thumb is at the bottom of the track all the same.
@@ -923,15 +917,15 @@ fn dragging_to_the_bottom_of_a_long_session_asks_around_as_it_goes_and_no_page_b
     let epoch = rig.history.epoch(List::Activity);
     let track = rig.track();
     let (x, y) = (track.area.x, track.area.y);
-    rig.pointer(MouseEventEntryRole::Down(LEFT), x, y);
+    rig.pointer(MouseEventKind::Down(LEFT), x, y);
     let mut sent = Vec::new();
     for row in 1..track.area.height {
-        rig.pointer(MouseEventEntryRole::Drag(LEFT), x, y + row);
+        rig.pointer(MouseEventKind::Drag(LEFT), x, y + row);
         rig.draw();
         asked.extend(rig.asks());
         sent.extend(rig.app.take_jump(|_, _| epoch));
     }
-    rig.pointer(MouseEventEntryRole::Up(LEFT), x, y + track.area.height - 1);
+    rig.pointer(MouseEventKind::Up(LEFT), x, y + track.area.height - 1);
     rig.draw();
     asked.extend(rig.asks());
     sent.extend(rig.app.take_jump(|_, _| epoch));
@@ -997,10 +991,10 @@ fn a_drag_through_three_places_not_held_asks_for_the_first_then_the_newest() {
     let epoch = rig.history.epoch(List::Activity);
     let track = rig.track();
     let (x, y) = (track.area.x, track.area.y);
-    rig.pointer(MouseEventEntryRole::Down(LEFT), x, y);
+    rig.pointer(MouseEventKind::Down(LEFT), x, y);
     let mut sent = Vec::new();
     for row in [3, 8, 14] {
-        rig.pointer(MouseEventEntryRole::Drag(LEFT), x, y + row);
+        rig.pointer(MouseEventKind::Drag(LEFT), x, y + row);
         rig.draw();
         sent.extend(rig.app.take_jump(|_, _| epoch));
         // Never more than one is in flight.
@@ -1037,14 +1031,10 @@ fn a_thumb_glides_to_its_new_row_after_a_page_lands() {
     rig.draw();
     let track = rig.track();
     let (x, y) = (track.area.x, track.area.y);
-    rig.pointer(MouseEventEntryRole::Down(LEFT), x, y);
-    rig.pointer(
-        MouseEventEntryRole::Drag(LEFT),
-        x,
-        y + track.area.height - 1,
-    );
+    rig.pointer(MouseEventKind::Down(LEFT), x, y);
+    rig.pointer(MouseEventKind::Drag(LEFT), x, y + track.area.height - 1);
     rig.draw();
-    rig.pointer(MouseEventEntryRole::Up(LEFT), x, y + track.area.height - 1);
+    rig.pointer(MouseEventKind::Up(LEFT), x, y + track.area.height - 1);
     rig.draw();
     let epoch = rig.history.epoch(List::Activity);
     rig.app
@@ -1097,18 +1087,14 @@ fn a_thumb_that_comes_back_to_held_entries_asks_for_nothing() {
     rig.draw();
     let track = rig.track();
     let (x, y) = (track.area.x, track.area.y);
-    rig.pointer(MouseEventEntryRole::Down(LEFT), x, y);
-    rig.pointer(
-        MouseEventEntryRole::Drag(LEFT),
-        x,
-        y + track.area.height - 1,
-    );
+    rig.pointer(MouseEventKind::Down(LEFT), x, y);
+    rig.pointer(MouseEventKind::Drag(LEFT), x, y + track.area.height - 1);
     rig.draw();
     assert!(rig.app.holds_view());
-    rig.pointer(MouseEventEntryRole::Drag(LEFT), x, y + 1);
+    rig.pointer(MouseEventKind::Drag(LEFT), x, y + 1);
     rig.draw();
     assert!(rig.app.holds_view());
-    rig.pointer(MouseEventEntryRole::Up(LEFT), x, y + 1);
+    rig.pointer(MouseEventKind::Up(LEFT), x, y + 1);
     rig.draw();
     assert!(!rig.app.holds_view());
     assert_eq!(rig.app.take_jump(|_, _| 0), None);
@@ -1120,14 +1106,10 @@ fn a_session_shown_instead_drops_the_place_the_thumb_was_going_to() {
     rig.draw();
     let track = rig.track();
     let (x, y) = (track.area.x, track.area.y);
-    rig.pointer(MouseEventEntryRole::Down(LEFT), x, y);
-    rig.pointer(
-        MouseEventEntryRole::Drag(LEFT),
-        x,
-        y + track.area.height - 1,
-    );
+    rig.pointer(MouseEventKind::Down(LEFT), x, y);
+    rig.pointer(MouseEventKind::Drag(LEFT), x, y + track.area.height - 1);
     rig.draw();
-    rig.pointer(MouseEventEntryRole::Up(LEFT), x, y);
+    rig.pointer(MouseEventKind::Up(LEFT), x, y);
     assert!(rig.app.holds_view());
     // A tab of the session clicked.
     let under = Under {
@@ -1136,7 +1118,7 @@ fn a_session_shown_instead_drops_the_place_the_thumb_was_going_to() {
     };
     rig.app.on_mouse(
         MouseEvent {
-            kind: MouseEventEntryRole::Down(LEFT),
+            kind: MouseEventKind::Down(LEFT),
             column: 20,
             row: 5,
             modifiers: KeyModifiers::NONE,
@@ -1154,10 +1136,10 @@ fn a_drag_just_past_the_held_entries_asks_for_a_byte_just_before_the_oldest_held
         rig.draw();
         let track = rig.track();
         let (x, y) = (track.area.x, track.area.y);
-        rig.pointer(MouseEventEntryRole::Down(LEFT), x, y);
-        rig.pointer(MouseEventEntryRole::Drag(LEFT), x, y + row);
+        rig.pointer(MouseEventKind::Down(LEFT), x, y);
+        rig.pointer(MouseEventKind::Drag(LEFT), x, y + row);
         rig.draw();
-        rig.pointer(MouseEventEntryRole::Up(LEFT), x, y + row);
+        rig.pointer(MouseEventKind::Up(LEFT), x, y + row);
         rig.draw();
         let epoch = rig.history.epoch(List::Activity);
         rig.app.take_jump(|_, _| epoch)
@@ -1185,14 +1167,10 @@ fn an_answer_of_entries_already_held_leaves_the_view_where_it_is() {
     let before = text(&mut rig);
     let track = rig.track();
     let (x, y) = (track.area.x, track.area.y);
-    rig.pointer(MouseEventEntryRole::Down(LEFT), x, y);
-    rig.pointer(
-        MouseEventEntryRole::Drag(LEFT),
-        x,
-        y + track.area.height - 1,
-    );
+    rig.pointer(MouseEventKind::Down(LEFT), x, y);
+    rig.pointer(MouseEventKind::Drag(LEFT), x, y + track.area.height - 1);
     rig.draw();
-    rig.pointer(MouseEventEntryRole::Up(LEFT), x, y + track.area.height - 1);
+    rig.pointer(MouseEventKind::Up(LEFT), x, y + track.area.height - 1);
     rig.draw();
     let epoch = rig.history.epoch(List::Activity);
     rig.app
@@ -1437,7 +1415,7 @@ fn the_pointer_on_the_folded_header_draws_it_out_over_the_list_and_it_takes_a_cl
     );
     // The pointer moves onto the folded row.
     let row = rig.hits.folded.expect("the header is folded");
-    rig.pointer(MouseEventEntryRole::Moved, row.x + 3, row.y);
+    rig.pointer(MouseEventKind::Moved, row.x + 3, row.y);
     assert!(rig.app.peeked().is_some());
     rig.app.now += Duration::from_secs(1);
     let out = rig.draw();
@@ -1469,7 +1447,7 @@ fn the_pointer_on_the_folded_header_draws_it_out_over_the_list_and_it_takes_a_cl
     assert_eq!(under.target, Some(Target::Button(Button::Resume)));
     let action = rig.app.on_mouse(
         MouseEvent {
-            kind: MouseEventEntryRole::Down(LEFT),
+            kind: MouseEventKind::Down(LEFT),
             column,
             row,
             modifiers: KeyModifiers::NONE,
@@ -1478,7 +1456,7 @@ fn the_pointer_on_the_folded_header_draws_it_out_over_the_list_and_it_takes_a_cl
     );
     assert!(matches!(action, Action::Resume(_)), "{action:?}");
     // Off the header and the folded row, it slides back.
-    rig.pointer(MouseEventEntryRole::Moved, 100, 30);
+    rig.pointer(MouseEventKind::Moved, 100, 30);
     rig.app.now += Duration::from_secs(1);
     assert_eq!(rig.app.peeked(), None);
     assert!(!rig.draw().iter().any(|row| row.contains("Resume")));

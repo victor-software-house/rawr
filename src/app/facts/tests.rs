@@ -583,7 +583,7 @@ fn a_page_around_a_place_in_a_last_line_over_the_cap_not_yet_whole_stops_before_
 fn a_page_around_a_transcript_that_is_gone_is_an_error() {
     let path = env::temp_dir().join("rawr-facts-around-gone.jsonl");
     let error = around(&path, List::Log, 0, 100).expect_err("no page");
-    assert_eq!(error.kind(), ErrorEntryRole::NotFound);
+    assert_eq!(error.kind(), ErrorKind::NotFound);
 }
 
 #[test]
@@ -591,7 +591,7 @@ fn a_page_of_a_transcript_that_is_gone_is_an_error() {
     let path = env::temp_dir().join("rawr-facts-gone.jsonl");
     let id = EntryId { line: 0, index: 0 };
     let error = page(&path, Way::Older, List::Log, id, 100).expect_err("no page");
-    assert_eq!(error.kind(), ErrorEntryRole::NotFound);
+    assert_eq!(error.kind(), ErrorKind::NotFound);
 }
 
 /// The size of the result of tool call `turn` of the timing transcript: a

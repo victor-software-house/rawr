@@ -5,7 +5,6 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::*;
 use crate::app::state::fixtures::pane;
-use crate::status::Status;
 
 /// A file called `name` with permission `mode` in a folder of its own.
 fn file_with(folder: &str, name: &str, mode: u32) -> PathBuf {

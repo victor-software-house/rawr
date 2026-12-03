@@ -1,7 +1,7 @@
 //! `rawr go` against a fake Rex server and the pane indexes under
 //! `testdata/state/`.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use ctl_core::format;
 use ctl_core::prelude::*;

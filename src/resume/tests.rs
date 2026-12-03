@@ -1,7 +1,7 @@
 //! `rawr resume` against recorded process results under
 //! `testdata/process/` and a fake Rex server.
 
-use std::{env, fs, process};
+use std::env;
 
 use super::*;
 use crate::rex::fake::FakeServer;
