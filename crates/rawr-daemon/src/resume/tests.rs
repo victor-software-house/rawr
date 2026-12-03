@@ -1,6 +1,11 @@
 //! `rawr resume` against recorded process results under
 //! `testdata/process/` and a fake Rex server.
 
+use std::path::PathBuf;
+use std::process;
+
+use anyhow::anyhow;
+use rawr_rex::Processes;
 use rawr_rex::fake::{FakeServer, HANDSHAKE};
 
 use super::*;
