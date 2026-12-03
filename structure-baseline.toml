@@ -1,7 +1,0 @@
-# Tracked Rust source files over 800 non-test lines at adoption.
-# Entries may only shrink and must be removed once they drop within limits.
-# Regenerate once at adoption with
-# `mise run check:structure -- --write-baseline`.
-
-[files]
-"crates/rawr-app/src/view.rs" = 3650
