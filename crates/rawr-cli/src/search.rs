@@ -15,6 +15,8 @@ use rawr_core::index::{BlockId, PaneIndex};
 use rawr_core::session::{self, Titles};
 use serde::Serialize;
 
+use crate::present::title_text;
+
 /// One session the search found.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Match {
@@ -81,13 +83,8 @@ pub(crate) fn run(
 
 /// The cells of a match. The placeholder for an untitled session is muted.
 fn cells(found: &Match) -> [Text; 4] {
-    let title = if found.title == session::UNTITLED {
-        Text::new().muted(found.title.as_str())
-    } else {
-        Text::plain(found.title.as_str())
-    };
     [
-        title,
+        title_text(&found.title),
         Text::plain(found.folder.as_str()),
         Text::plain(found.line.as_deref().unwrap_or_default()),
         Text::plain(found.session.as_str()),

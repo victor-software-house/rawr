@@ -1,0 +1,35 @@
+---
+source: crates/rawr-cli/tests/it/cli.rs
+expression: stdout
+---
+# Load in ~/.bashrc: eval "$(rawr init bash)"
+__rawr_first_prompt() {
+    local status=$? declaration
+    if [[ -n ${__rawr_first_prompt_ran-} ]]; then
+        return "${status}"
+    fi
+    __rawr_first_prompt_ran=1
+    declaration=$(declare -p PROMPT_COMMAND 2>/dev/null)
+    if [[ ${declaration} == "declare -a"* ]]; then
+        local hooks=() hook
+        for hook in "${PROMPT_COMMAND[@]}"; do
+            [[ ${hook} == __rawr_first_prompt ]] || hooks+=("${hook}")
+        done
+        PROMPT_COMMAND=("${hooks[@]}")
+    else
+        printf -v PROMPT_COMMAND %s "${PROMPT_COMMAND//__rawr_first_prompt;/}"
+    fi
+    if [[ ${TERM_PROGRAM-} == rex ]] && [[ -n ${REX_BLOCK-} ]] && [[ -n ${REX_SESSION-} ]] && [[ -z ${TERMINAL_EMULATOR-} ]] && [[ -z ${VSCODE_PID-} ]] && [[ -z ${CURSOR_AGENT-} ]] && type -P rawr >/dev/null; then
+        command rawr --startup
+    fi
+    return "${status}"
+}
+__rawr_first_prompt_declaration=$(declare -p PROMPT_COMMAND 2>/dev/null)
+if [[ ${__rawr_first_prompt_declaration} == "declare -a"* ]]; then
+    if [[ " ${PROMPT_COMMAND[*]} " != *" __rawr_first_prompt "* ]]; then
+        PROMPT_COMMAND=(__rawr_first_prompt "${PROMPT_COMMAND[@]}")
+    fi
+elif [[ ${PROMPT_COMMAND-} != *__rawr_first_prompt\;* ]]; then
+    printf -v PROMPT_COMMAND %s "__rawr_first_prompt;${PROMPT_COMMAND-}"
+fi
+unset __rawr_first_prompt_declaration

@@ -238,7 +238,7 @@ pub(super) fn action(
     hits.add(area, Target::Button(button));
 }
 
-/// An age as herdr writes it: `now`, `5m`, `3h`, `2d`.
+/// Compact relative age: `now`, `5m`, `3h`, `2d`.
 pub(super) fn short_age(idle: Option<Duration>) -> String {
     let Some(idle) = idle else {
         return String::new();

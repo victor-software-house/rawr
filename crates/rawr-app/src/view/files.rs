@@ -9,8 +9,9 @@ use rawr_core::facts::Facts;
 
 use super::ScratchFiles;
 use super::format::Rows;
+use crate::markup;
 use crate::state::{self, App, Focus, Target};
-use crate::{markup, theme};
+use crate::theme::{self, ChipTone};
 
 /// A file list's rows, each with its place in the full list.
 type Listed<'files> = Vec<(usize, &'files (String, usize))>;
@@ -111,15 +112,13 @@ pub(super) fn files(
             break;
         }
         let hovered = app.hover == Some(target);
-        let style = if on {
-            theme::raised()
-                .fg(theme::ACCENT)
-                .add_modifier(Modifier::BOLD)
+        let style = theme::chip(if on {
+            ChipTone::Active
         } else if hovered {
-            theme::hover()
+            ChipTone::Hovered
         } else {
-            theme::dim()
-        };
+            ChipTone::Plain
+        });
         rows.push((lines.len(), Some((x, x + size)), target));
         spans.push(Span::styled(text, style));
         x += size;

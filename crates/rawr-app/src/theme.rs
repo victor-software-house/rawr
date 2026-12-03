@@ -1,6 +1,6 @@
 //! Every colour the app uses, by role. Text roles are ANSI slots, so the
 //! terminal's own palette shows through; the two surface greys sit just
-//! above a dark background, as herdr's raised and hover surfaces do.
+//! above a dark background.
 
 use ratatui::style::{Color, Modifier, Style};
 use rawr_core::status::Status;
@@ -11,8 +11,8 @@ pub(crate) const ERROR: Color = Color::Red;
 pub(crate) const WORKING: Color = Color::Green;
 /// The mark before a shell command the user ran.
 pub(crate) const SHELL: Color = Color::Magenta;
-/// The text of a tab's entries: a warm grey, as usage-hud's footer draws
-/// text, so long transcripts do not glare in the terminal's white.
+/// The text of a tab's entries: a warm grey, so long transcripts do not
+/// glare in the terminal's white.
 pub(crate) const TEXT: Color = Color::Rgb(0xb8, 0xb3, 0xaa);
 /// What an entry says around its text, such as a task's end.
 pub(crate) const QUIET: Color = Color::Rgb(0x78, 0x75, 0x70);
@@ -81,7 +81,24 @@ pub(crate) fn row(tone: RowTone) -> Style {
     }
 }
 
-/// The braille spinner herdr's working state turns, one frame per tick.
+/// Visual highlight state of a tab, breadcrumb, or filter chip.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ChipTone {
+    Active,
+    Hovered,
+    Plain,
+}
+
+/// Style for a tab, breadcrumb, or filter chip.
+pub(crate) fn chip(tone: ChipTone) -> Style {
+    match tone {
+        ChipTone::Active => raised().fg(ACCENT).add_modifier(Modifier::BOLD),
+        ChipTone::Hovered => hover(),
+        ChipTone::Plain => dim(),
+    }
+}
+
+/// The braille spinner for the working state, one frame per tick.
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 pub(crate) fn glyph(status: Status, frame: usize) -> &'static str {

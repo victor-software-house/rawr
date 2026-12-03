@@ -35,7 +35,7 @@ deny = [
     { crate = "openssl", reason = "TLS is rustls" },
     { crate = "native-tls", reason = "TLS is rustls" },
     { crate = "tungstenite", wrappers = ["rawr-rex"], reason = "Rex WebSocket control protocol stays isolated in rawr-rex" },
-    { crate = "rustix", wrappers = ["rawr-core", "rawr-daemon", "crossterm", "terminal_size"], reason = "low-level Unix syscalls stay isolated in rawr-core and rawr-daemon" },
+    { crate = "rustix", wrappers = ["rawr-core", "rawr-daemon", "crossterm", "tempfile", "terminal_size"], reason = "low-level Unix syscalls stay isolated in rawr-core and rawr-daemon" },
     { crate = "ratatui", wrappers = ["rawr-app"], reason = "terminal UI stays isolated in rawr-app" },
     { crate = "nishiki", wrappers = ["rawr-app"], reason = "syntax highlighting stays isolated in rawr-app" },
     { crate = "pulldown-cmark", wrappers = ["rawr-app"], reason = "markdown rendering stays isolated in rawr-app" },

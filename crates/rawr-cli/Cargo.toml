@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
+autotests = false
 
 [package.metadata.docs.rs]
 all-features = true
@@ -36,7 +37,12 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+insta.workspace = true
 rawr-rex = { workspace = true, features = ["fake-server"] }
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
 
 [lints]
 workspace = true

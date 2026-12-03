@@ -227,15 +227,23 @@ impl Config {
     }
 }
 
+/// Returns `$XDG_CONFIG_HOME` when set and non-empty, else `~/.config`.
+///
+/// # Errors
+///
+/// Fails when `XDG_CONFIG_HOME` is unset and no home directory is found.
+pub fn config_home() -> Result<PathBuf> {
+    match env::var_os("XDG_CONFIG_HOME") {
+        Some(dir) if !dir.is_empty() => Ok(PathBuf::from(dir)),
+        _ => Ok(env::home_dir()
+            .context("no home directory")?
+            .join(".config")),
+    }
+}
+
 /// `$XDG_CONFIG_HOME/rawr/config.yaml`, or `~/.config/rawr/config.yaml`.
 fn path() -> Result<PathBuf> {
-    let base = match env::var_os("XDG_CONFIG_HOME") {
-        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
-        _ => env::home_dir()
-            .context("no home directory")?
-            .join(".config"),
-    };
-    Ok(base.join("rawr/config.yaml"))
+    Ok(config_home()?.join("rawr/config.yaml"))
 }
 
 /// Reads a length of time written as whole seconds, minutes or hours, such as

@@ -289,6 +289,20 @@ pub(super) fn eased(elapsed: Duration, span: Duration) -> (f32, f32) {
     (t, 1.0 - (1.0 - t).powi(3))
 }
 
+/// The rounded `u16` sitting `t` of the way from `from` to `to`.
+pub(crate) fn interpolate_u16(from: u16, to: u16, t: f32) -> u16 {
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the value is rounded and floored at zero, and lies between two u16 values"
+    )]
+    let value = (f32::from(from) + (f32::from(to) - f32::from(from)) * t)
+        .round()
+        .max(0.0) as u16;
+    value
+}
+
 /// The panes take the width they want when they lead and the pane the
 /// rest, when that is enough to draw in full; otherwise the panes fold to
 /// a rail.
