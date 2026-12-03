@@ -46,10 +46,10 @@ fn code_highlights_native_and_long_tail_languages_with_monokai_colours() {
 
 #[test]
 fn code_does_not_leak_line_comment_scope_and_handles_utf8() {
-    let rust_sample = indoc! {r#"
+    let rust_sample = indoc! {"
         // comment with café
         let count = 42;
-    "#};
+    "};
     let lines = code(rust_sample, "rust");
     assert_eq!(lines.len(), 2);
     let comment_fg = lines[0].spans[0].style.fg;
@@ -59,10 +59,10 @@ fn code_does_not_leak_line_comment_scope_and_handles_utf8() {
         "line 2 keyword must not inherit line 1 comment colour"
     );
 
-    let clojure_sample = indoc! {r#"
+    let clojure_sample = indoc! {"
         ; comment with café
         (defn add [a b] (+ a b))
-    "#};
+    "};
     let clojure_lines = code(clojure_sample, "clojure");
     assert_eq!(clojure_lines.len(), 2);
     assert_ne!(
