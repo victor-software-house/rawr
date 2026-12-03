@@ -12,6 +12,11 @@
 "verify:test" = { description = "Unit and integration test shard for CI", depends = [
   "test",
 ] }
+"verify:doc" = { description = "Rustdoc, docs.rs metadata, and doctest shard for CI", depends = [
+  "doc",
+  "check:docs",
+  "test:doc",
+] }
 "verify:features" = { description = "Feature-matrix check shard for CI", depends = [
   "check:features",
 ] }

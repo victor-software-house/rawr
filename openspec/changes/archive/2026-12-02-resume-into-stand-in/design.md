@@ -75,6 +75,6 @@ It lost: it always opens a tab, which is the bug.
 
 [headless-resume]: ../2026-12-02-headless-resume/design.md
 [resume-all]: ../2026-12-02-resume-all-and-sessions/design.md
-[resume]: ../../../../src/resume.rs
-[actions]: ../../../../src/daemon/actions.rs
-[link]: ../../../../src/daemon/link.rs
+[resume]: ../../../../crates/rawr-daemon/src/resume.rs
+[actions]: ../../../../crates/rawr-daemon/src/actions.rs
+[link]: ../../../../crates/rawr-daemon/src/link.rs

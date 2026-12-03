@@ -81,5 +81,5 @@ A command that exits non-zero with its result on stdout, as `resume --all` does 
 
 [headless-resume]: ../2026-12-02-headless-resume/design.md
 [headless-resume-design]: ../2026-12-02-headless-resume/design.md#2-one-declaration-for-the-commands-and-the-rex-actions
-[resume]: ../../../../src/resume.rs
-[status]: ../../../../src/status.rs
+[resume]: ../../../../crates/rawr-daemon/src/resume.rs
+[status]: ../../../../crates/rawr-rex/src/status.rs

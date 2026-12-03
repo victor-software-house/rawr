@@ -1,0 +1,29 @@
+[package]
+name = "rawr-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Ratatui terminal interface, markdown and nishiki syntax highlighting, smooth scrolling, and hibernation for rawr"
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cap-lints", "warn"]
+
+[dependencies]
+anyhow.workspace = true
+nishiki.workspace = true
+pulldown-cmark.workspace = true
+ratatui.workspace = true
+rawr-core.workspace = true
+rawr-daemon.workspace = true
+textwrap.workspace = true
+
+[dev-dependencies]
+indoc.workspace = true
+
+[lints]
+workspace = true

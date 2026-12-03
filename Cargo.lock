@@ -1049,22 +1049,68 @@ dependencies = [
 ]
 
 [[package]]
-name = "rawr"
+name = "rawr-app"
+version = "0.0.11"
+dependencies = [
+ "anyhow",
+ "indoc",
+ "nishiki",
+ "pulldown-cmark",
+ "ratatui",
+ "rawr-core",
+ "rawr-daemon",
+ "textwrap",
+]
+
+[[package]]
+name = "rawr-cli"
 version = "0.0.11"
 dependencies = [
  "anyhow",
  "clap",
  "ctl-core",
+ "rawr-app",
+ "rawr-core",
+ "rawr-daemon",
+ "rawr-rex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rawr-core"
+version = "0.0.11"
+dependencies = [
+ "anyhow",
+ "ctl-core",
  "garde",
  "indoc",
  "memchr",
- "nishiki",
- "pulldown-cmark",
- "ratatui",
  "rustix",
  "serde",
  "serde_json",
- "textwrap",
+]
+
+[[package]]
+name = "rawr-daemon"
+version = "0.0.11"
+dependencies = [
+ "anyhow",
+ "rawr-core",
+ "rawr-rex",
+ "rustix",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rawr-rex"
+version = "0.0.11"
+dependencies = [
+ "anyhow",
+ "rawr-core",
+ "serde",
+ "serde_json",
  "tungstenite",
 ]
 

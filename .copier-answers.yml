@@ -1,5 +1,5 @@
 # Changes here will be overwritten by Copier; edit with `copier update --data`.
-_commit: v0.0.174
+_commit: v0.0.175
 _src_path: https://github.com/victor-software-house/templates.git
 build_os: linux
 cargo_min_publish_age: 3 days
@@ -9,17 +9,47 @@ ci_runner: github-hosted
 clippy_disallowed_methods: []
 clippy_disallowed_types: []
 default_branch: main
-deny_bans: []
+deny_bans:
+-   crate: tungstenite
+    reason: Rex WebSocket control protocol stays isolated in rawr-rex
+    wrappers:
+    - rawr-rex
+-   crate: rustix
+    reason: low-level Unix syscalls stay isolated in rawr-core and rawr-daemon
+    wrappers:
+    - rawr-core
+    - rawr-daemon
+    - crossterm
+    - terminal_size
+-   crate: ratatui
+    reason: terminal UI stays isolated in rawr-app
+    wrappers:
+    - rawr-app
+-   crate: nishiki
+    reason: syntax highlighting stays isolated in rawr-app
+    wrappers:
+    - rawr-app
+-   crate: pulldown-cmark
+    reason: markdown rendering stays isolated in rawr-app
+    wrappers:
+    - rawr-app
+-   crate: clap
+    reason: CLI parsing stays isolated in rawr-cli
+    wrappers:
+    - rawr-cli
+    - ctl-core
+    - clap_complete
 deny_ignore: []
 deny_licenses:
+-   license: BSD-3-Clause
+    reason: encoding_rs, through ctl-core's input loader
 -   license: Zlib
     reason: foldhash, through hashbrown
 feature_sets: []
 generated_paths: []
 github_owner: victor-software-house
 layer: whole
-layout: crate
-library: false
+layout: workspace
 linux_image: ubuntu-26.04
 max_width: 100
 merge_queue: true
@@ -42,11 +72,13 @@ pieces:
 pieces_extra:
 - lint_workflows
 - machete
+- doc_tests
+- rustdoc
 platforms:
 - linux-x64
 - macos-arm64
 project: rust-crate
-published: false
+published: true
 repository_id: 1449804201
 repository_visibility: public
 rust_asset_modules:
@@ -67,6 +99,7 @@ tokio: false
 verify_tasks:
 - verify:lint
 - verify:test
+- verify:doc
 - verify:features
 verify_timeout: 8
 workflow_policy:

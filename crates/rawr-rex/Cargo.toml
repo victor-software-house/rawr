@@ -1,0 +1,28 @@
+[package]
+name = "rawr-rex"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Rex WebSocket control protocol client, events, navigation, and pane status queries for rawr"
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cap-lints", "warn"]
+
+[features]
+# Exposes the in-process fake Rex WebSocket server for integration tests.
+fake-server = []
+
+[dependencies]
+anyhow.workspace = true
+rawr-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tungstenite.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,28 @@
+[package]
+name = "rawr-daemon"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Shared Unix-socket daemon, Rex live feed, LRU transcript cache, and headless session resume for rawr"
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cap-lints", "warn"]
+
+[dependencies]
+anyhow.workspace = true
+rawr-core.workspace = true
+rawr-rex.workspace = true
+rustix.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+rawr-rex = { workspace = true, features = ["fake-server"] }
+
+[lints]
+workspace = true

@@ -44,9 +44,9 @@ jobs:
     with:
       mise-version: 2026.11.16
       advisories: true
-      semver: false
+      semver: true
       timeout-minutes: 8
-      verify-tasks: '["verify:lint", "verify:test", "verify:features"]'
+      verify-tasks: '["verify:lint", "verify:test", "verify:doc", "verify:features"]'
       build-runner: '["ubuntu-26.04"]'
       read-only-runner: '["ubuntu-26.04"]'
       light-runner: ubuntu-26.04

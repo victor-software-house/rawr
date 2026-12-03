@@ -64,5 +64,5 @@ The rule is what keeps that safe, and a developer who changes the daemon's behav
 1. New rule 6: the protocol version and when to bump it.
 
 [app-daemon]: ../2026-12-02-app-daemon/design.md
-[server]: ../../../../src/daemon/server.rs
-[link]: ../../../../src/daemon/link.rs
+[server]: ../../../../crates/rawr-daemon/src/server.rs
+[link]: ../../../../crates/rawr-daemon/src/link.rs

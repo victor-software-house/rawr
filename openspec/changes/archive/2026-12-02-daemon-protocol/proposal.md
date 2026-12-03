@@ -37,6 +37,6 @@ None.
 3. `AGENTS.md`, a new rule 6.
 4. A running daemon of the release before this change compares builds, so the first windows of this release replace it once, as an upgrade does today.
 
-[server]: ../../../../src/daemon/server.rs
-[link]: ../../../../src/daemon/link.rs
+[server]: ../../../../crates/rawr-daemon/src/server.rs
+[link]: ../../../../crates/rawr-daemon/src/link.rs
 [app-daemon]: ../2026-12-02-app-daemon/design.md

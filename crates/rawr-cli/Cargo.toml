@@ -1,0 +1,42 @@
+[package]
+name = "rawr-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Bring Claude Code agents back into their Rex panes after a Rex server restart"
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cap-lints", "warn"]
+
+[[bin]]
+name = "rawr"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+ctl-core = { workspace = true, features = [
+  "app",
+  "completion",
+  "input",
+  "input-document",
+  "input-json",
+  "shell-init",
+] }
+rawr-app.workspace = true
+rawr-core.workspace = true
+rawr-daemon.workspace = true
+rawr-rex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+rawr-rex = { workspace = true, features = ["fake-server"] }
+
+[lints]
+workspace = true

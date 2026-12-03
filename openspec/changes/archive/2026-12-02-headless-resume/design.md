@@ -84,6 +84,6 @@ It lost: `SurfaceArgument` does not say whether an argument takes several values
 2. Rule 4: a resume asked for by session ID, from the command line or a Rex action, is the user's choice.
 
 [agent-launcher]: ../../agent-launcher/design.md
-[actions]: ../../../../src/daemon/actions.rs
+[actions]: ../../../../crates/rawr-daemon/src/actions.rs
 [rex-actions]: https://www.superlogical.com/rex/docs/customize/actions
 [input-document]: https://github.com/victor-software-house/ctl-core/tree/main/openspec/changes/input-document
