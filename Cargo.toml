@@ -33,6 +33,14 @@ ctl-core = { version = "=0.8.0-rc.5", default-features = false, features = [
 # whose expansion names `::garde`; ctl-core pins the same version.
 garde = { version = "0.23.0", default-features = false, features = ["derive"] }
 memchr = "2.8.3"
+# Pure-Rust syntax highlighting (73 native lexers + 153 bundled TextMate
+# grammars + pre-baked static Monokai theme + language detection).
+nishiki = { version = "=0.2.0-rc.1", default-features = false, features = [
+  "all",
+  "detect",
+  "grammars",
+  "themes",
+] }
 # The prompts and messages the app shows, drawn as markdown.
 pulldown-cmark = { version = "=0.13.6", default-features = false }
 ratatui = { version = "=0.30.2", default-features = false, features = [
@@ -42,24 +50,12 @@ rustix = { version = "1.1.6", features = ["event", "process"] }
 serde = { version = "1.0.229", features = ["derive"] }
 # preserve_order: `setup claude` keeps the order of the user's settings.
 serde_json = { version = "1.0.154", features = ["preserve_order", "raw_value"] }
-# Code highlighting, on the Oniguruma regex engine. Parsing only: the app
-# loads two-face's syntax dump and builds its theme in code, so it needs no
-# YAML, plist or bundled themes.
-syntect = { version = "=5.3.0", default-features = false, features = [
-  "parsing",
-  "regex-onig",
-] }
 textwrap = { version = "0.16.4", default-features = false, features = [
   "unicode-width",
 ] }
 # handshake: the client side of the WebSocket upgrade, over a plain stream.
 tungstenite = { version = "0.30.0", default-features = false, features = [
   "handshake",
-] }
-# bat's syntax set for syntect, which adds TypeScript, TOML and others to
-# syntect's defaults.
-two-face = { version = "=0.5.2", default-features = false, features = [
-  "syntect-onig",
 ] }
 
 [dev-dependencies]

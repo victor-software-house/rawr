@@ -8,29 +8,15 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::mem;
-use std::sync::LazyLock;
 
+use nishiki::{
+    Color as NishikiColor, Detection, Detector, FontStyle, Grammar, Highlighter, Language, State,
+    Style as NishikiStyle, Syntax, grammars, themes,
+};
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use syntect::easy::HighlightLines;
-use syntect::highlighting::{FontStyle, Theme};
-use syntect::parsing::SyntaxSet;
-use syntect::util::LinesWithEndings;
 use textwrap::core::display_width;
-use two_face::syntax;
-use two_face::theme::{self, EmbeddedThemeName};
-
-/// two-face's syntaxes: syntect's and the ones bat adds.
-static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(syntax::extra_newlines);
-
-/// Claude Code's code theme under a dark colour theme, Monokai Extended
-/// (`syntaxThemeName` in its `color-diff.ts`), from bat's themes.
-static THEME: LazyLock<Theme> = LazyLock::new(|| {
-    theme::extra()
-        .get(EmbeddedThemeName::MonokaiExtended)
-        .clone()
-});
 
 /// Drops every cached markdown and code rendering on the current thread and
 /// releases the cache's backing storage.
@@ -39,6 +25,10 @@ pub(crate) fn clear_cache() {
         drawn.clear();
         drawn.shrink_to_fit();
     });
+    GRAMMAR_HIGHLIGHTERS.with_borrow_mut(|cache| {
+        cache.clear();
+        cache.shrink_to_fit();
+    });
 }
 
 /// How many drawings the cache keeps before it starts again.
@@ -46,6 +36,8 @@ const CACHE: usize = 4096;
 
 thread_local! {
     static DRAWN: RefCell<HashMap<u64, Vec<Line<'static>>>> = RefCell::new(HashMap::new());
+    static GRAMMAR_HIGHLIGHTERS: RefCell<HashMap<&'static str, Highlighter<Grammar>>> =
+        RefCell::new(HashMap::new());
 }
 
 /// The lines `draw` gives for `key`, drawn once.
@@ -70,53 +62,104 @@ fn cached(key: impl Hash, draw: impl FnOnce() -> Vec<Line<'static>>) -> Vec<Line
 /// syntax knows the language.
 pub(crate) fn code(text: &str, language: &str) -> Vec<Line<'static>> {
     cached(("code", text, language), || {
-        let syntaxes = &*SYNTAXES;
-        let Some(syntax) = syntaxes
-            .find_syntax_by_token(language)
-            .or_else(|| syntaxes.find_syntax_by_extension(language))
-        else {
-            return text
-                .lines()
+        highlight_code(text, language).unwrap_or_else(|| {
+            text.lines()
                 .map(|line| Line::raw(line.to_owned()))
-                .collect();
-        };
-        let mut lines = HighlightLines::new(syntax, &THEME);
-        LinesWithEndings::from(text)
-            .map(|line| {
-                let spans = lines.highlight_line(line, syntaxes).map_or_else(
-                    |_| vec![Span::raw(line.trim_end().to_owned())],
-                    |runs| {
-                        runs.into_iter()
-                            .map(|(style, run)| {
-                                let run = run.trim_end_matches(['\n', '\r']).to_owned();
-                                // Text in the theme's own foreground keeps the
-                                // terminal's, as the rest of the app does.
-                                let colour = style.foreground;
-                                let white = colour.r.min(colour.g).min(colour.b) >= 0xf0;
-                                let mut shown =
-                                    if white || Some(colour) == THEME.settings.foreground {
-                                        Style::new()
-                                    } else {
-                                        Style::new().fg(Color::Rgb(colour.r, colour.g, colour.b))
-                                    };
-                                if style.font_style.contains(FontStyle::BOLD) {
-                                    shown = shown.add_modifier(Modifier::BOLD);
-                                }
-                                if style.font_style.contains(FontStyle::ITALIC) {
-                                    shown = shown.add_modifier(Modifier::ITALIC);
-                                }
-                                if style.font_style.contains(FontStyle::UNDERLINE) {
-                                    shown = shown.add_modifier(Modifier::UNDERLINED);
-                                }
-                                Span::styled(run, shown)
-                            })
-                            .collect()
-                    },
-                );
-                Line::from(spans)
-            })
-            .collect()
+                .collect()
+        })
     })
+}
+
+/// Highlights `text` using nishiki's native lexers first, then its bundled
+/// long-tail `TextMate` grammars via [`Detector`].
+fn highlight_code(text: &str, token: &str) -> Option<Vec<Line<'static>>> {
+    if token.is_empty() {
+        return None;
+    }
+    if let Some(language) = Language::from_name(token) {
+        let mut highlighter = Highlighter::new(language);
+        return Some(highlight_with(&mut highlighter, text));
+    }
+    let detector = Detector::new();
+    let canonical = detector
+        .canonical_id(token)
+        .or_else(|| detector.detect_filename(token).map(Detection::language))
+        .or_else(|| {
+            let synthetic = format!("file.{token}");
+            detector
+                .detect_filename(&synthetic)
+                .map(Detection::language)
+        })?;
+    if let Some(language) = Language::from_name(canonical) {
+        let mut highlighter = Highlighter::new(language);
+        return Some(highlight_with(&mut highlighter, text));
+    }
+    GRAMMAR_HIGHLIGHTERS.with_borrow_mut(|cache| {
+        if !cache.contains_key(canonical) {
+            let (grammar, set) = grammars::load(canonical)?;
+            let highlighter = Highlighter::for_grammar(grammar, &set).ok()?;
+            cache.insert(canonical, highlighter);
+        }
+        let highlighter = cache.get_mut(canonical)?;
+        Some(highlight_with(highlighter, text))
+    })
+}
+
+fn highlight_with<S: Syntax>(highlighter: &mut Highlighter<S>, text: &str) -> Vec<Line<'static>> {
+    let theme = &themes::MONOKAI;
+    let default_fg = theme.defaults().foreground;
+    let mut state = State::default();
+    let mut tokens = Vec::new();
+    let mut out = Vec::new();
+    for line in text.lines() {
+        tokens.clear();
+        let _ = highlighter.line(line, &mut state, &mut tokens);
+        let mut spans = Vec::with_capacity(tokens.len());
+        let mut start = 0;
+        for token in &tokens {
+            let end = token.end().min(line.len());
+            if end <= start {
+                continue;
+            }
+            let run = &line[start..end];
+            start = end;
+            let style = highlighter.style(theme, token.stack());
+            spans.push(Span::styled(
+                run.to_owned(),
+                to_ratatui_style(style, default_fg),
+            ));
+        }
+        if start < line.len() {
+            spans.push(Span::raw(line[start..].to_owned()));
+        }
+        out.push(Line::from(spans));
+    }
+    out
+}
+
+fn to_ratatui_style(style: NishikiStyle, default_fg: NishikiColor) -> Style {
+    // Text in the theme's own foreground keeps the terminal's, as the rest of
+    // the app does.
+    let fg = style.foreground;
+    let white = fg.r.min(fg.g).min(fg.b) >= 0xf0;
+    let mut shown = if fg.a == 0 || white || fg == default_fg {
+        Style::new()
+    } else {
+        Style::new().fg(Color::Rgb(fg.r, fg.g, fg.b))
+    };
+    if style.font.contains(FontStyle::BOLD) {
+        shown = shown.add_modifier(Modifier::BOLD);
+    }
+    if style.font.contains(FontStyle::ITALIC) {
+        shown = shown.add_modifier(Modifier::ITALIC);
+    }
+    if style.font.contains(FontStyle::UNDERLINE) {
+        shown = shown.add_modifier(Modifier::UNDERLINED);
+    }
+    if style.font.contains(FontStyle::STRIKETHROUGH) {
+        shown = shown.add_modifier(Modifier::CROSSED_OUT);
+    }
+    shown
 }
 
 /// The style of inline code, Claude Code's `permission` blue.
@@ -495,18 +538,4 @@ pub(crate) fn fit(line: &Line<'static>, width: usize) -> Line<'static> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{DRAWN, clear_cache, markdown};
-
-    #[test]
-    fn clear_cache_drops_entries_and_releases_capacity() {
-        let lines = markdown("hello **world**", 40);
-        assert_eq!(lines.len(), 1);
-        assert!(DRAWN.with_borrow(|drawn| !drawn.is_empty()));
-        clear_cache();
-        DRAWN.with_borrow(|drawn| {
-            assert!(drawn.is_empty());
-            assert_eq!(drawn.capacity(), 0);
-        });
-    }
-}
+mod tests;
