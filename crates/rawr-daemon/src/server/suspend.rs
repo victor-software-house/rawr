@@ -21,7 +21,7 @@ const AUTO_SUSPEND_EVERY: Duration = Duration::from_secs(60);
 
 /// Selects live unfocused panes in `open` that read `Idle` or `Done` and have
 /// had no user or assistant transcript message for at least `threshold`.
-pub(super) fn eligible_panes<'a, S: BuildHasher>(
+pub(crate) fn eligible_panes<'a, S: BuildHasher>(
     open: &'a [Pane],
     focused: &HashSet<String, S>,
     threshold: Duration,

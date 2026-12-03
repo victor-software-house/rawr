@@ -244,6 +244,7 @@ fn non_zero_duration(value: &Duration, _: &()) -> garde::Result {
 
 #[expect(
     clippy::ref_option,
+    clippy::trivially_copy_pass_by_ref,
     reason = "garde passes the value and the validation context by reference"
 )]
 fn optional_non_zero_duration(value: &Option<Duration>, _: &()) -> garde::Result {

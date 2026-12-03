@@ -2,8 +2,8 @@
 //! suspend`.
 
 use std::path::Path;
-use std::thread;
 use std::time::{Duration, Instant};
+use std::{slice, thread};
 
 use anyhow::{Context, Result, anyhow, bail};
 use rawr_rex::{Client, Processes};
@@ -19,9 +19,37 @@ const POLL: Duration = Duration::from_millis(100);
 /// foreground.
 const KILL_WAIT: Duration = Duration::from_secs(3);
 
-/// Returns the PID of the underlying shell that will survive if the foreground
-/// process exits, or `None` when the pane is already at its shell prompt or
-/// has no underlying shell (meaning stopping Claude would close the pane).
+/// Returns whether the pane's foreground process is Claude Code itself (either
+/// the native `claude` binary or an interpreter running a `claude` script),
+/// rather than a child editor, pager, or `!` shell command.
+#[must_use]
+pub fn is_claude_foreground(processes: &Processes) -> bool {
+    let Some(foreground) = processes.foreground.as_ref() else {
+        return false;
+    };
+    if foreground.name == "claude" {
+        return true;
+    }
+    if foreground
+        .script
+        .as_deref()
+        .is_some_and(|script| script.contains("claude"))
+    {
+        return true;
+    }
+    foreground.path.as_deref().is_some_and(|path| {
+        Path::new(path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name == "claude")
+    })
+}
+
+/// Returns the PID of the pane's own shell that [`own_shell`] will observe
+/// once the foreground process exits, or `None` when the pane is already at
+/// its shell prompt, has a nested shell between Claude and the pane's own
+/// shell, or has no underlying shell (meaning stopping Claude would close the
+/// pane).
 #[must_use]
 pub fn underlying_shell(processes: &Processes) -> Option<u32> {
     // Already sitting at the shell prompt; nothing to suspend.
@@ -29,22 +57,41 @@ pub fn underlying_shell(processes: &Processes) -> Option<u32> {
         return None;
     }
     let foreground = processes.foreground.as_ref()?;
-    let is_shell = |name: &str| {
-        let stripped = name.strip_prefix('-').unwrap_or(name);
-        SHELLS.contains(&stripped)
+    let child = processes.child.as_ref()?;
+    let ancestors = processes.ancestors.as_deref().unwrap_or(&[]);
+    let is_plain_shell =
+        |proc: &rawr_rex::Process| SHELLS.contains(&proc.name.as_str()) && proc.script.is_none();
+
+    let (shell, between) = if is_plain_shell(child) {
+        let between = ancestors
+            .strip_suffix(slice::from_ref(child))
+            .unwrap_or(ancestors);
+        (child, between)
+    } else if !SHELLS.contains(&child.name.as_str()) {
+        // Non-shell first process such as `login`: the pane's own shell is its
+        // immediate child, which sits just before `child` at the end of
+        // `ancestors`.
+        let [rest @ .., shell, root] = ancestors else {
+            return None;
+        };
+        if root.pid != child.pid || !is_plain_shell(shell) {
+            return None;
+        }
+        (shell, rest)
+    } else {
+        return None;
     };
-    if let Some(ancestors) = processes.ancestors.as_deref()
-        && let Some(shell) = ancestors
-            .iter()
-            .find(|proc| proc.pid != foreground.pid && is_shell(&proc.name))
+
+    // Refuse nested shells (such as `zsh -> bash -> claude`): when Claude
+    // exits, `bash` would take the foreground and `own_shell` would never see
+    // the pane's first shell return.
+    if between
+        .iter()
+        .any(|proc| SHELLS.contains(&proc.name.as_str()))
     {
-        return Some(shell.pid);
+        return None;
     }
-    processes
-        .child
-        .as_ref()
-        .filter(|child| child.pid != foreground.pid && is_shell(&child.name))
-        .map(|child| child.pid)
+    (shell.pid != foreground.pid).then_some(shell.pid)
 }
 
 /// Builds the command line `<exe> --startup` to launch the stand-in in place,

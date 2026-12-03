@@ -12,7 +12,9 @@ use rawr_rex::{Process, Processes};
 use rustix::process::{Pid, setsid, test_kill_process};
 
 use super::Target;
-use super::teardown::{startup_command_line, stop_process_group, underlying_shell};
+use super::teardown::{
+    is_claude_foreground, startup_command_line, stop_process_group, underlying_shell,
+};
 use crate::server::suspend::eligible_panes;
 
 fn process_entry(pid: u32, name: &str) -> Process {
@@ -71,6 +73,16 @@ fn underlying_shell_detects_parent_shell_and_rejects_shell_less_panes() {
     };
     assert_eq!(underlying_shell(&no_shell), None);
 
+    // Nested shell (`zsh -> bash -> claude`) is refused so stopping Claude
+    // does not leave the pane inside `bash` where `own_shell` would wait
+    // forever.
+    let nested_shell = Processes {
+        foreground: Some(process_entry(300, "claude")),
+        child: Some(process_entry(100, "zsh")),
+        ancestors: Some(vec![process_entry(200, "bash"), process_entry(100, "zsh")]),
+    };
+    assert_eq!(underlying_shell(&nested_shell), None);
+
     // Pane already at its own shell prompt: nothing to suspend (None).
     let at_shell = Processes {
         foreground: Some(process_entry(100, "zsh")),
@@ -78,6 +90,35 @@ fn underlying_shell_detects_parent_shell_and_rejects_shell_less_panes() {
         ancestors: None,
     };
     assert_eq!(underlying_shell(&at_shell), None);
+}
+
+#[test]
+fn is_claude_foreground_recognizes_binary_and_node_script_only() {
+    let native = Processes {
+        foreground: Some(process_entry(200, "claude")),
+        child: Some(process_entry(100, "zsh")),
+        ancestors: Some(vec![process_entry(100, "zsh")]),
+    };
+    assert!(is_claude_foreground(&native));
+
+    let node_cli = Processes {
+        foreground: Some(Process {
+            pid: 201,
+            name: "node".to_owned(),
+            script: Some("/opt/claude/cli.js".to_owned()),
+            path: Some("/opt/node/bin/node".to_owned()),
+        }),
+        child: Some(process_entry(100, "zsh")),
+        ancestors: Some(vec![process_entry(100, "zsh")]),
+    };
+    assert!(is_claude_foreground(&node_cli));
+
+    let editor = Processes {
+        foreground: Some(process_entry(202, "vim")),
+        child: Some(process_entry(100, "zsh")),
+        ancestors: Some(vec![process_entry(100, "zsh")]),
+    };
+    assert!(!is_claude_foreground(&editor));
 }
 
 #[test]

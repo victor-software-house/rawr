@@ -1,6 +1,7 @@
 //! `rawr suspend`: replace idle Claude Code panes with `rawr --startup`
 //! stand-ins in place, on demand or from `rawr daemon`.
 
+mod idle;
 pub mod teardown;
 
 use std::path::Path;
@@ -12,9 +13,9 @@ use anyhow::{Context, Result, bail};
 use rawr_core::index::{self, BlockId, PaneIndex};
 use rawr_core::session::{self, SessionId};
 use rawr_core::status::Status;
-use rawr_rex::{Client, Endpoint, has_prompt_draft, session_is_gone, status};
+use rawr_rex::{Client, Endpoint, has_prompt_draft, status};
 use serde::Serialize;
-use teardown::{launch_stand_in, stop_process_group, underlying_shell};
+use teardown::{is_claude_foreground, launch_stand_in, stop_process_group, underlying_shell};
 
 use crate::resume::pane::own_shell;
 
@@ -119,6 +120,23 @@ pub struct Row {
 }
 
 impl Row {
+    fn skipped(
+        block: String,
+        session: String,
+        title: String,
+        idle_secs: u64,
+        reason: String,
+    ) -> Self {
+        Self {
+            block,
+            session,
+            title,
+            idle_secs: Some(idle_secs),
+            outcome: Fate::Skipped,
+            reason: Some(reason),
+        }
+    }
+
     /// One human-readable summary line for single-target `rawr suspend`.
     #[must_use]
     pub fn line(&self) -> String {
@@ -194,7 +212,7 @@ pub fn idle(threshold: Duration, options: Options) -> Result<Vec<Row>> {
     let state = index::state_dir()?;
     let mut client = Client::connect(&Endpoint::from_environment()?)?;
     let exe = env::current_exe().context("find the rawr binary")?;
-    idle_with(
+    idle::run(
         &mut client,
         &state,
         threshold,
@@ -241,9 +259,15 @@ pub(crate) fn one_with(
     wait_or_check_idle(client, &rex_session.id, &block.rex_id(), options.busy)?;
 
     let processes = client.processes(&rex_session.id, &block.rex_id())?;
+    if !is_claude_foreground(&processes) {
+        bail!(
+            "pane {} is not running Claude Code in the foreground; rawr stopped nothing",
+            block.rex_id()
+        );
+    }
     let shell_pid = underlying_shell(&processes).with_context(|| {
         format!(
-            "pane {} has no underlying shell and would close if Claude exited; rawr stopped nothing",
+            "pane {} has no underlying pane shell and would close or stay in a nested shell if Claude exited; rawr stopped nothing",
             block.rex_id()
         )
     })?;
@@ -282,104 +306,6 @@ pub(crate) fn one_with(
         outcome: Fate::Suspended,
         reason: None,
     })
-}
-
-pub(crate) fn idle_with(
-    client: &mut Client,
-    state: &Path,
-    threshold: Duration,
-    options: Options,
-    exe: &Path,
-    now: SystemTime,
-) -> Result<Vec<Row>> {
-    let mut rows = Vec::new();
-    for rex_session in client.sessions()? {
-        let blocks = match client.blocks(&rex_session) {
-            Ok(blocks) => blocks,
-            Err(error) if session_is_gone(&error) => continue,
-            Err(error) => return Err(error),
-        };
-        for block in blocks {
-            if !block.is_terminal() {
-                continue;
-            }
-            let block_id = BlockId::try_new(&block.id)?;
-            let pane = PaneIndex::load(state, &block_id)?;
-            let Some(newest) = pane.entries().first() else {
-                continue;
-            };
-            let Some(records) = client.program_status(&rex_session, &block)? else {
-                continue;
-            };
-            let pane_status = status::from_records(&records);
-            if !matches!(pane_status, Status::Idle | Status::Done)
-                || status::has_working_record(&records)
-            {
-                continue;
-            }
-            let Some(idle_age) = session::conversation_idle(&newest.transcript, now) else {
-                continue;
-            };
-            if idle_age < threshold {
-                continue;
-            }
-            let title = session::transcript_title(&newest.transcript).map_or_else(
-                || session::UNTITLED.to_owned(),
-                |title| session::sanitize(&title),
-            );
-            let processes = client.processes(&rex_session.id, &block.id)?;
-            let Some(shell_pid) = underlying_shell(&processes) else {
-                rows.push(Row {
-                    block: block.id.clone(),
-                    session: newest.session_id.clone(),
-                    title,
-                    idle_secs: Some(idle_age.as_secs()),
-                    outcome: Fate::Skipped,
-                    reason: Some("no underlying shell".to_owned()),
-                });
-                continue;
-            };
-            if let Err(error) = check_draft(client, &rex_session.id, &block.id, options.draft) {
-                rows.push(Row {
-                    block: block.id.clone(),
-                    session: newest.session_id.clone(),
-                    title,
-                    idle_secs: Some(idle_age.as_secs()),
-                    outcome: Fate::Skipped,
-                    reason: Some(format!("{error:#}")),
-                });
-                continue;
-            }
-            if options.mode == Mode::DryRun {
-                rows.push(Row {
-                    block: block.id.clone(),
-                    session: newest.session_id.clone(),
-                    title,
-                    idle_secs: Some(idle_age.as_secs()),
-                    outcome: Fate::WouldSuspend,
-                    reason: None,
-                });
-                continue;
-            }
-            let Some(foreground_pid) = processes.foreground.as_ref().map(|proc| proc.pid) else {
-                continue;
-            };
-            stop_process_group(foreground_pid, shell_pid, options.grace, || {
-                let current = client.processes(&rex_session.id, &block.id)?;
-                Ok(own_shell(&current).is_some())
-            })?;
-            launch_stand_in(client, &rex_session.id, &block.id, exe)?;
-            rows.push(Row {
-                block: block.id.clone(),
-                session: newest.session_id.clone(),
-                title,
-                idle_secs: Some(idle_age.as_secs()),
-                outcome: Fate::Suspended,
-                reason: None,
-            });
-        }
-    }
-    Ok(rows)
 }
 
 fn wait_or_check_idle(
