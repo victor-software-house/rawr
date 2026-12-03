@@ -1,5 +1,9 @@
 # Changelog
 
+## rawr 0.0.13
+
+- Add complete crate-root rustdoc landing pages with compiled doctests, module tables, and Cargo feature docs for `rawr-core`, `rawr-rex`, `rawr-daemon`, and `rawr-app`, plus full README pages for all five published crates ([`dbe1c1d`](https://github.com/victor-software-house/rawr/commit/dbe1c1d2909b6f121b2c9fd14d7f8de78df4be72)).
+
 ## rawr 0.0.12
 
 ### Breaking

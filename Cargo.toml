@@ -10,7 +10,7 @@ default-members = ["crates/rawr-cli"]
 resolver = "3"
 
 [workspace.package]
-version = "0.0.12"
+version = "0.0.13"
 edition = "2024"
 rust-version = "1.100.0"
 license = "MIT"
@@ -19,10 +19,10 @@ keywords = ["rex", "claude", "terminal", "resume", "tui"]
 categories = ["command-line-utilities"]
 
 [workspace.dependencies]
-rawr-app = { path = "crates/rawr-app", version = "=0.0.12" }
-rawr-core = { path = "crates/rawr-core", version = "=0.0.12" }
-rawr-daemon = { path = "crates/rawr-daemon", version = "=0.0.12" }
-rawr-rex = { path = "crates/rawr-rex", version = "=0.0.12" }
+rawr-app = { path = "crates/rawr-app", version = "=0.0.13" }
+rawr-core = { path = "crates/rawr-core", version = "=0.0.13" }
+rawr-daemon = { path = "crates/rawr-daemon", version = "=0.0.13" }
+rawr-rex = { path = "crates/rawr-rex", version = "=0.0.13" }
 
 anyhow = "1.0.104"
 clap = { version = "4.6.7", features = ["derive"] }
