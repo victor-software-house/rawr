@@ -432,19 +432,17 @@ fn suspend_cli_parses_target_idle_flags_and_rejects_bare_invocation() {
 
     use clap::Parser;
 
-    assert!(Cli::try_parse_from(["rawr", "suspend"]).is_err());
-    assert!(
-        Cli::try_parse_from([
-            "rawr",
-            "suspend",
-            "11111111-2222-4333-8444-555555555555",
-            "--idle",
-            "24h",
-        ])
-        .is_err()
-    );
-    assert!(Cli::try_parse_from(["rawr", "suspend", "--idle", "0s"]).is_err());
-    assert!(Cli::try_parse_from(["rawr", "suspend", "--idle", "24h", "--wait"]).is_err());
+    let _ = Cli::try_parse_from(["rawr", "suspend"]).unwrap_err();
+    let _ = Cli::try_parse_from([
+        "rawr",
+        "suspend",
+        "11111111-2222-4333-8444-555555555555",
+        "--idle",
+        "24h",
+    ])
+    .unwrap_err();
+    let _ = Cli::try_parse_from(["rawr", "suspend", "--idle", "0s"]).unwrap_err();
+    let _ = Cli::try_parse_from(["rawr", "suspend", "--idle", "24h", "--wait"]).unwrap_err();
 
     let single = Cli::try_parse_from([
         "rawr",
@@ -469,7 +467,7 @@ fn suspend_cli_parses_target_idle_flags_and_rejects_bare_invocation() {
         panic!("expected Suspend command");
     };
     assert_eq!(args.target, None);
-    assert_eq!(args.idle, Some(Duration::from_secs(24 * 3600)));
+    assert_eq!(args.idle, Some(Duration::from_hours(24)));
     assert!(args.dry_run);
     assert!(!args.force);
 }

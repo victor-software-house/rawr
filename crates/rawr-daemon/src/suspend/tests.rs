@@ -40,7 +40,7 @@ fn target_parses_session_uuid_and_block_id() {
             .unwrap(),
         Target::Block(_)
     ));
-    assert!("not-a-target".parse::<Target>().is_err());
+    let _ = "not-a-target".parse::<Target>().unwrap_err();
 }
 
 #[test]
@@ -169,12 +169,12 @@ fn spawn_isolated_group(script: &str) -> Child {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    // SAFETY: `setsid` is async-signal-safe and puts the test child into its
-    // own process group so signalling it never touches the test runner.
     #[expect(
         unsafe_code,
         reason = "isolate child process group in test with async-signal-safe setsid"
     )]
+    // SAFETY: `setsid` is async-signal-safe and puts the test child into its
+    // own process group so signalling it never touches the test runner.
     unsafe {
         cmd.pre_exec(|| {
             setsid().map_err(io::Error::from)?;
@@ -296,8 +296,8 @@ fn daemon_eligible_panes_skips_focused_busy_and_recent_panes() {
         make_pane("block-fresh", Status::Done, &fresh_path),
     ];
     let focused = HashSet::from(["block-focused".to_owned()]);
-    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_796_212_800); // 2026-12-02T12:00:00Z
-    let eligible = eligible_panes(&open, &focused, Duration::from_secs(12 * 3600), now);
+    let now = SystemTime::UNIX_EPOCH + Duration::from_hours(498_948); // 2026-12-02T12:00:00Z
+    let eligible = eligible_panes(&open, &focused, Duration::from_hours(12), now);
     assert_eq!(eligible.len(), 1);
     assert_eq!(eligible[0].0.block_id, "block-eligible");
 

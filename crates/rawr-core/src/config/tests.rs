@@ -215,11 +215,11 @@ fn suspend_parses_after_and_grace_and_rejects_zero() {
         after: Some(Duration::ZERO),
         grace: Duration::from_secs(5),
     };
-    assert!(invalid.validate().is_err());
+    let _ = invalid.validate().unwrap_err();
 
     let zero_grace = Suspend {
         after: None,
         grace: Duration::ZERO,
     };
-    assert!(zero_grace.validate().is_err());
+    let _ = zero_grace.validate().unwrap_err();
 }

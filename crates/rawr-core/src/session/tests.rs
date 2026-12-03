@@ -276,7 +276,7 @@ fn conversation_idle_ignores_trailing_system_and_handles_large_lines() {
 
     let now = idle::parse_rfc3339("2026-12-02T12:05:00Z").unwrap();
     let age = conversation_idle(&path, now).unwrap();
-    assert_eq!(age, Duration::from_secs(50 * 3600));
+    assert_eq!(age, Duration::from_hours(50));
 
     // Missing file returns None.
     assert_eq!(last_conversation_time(&dir.join("missing.jsonl")), None);
