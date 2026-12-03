@@ -74,7 +74,7 @@ It lost: `cargo build` would pass with a new action unmapped.
 
 1. Rule 3: `rawr go`, `rawr search` and `rawr show` run with no terminal and write their result to stdout.
 
-[actions]: ../../../../src/daemon/actions.rs
-[server]: ../../../../src/daemon/server.rs
-[facts]: ../../../../src/app/facts.rs
+[actions]: ../../../../crates/rawr-daemon/src/actions.rs
+[server]: ../../../../crates/rawr-daemon/src/server.rs
+[facts]: ../../../../crates/rawr-core/src/facts.rs
 [headless-resume]: ../2026-12-02-headless-resume/design.md

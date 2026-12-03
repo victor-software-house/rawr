@@ -1,67 +1,56 @@
-[package]
-name = "rawr"
+[workspace]
+members = [
+  "crates/rawr-core",
+  "crates/rawr-rex",
+  "crates/rawr-daemon",
+  "crates/rawr-app",
+  "crates/rawr-cli",
+]
+default-members = ["crates/rawr-cli"]
+resolver = "3"
+
+[workspace.package]
 version = "0.0.11"
 edition = "2024"
 rust-version = "1.100.0"
-description = "Bring Claude Code agents back into their Rex panes after a Rex server restart"
 license = "MIT"
 repository = "https://github.com/victor-software-house/rawr"
 keywords = ["rex", "claude", "terminal", "resume", "tui"]
 categories = ["command-line-utilities"]
-publish = false
 
-# clap's derive output names `::clap`, so the derives need clap as a direct
-# dependency even where the source imports Parser and Subcommand through
-# ctl-core's prelude; cargo-machete reads only the source.
-[package.metadata.cargo-machete]
-ignored = ["clap"]
+[workspace.dependencies]
+rawr-app = { path = "crates/rawr-app", version = "=0.0.11" }
+rawr-core = { path = "crates/rawr-core", version = "=0.0.11" }
+rawr-daemon = { path = "crates/rawr-daemon", version = "=0.0.11" }
+rawr-rex = { path = "crates/rawr-rex", version = "=0.0.11" }
 
-[dependencies]
 anyhow = "1.0.104"
 clap = { version = "4.6.7", features = ["derive"] }
-ctl-core = { version = "=0.8.0-rc.5", default-features = false, features = [
-  "app",
-  "completion",
-  "input",
-  # --input and --input-format on every command, which fill it from a JSON
-  # document: what a Rex action sends.
-  "input-document",
-  "input-json",
-  "shell-init",
-] }
-# ctl-core's `input` loader validates a type that derives garde's `Validate`,
-# whose expansion names `::garde`; ctl-core pins the same version.
+ctl-core = { version = "=0.8.0-rc.5", default-features = false }
 garde = { version = "0.23.0", default-features = false, features = ["derive"] }
+indoc = "2.0.8"
 memchr = "2.8.3"
-# Pure-Rust syntax highlighting (73 native lexers + 153 bundled TextMate
-# grammars + pre-baked static Monokai theme + language detection).
 nishiki = { version = "=0.2.0-rc.1", default-features = false, features = [
   "all",
   "detect",
   "grammars",
   "themes",
 ] }
-# The prompts and messages the app shows, drawn as markdown.
 pulldown-cmark = { version = "=0.13.6", default-features = false }
 ratatui = { version = "=0.30.2", default-features = false, features = [
   "crossterm_0_29",
 ] }
 rustix = { version = "1.1.6", features = ["event", "process", "termios"] }
 serde = { version = "1.0.229", features = ["derive"] }
-# preserve_order: `setup claude` keeps the order of the user's settings.
 serde_json = { version = "1.0.154", features = ["preserve_order", "raw_value"] }
 textwrap = { version = "0.16.4", default-features = false, features = [
   "unicode-width",
 ] }
-# handshake: the client side of the WebSocket upgrade, over a plain stream.
 tungstenite = { version = "0.30.0", default-features = false, features = [
   "handshake",
 ] }
 
-[dev-dependencies]
-indoc = "2.0.8"
-
-[lints.rust]
+[workspace.lints.rust]
 # deny instead of forbid, because forbid refuses the item-level
 # #[expect(unsafe_code, reason = "...")] that a justified exception carries.
 unsafe_code = "deny"
@@ -77,7 +66,7 @@ redundant_lifetimes = "deny"
 trivial_numeric_casts = "deny"
 unused_lifetimes = "deny"
 
-[lints.rustdoc]
+[workspace.lints.rustdoc]
 broken_intra_doc_links = "deny"
 private_intra_doc_links = "deny"
 invalid_html_tags = "deny"
@@ -89,7 +78,7 @@ unescaped_backticks = "deny"
 # cells.
 invalid_markdown_table = "deny"
 
-[lints.cargo]
+[workspace.lints.cargo]
 # Cargo's own lints are new in Rust 1.100, and Clippy's -D warnings does not
 # reach them. Each group is denied here. Correctness is deny already.
 # unused_dependencies (style) checks [dependencies] and [build-dependencies]
@@ -98,8 +87,12 @@ invalid_markdown_table = "deny"
 style = { level = "deny", priority = -1 }
 suspicious = { level = "deny", priority = -1 }
 pedantic = { level = "deny", priority = -1 }
+# `cargo package` writes `readme` into the manifest it packs.
+# The verify build reads that manifest, so the lint fails every published crate
+# with a README.md on its own tarball.
+manual_readme = "allow"
 
-[lints.clippy]
+[workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
 pedantic = { level = "deny", priority = -1 }
 cargo = { level = "deny", priority = -1 }
@@ -162,11 +155,14 @@ mod_module_files = "deny"
 # by its last segment, or a function by its module: `fs::read`, never
 # `std::fs::read` inline. The default limit is two segments.
 absolute_paths = "deny"
+# A library logs through tracing or log; printing is the binary's choice.
+print_stdout = "deny"
+print_stderr = "deny"
 # Duplicate versions come from transitive dependencies the crate does not
 # control; cargo-deny fails on them (`bans.multiple-versions`).
 multiple_crate_versions = "allow"
 
-# A CLI: abort on panic, and ship one small binary.
+# Line tables keep backtraces readable at a fraction of full debug info.
 [profile.dev]
 debug = "line-tables-only"
 

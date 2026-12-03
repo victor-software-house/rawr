@@ -4,12 +4,8 @@
 # `mise run check:structure -- --write-baseline`.
 
 [files]
-"src/app.rs" = 895
-"src/app/facts.rs" = 1759
-"src/app/state.rs" = 2610
-"src/app/view.rs" = 3650
-"src/daemon/server.rs" = 1575
-
-[directories]
-"src" = 16
-"src/app" = 14
+"crates/rawr-app/src/lib.rs" = 887
+"crates/rawr-app/src/state.rs" = 2493
+"crates/rawr-app/src/view.rs" = 3650
+"crates/rawr-core/src/facts.rs" = 1806
+"crates/rawr-daemon/src/server.rs" = 1568
