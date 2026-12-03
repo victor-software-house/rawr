@@ -33,6 +33,7 @@ use ctl_core::prelude::*;
 use ctl_core::shell::{self, Script};
 use ctl_core::shell_init::{Hook, InitCommand};
 use rustix::process::getpgrp;
+use rustix::termios::tcgetpgrp;
 use serde::Serialize;
 
 use crate::config::Config;
@@ -508,8 +509,11 @@ fn pane_owns_current_process(rex_session: &str, block: &str) -> bool {
         return false;
     };
     let pid = process::id();
-    let process_group = u32::try_from(getpgrp().as_raw_nonzero().get()).unwrap_or(pid);
-    processes.owns_process(pid, process_group)
+    let pgrp = getpgrp();
+    let foreground_group = (tcgetpgrp(io::stderr()).ok() == Some(pgrp))
+        .then(|| u32::try_from(pgrp.as_raw_nonzero().get()).ok())
+        .flatten();
+    processes.owns_process(pid, foreground_group)
 }
 
 /// Builds the guarded `rawr init <shell>` hook script through `ctl-core`.

@@ -301,31 +301,33 @@ fn processes_owns_process_matches_pane_foreground_and_rejects_external_ptys() {
         child: Some(proc(100, "zsh")),
         ancestors: Some(vec![proc(100, "zsh")]),
     };
-    assert!(in_pane.owns_process(420, 420));
-    assert!(!in_pane.owns_process(900, 900));
+    assert!(in_pane.owns_process(420, Some(420)));
+    assert!(!in_pane.owns_process(900, Some(900)));
 
-    // A foreground command sharing the shell's process group matches, while a
-    // background job (which receives its own process group) does not.
+    // A foreground command sharing the shell's process group matches when it
+    // owns its controlling terminal, while a background process (None) or one
+    // in a distinct process group does not.
     let shell_fg = Processes {
         foreground: Some(proc(100, "zsh")),
         child: Some(proc(100, "zsh")),
         ancestors: None,
     };
-    assert!(shell_fg.owns_process(420, 100));
-    assert!(!shell_fg.owns_process(420, 420));
-    assert!(!shell_fg.owns_process(900, 899));
+    assert!(shell_fg.owns_process(420, Some(100)));
+    assert!(!shell_fg.owns_process(420, None));
+    assert!(!shell_fg.owns_process(420, Some(420)));
+    assert!(!shell_fg.owns_process(900, Some(899)));
 
     let wrapped = Processes {
         foreground: Some(proc(500, "child")),
         child: Some(proc(100, "zsh")),
         ancestors: Some(vec![proc(420, "rawr"), proc(100, "zsh")]),
     };
-    assert!(wrapped.owns_process(420, 420));
+    assert!(wrapped.owns_process(420, Some(420)));
 
     let empty = Processes {
         foreground: None,
         child: Some(proc(100, "zsh")),
         ancestors: None,
     };
-    assert!(!empty.owns_process(420, 420));
+    assert!(!empty.owns_process(420, Some(420)));
 }

@@ -392,19 +392,17 @@ pub(crate) struct Processes {
 }
 
 impl Processes {
-    /// Whether `pid` (or its POSIX `process_group`, when running in a shell
-    /// without separate foreground job control) belongs to this Rex pane's
-    /// foreground process tree.
+    /// Whether `pid` (or its `foreground_group`, provided only when this
+    /// process is in the foreground process group of its controlling terminal)
+    /// belongs to this Rex pane's foreground process tree.
     ///
-    /// A background job from a prompt shell gets its own process group distinct
-    /// from the shell's foreground PID, and a GUI app or IDE started from a
-    /// Rex shell runs its integrated terminal in a separate PTY outside this
-    /// pane's foreground chain.
-    pub(crate) fn owns_process(&self, pid: u32, process_group: u32) -> bool {
-        self.foreground
-            .as_ref()
-            .is_some_and(|proc| proc.pid == pid || proc.pid == process_group)
-            || self.ancestors.iter().flatten().any(|proc| proc.pid == pid)
+    /// A background job receives `foreground_group = None` and fails when its
+    /// own PID is not foreground; an IDE or GUI terminal started from a Rex
+    /// shell runs in a separate PTY with a distinct process group.
+    pub(crate) fn owns_process(&self, pid: u32, foreground_group: Option<u32>) -> bool {
+        self.foreground.as_ref().is_some_and(|proc| {
+            proc.pid == pid || foreground_group.is_some_and(|group| proc.pid == group)
+        }) || self.ancestors.iter().flatten().any(|proc| proc.pid == pid)
     }
 }
 
