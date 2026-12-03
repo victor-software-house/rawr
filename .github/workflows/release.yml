@@ -21,10 +21,12 @@ jobs:
       contents: write # tags, Releases, assets, and verctl/release/main without the App
       pull-requests: write # the Version PR without the App
       id-token: write # the called workflow's publish job requests it
+      attestations: write # tarball build-provenance attestations requested by verctl
     uses: victor-software-house/verctl/.github/workflows/release.yml@8d23a4390f48fa022c08f0cfb141b7092e7b651a # v0.9.1
     with:
       mise-version: 2026.11.16
       mise-env: ci,release
+      crates-io-trusted-publishing: true
     # The App token opens the Version PR so that its CI starts; a PR opened
     # with GITHUB_TOKEN starts no workflow.
     secrets:
