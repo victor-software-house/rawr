@@ -36,4 +36,4 @@ None.
 2. `testdata/rex/rawr.golden.lua`, fixtures under `testdata/claude/`, and fake Rex scripts under `testdata/rex/`.
 3. `AGENTS.md` rule 3, and the README command table.
 
-[headless-resume]: ../headless-resume/proposal.md
+[headless-resume]: ../2026-12-02-headless-resume/proposal.md

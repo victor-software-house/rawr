@@ -120,6 +120,6 @@ rawr is smaller: one binary is both sides, and every message fits in one line.
 
 1. How long the catalog takes to build again in the release build after the last client leaves.
 
-[rawr-app]: ../rawr-app/design.md
-[setup-and-tap]: ../setup-and-tap/design.md
-[agent-launcher]: ../agent-launcher/design.md
+[rawr-app]: ../2026-12-02-rawr-app/design.md
+[setup-and-tap]: ../../setup-and-tap/design.md
+[agent-launcher]: ../../agent-launcher/design.md

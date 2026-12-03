@@ -125,5 +125,5 @@ Without the Rex module, Rex 0.1.0-preview.25 or later resumes every Claude Code 
 
 [protocol]: https://www.superlogical.com/rex/docs/build/program-resume
 [rules]: https://www.superlogical.com/rex/docs/customize/resume-rules
-[app-daemon]: ../app-daemon/proposal.md
+[app-daemon]: ../archive/2026-12-02-app-daemon/proposal.md
 [fish-alias]: https://fishshell.com/docs/current/cmds/alias.html

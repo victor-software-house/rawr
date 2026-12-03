@@ -54,6 +54,6 @@ rawr adds `.ctl/packslip.toml` with the binary and its completions once verctl r
 
 [signd]: https://github.com/victor-software-house/signd/blob/49bd5b540ab11d371df454c613a705187572d7cd/README.md#updates
 [verctl-packslip]: https://github.com/victor-software-house/verctl
-[app-daemon]: ../app-daemon/design.md
+[app-daemon]: ../archive/2026-12-02-app-daemon/design.md
 [setup-and-tap]: ../setup-and-tap/design.md
 [agent-launcher]: ../agent-launcher/design.md

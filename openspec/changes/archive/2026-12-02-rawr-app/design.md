@@ -111,4 +111,4 @@ The `gh` CLI is the counter-example: dozens of verbs, each printing once, and no
 1. Asking the Rex app to show a pane sends `client.perform` with action `session.select`, the session and the window, to the app attached to the window's session, else the first app connected; `session.focus_block` focuses the block in a split tab (`src/rex/control.rs`).
 
 [herdr-model]: https://github.com/victor-software-house/herdr-vsh/blob/88334d5fe80ebe7b6db3f4bba5a21ac83a119f1e/src/model.rs#L86-L95
-[app-daemon]: ../app-daemon/design.md
+[app-daemon]: ../2026-12-02-app-daemon/design.md

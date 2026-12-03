@@ -11,11 +11,10 @@ mod cache;
 pub(crate) mod link;
 mod server;
 
+use std::env;
 use std::path::PathBuf;
-use std::time::SystemTime;
-use std::{env, fs};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 pub(crate) use server::run as serve;
 
@@ -27,12 +26,11 @@ use crate::index;
 use crate::session::Agent;
 
 /// What a connected window shows.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 // ast-grep-ignore: serde-buffered-input (daemon JSONL wire protocol)
 pub(crate) enum Role {
     /// Every pane, its sessions, and search.
-    #[default]
     Full,
     /// Only the pane `block` it stands in for.
     StandIn { block: String },
@@ -52,19 +50,13 @@ pub(crate) enum Visibility {
 #[serde(tag = "type", rename_all = "snake_case")]
 // ast-grep-ignore: serde-buffered-input (daemon JSONL wire protocol)
 pub(crate) enum ToDaemon {
-    /// `protocol` is the [`PROTOCOL`] of the sender, and 0 when the sender
-    /// predates it. `build` lets a daemon from before [`PROTOCOL`] parse the
-    /// hello. That daemon closes the connection of a hello without it. Drop it
-    /// once no such daemon can still run. `view` names the view a hand-off
-    /// started this window for; `here` is the Rex pane the window runs in;
-    /// `role` distinguishes full windows from single-pane stand-ins.
+    /// `protocol` is the [`PROTOCOL`] of the sender. `view` names the view a
+    /// hand-off started this window for; `here` is the Rex pane the window
+    /// runs in; `role` distinguishes full windows from single-pane stand-ins.
     Hello {
-        build: Build,
-        #[serde(default)]
         protocol: u32,
         view: Option<u64>,
         here: Option<Here>,
-        #[serde(default)]
         role: Role,
     },
     /// Updates whether this window is actively viewing or hibernating.
@@ -144,7 +136,6 @@ pub(crate) enum FromDaemon {
     Welcome {
         view: u64,
         carry: Option<Carry>,
-        #[serde(default)]
         focused: Option<bool>,
     },
     /// The window should become `claude --resume` for `agent`, after it
@@ -163,15 +154,10 @@ pub(crate) enum FromDaemon {
     Notice {
         text: String,
     },
-    /// The client's protocol is not `protocol`, the daemon's, and 0 when the
-    /// daemon predates it. A client with a newer one should replace the
-    /// daemon; one with an older one must leave it running. `build` lets a
-    /// `rawr resume` from before [`PROTOCOL`] parse the refusal and open a tab;
-    /// without it, that command fails. Drop it once no such command can still
-    /// run.
+    /// The client's protocol is not `protocol`, the daemon's. A client with a
+    /// newer one should replace the daemon; one with an older one must leave
+    /// it running.
     Refused {
-        build: Build,
-        #[serde(default)]
         protocol: u32,
     },
     /// Every pane, as it is now.
@@ -256,32 +242,7 @@ pub(crate) enum Reach {
 ///
 /// Bump it in the same change that alters the shape or the meaning of a
 /// message, or stops the daemon doing something a client relies on.
-pub(crate) const PROTOCOL: u32 = 2;
-
-/// Which binary a process runs: its path, size and modification time when
-/// it started. The hello and the refusal still carry it for a daemon or a
-/// command from before [`PROTOCOL`], which read it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Build {
-    path: PathBuf,
-    size: u64,
-    modified: Option<SystemTime>,
-}
-
-impl Build {
-    /// # Errors
-    ///
-    /// Fails when the running binary cannot be found or read.
-    pub(crate) fn current() -> Result<Self> {
-        let path = env::current_exe().context("find the rawr binary")?;
-        let meta = fs::metadata(&path).context("read the rawr binary")?;
-        Ok(Self {
-            path,
-            size: meta.len(),
-            modified: meta.modified().ok(),
-        })
-    }
-}
+pub(crate) const PROTOCOL: u32 = 1;
 
 /// The folder that holds the socket and the locks.
 fn folder() -> Result<PathBuf> {

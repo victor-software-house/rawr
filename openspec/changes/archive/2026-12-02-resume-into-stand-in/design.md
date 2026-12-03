@@ -73,8 +73,8 @@ It lost: it always opens a tab, which is the bug.
 1. Rule 1: a window that the daemon tells to resume writes the marker.
 2. Rule 4: a pane that shows a rawr window gets no typing and no tab; only a pane that runs another program, or is gone, gets a tab.
 
-[headless-resume]: ../headless-resume/design.md
-[resume-all]: ../resume-all-and-sessions/design.md
-[resume]: ../../../src/resume.rs
-[actions]: ../../../src/daemon/actions.rs
-[link]: ../../../src/daemon/link.rs
+[headless-resume]: ../2026-12-02-headless-resume/design.md
+[resume-all]: ../2026-12-02-resume-all-and-sessions/design.md
+[resume]: ../../../../src/resume.rs
+[actions]: ../../../../src/daemon/actions.rs
+[link]: ../../../../src/daemon/link.rs

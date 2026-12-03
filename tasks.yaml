@@ -1,99 +1,23 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/victor-software-house/qctl/main/schema/tasks.schema.json
 schema_version: 6
 prefix: RAWR
-active: RAWR-038
+active: RAWR-037
 queue:
-  - id: RAWR-038
-    title: Resume a session by ID from the command line and from Rex actions
-    scope: cli
+  - id: RAWR-037
+    title: Review the whole codebase and split it into modules of 500 to 800 lines
+    scope: code
     outcome: >-
-      rawr resume <session> resumes with no terminal, and rex do rawr_resume takes the
-      same arguments, both from one Clap declaration.
+      Every source file has one responsibility and fits on a few screens, so a reader
+      finds code by module and not by search.
     blocked_by: []
     acceptance:
-      - Every task in the headless-resume change is checked off with evidence.
-    plan: openspec/changes/headless-resume/proposal.md
+      - No source file in the repository runs over 1,000 lines, and most run 500 to 800.
+      - Modules are grouped by responsibility in folders, with no flat list of source files at any level.
+      - A written review records where each piece went and why, including whether parts become separate crates in a workspace.
+      - CI passes, with the same tests, before and after each move.
     notes:
-      - 2026-11-29, the move to ctl-core 0.8 in this change also closes RAWR-027 (operator, 2026-11-29).
-
-  - id: RAWR-013
-    title: Open every pane and its sessions in one rawr app
-    scope: app
-    outcome: >-
-      Bare rawr opens one app that lists every pane, its sessions and a search, and
-      goes to or resumes any of them.
-    blocked_by: []
-    acceptance:
-      - Every task in the rawr-app change is checked off with evidence.
-      - The maintainer approves the preview before the pull request opens.
-    plan: openspec/changes/rawr-app/proposal.md
-    notes:
-      - '2026-11-13, before the pull request: the rawr-app change still describes three layouts and ctrl+l, while the app now has two columns and a drawer; AGENTS.md rules 3 and 4 still name pick and say the binary starts nothing else, but the app opens files with /usr/bin/open; clippy and the test suite are not yet clean on feat/tui; the branch is one commit behind main.'
-
-  - id: RAWR-006
-    title: Print shell integration and add the Claude hook on request
-    scope: cli
-    outcome: >-
-      bash, zsh and fish users get rawr working from one printed line, and Claude
-      Code records sessions after one explicit command.
-    blocked_by: []
-    acceptance:
-      - rawr setup claude adds the SessionStart hook once and reports added or unchanged; --dry-run changes nothing.
-      - rawr init <bash|zsh|fish> prints a static script that runs rawr pick once before the first prompt in a Rex pane.
-    plan: openspec/changes/install-and-shells/proposal.md
-    notes:
-      - 2026-11-07, setup claude stays in rawr, since it edits Claude Code settings only.
-      - 2026-11-07, pick and find resume the chosen session themselves, so rawr prints no command and needs no per-shell quoting; ctl-core shell integration keeps only the once-before-first-prompt hook.
-      - 2026-11-07, ctl-core owns init as a shared shell-integration feature in ctl-core stack 182; rawr adopts it after a ctl-core release.
-
-  - id: RAWR-007
-    title: Ship macOS arm64 and Linux glibc binaries with an install script
-    scope: release
-    outcome: >-
-      A release carries darwin-arm64, linux-x64 and linux-arm64 tarballs with
-      digests, and install.sh installs the right one without editing shell files.
-    blocked_by: []
-    acceptance:
-      - verctl assets prints the three targets.
-      - install.sh verifies the digest, installs into RAWR_INSTALL_DIR or ~/.local/bin, and prints the rawr init line.
-    plan: openspec/changes/install-and-shells/proposal.md
-
-  - id: RAWR-008
-    title: Install from the organization Homebrew tap
-    scope: release
-    outcome: >-
-      brew install victor-software-house/tap/rawr installs the binary and its
-      completions, and each release updates the formula.
-    blocked_by: []
-    acceptance:
-      - victor-software-house/homebrew-tap holds a rawr formula whose brew test passes.
-      - A release updates the formula version and digests without a hand edit.
-    plan: openspec/changes/install-and-shells/proposal.md
-
-  - id: RAWR-009
-    title: Offer shell completions through ctl-core
-    scope: cli
-    outcome: >-
-      rawr completion <bash|zsh|fish> prints static completions from the shared
-      ctl-core verb.
-    blocked_by: []
-    acceptance:
-      - rawr depends on a ctl-core release with the completion verb, and the bash script names every command.
-    plan: openspec/changes/install-and-shells/proposal.md
-    notes:
-      - ctl-core owns the verb; its research and OpenSpec change come first, in that repository.
-
-  - id: RAWR-010
-    title: Complete rawr's verbs and flags in bash, zsh and fish
-    scope: src/main.rs
-    outcome: >-
-      rawr completion <shell> prints a registration script, and Tab completes from
-      the installed binary
-    blocked_by: []
-    acceptance:
-      - rawr completion zsh prints a script for rawr and exits 0, proved by the unit test in CI
-      - In zsh with the script loaded, rawr <Tab> offers every verb
-    plan: openspec/changes/shell-completion/proposal.md
+      - 2026-11-25, the maintainer asked for a whole-codebase review like the one ctl-core had when it was refactored, with files kept between 500 and 800 lines and under 1,000.
+      - '2026-11-25, largest files on main: src/app/view.rs 4,967 lines, src/app/state.rs 3,686, src/app/facts.rs 2,586, src/app/history.rs 1,378, src/daemon/server.rs 938, src/app.rs 849.'
 
   - id: RAWR-012
     title: "Supervise Claude Code agents in Rex: status, drain, restart and install"
@@ -107,17 +31,6 @@ queue:
       - The maintainer approves the rex-supervisor design and its open points are answered in it
       - Each decision in the design maps to a row with its own OpenSpec change
     plan: openspec/changes/rex-supervisor/proposal.md
-
-  - id: RAWR-014
-    title: Serve every rawr window from one daemon
-    scope: app
-    outcome: >-
-      One daemon reads Rex, transcripts and the search catalog for every window, and
-      each window only draws.
-    blocked_by: []
-    acceptance:
-      - Every task in the app-daemon change is checked off with evidence.
-    plan: openspec/changes/app-daemon/proposal.md
 
   - id: RAWR-022
     title: Drain Rex before a restart without cutting agents
@@ -143,223 +56,6 @@ queue:
     notes:
       - 2026-11-13, overlaps RAWR-006 and RAWR-008, whose install-and-shells change predates the daemon; one of the two changes should absorb the other.
 
-  - id: RAWR-027
-    title: Wrap rawr status cells instead of hiding a column
-    scope: cli
-    outcome: rawr status stays readable in a narrow terminal.
-    blocked_by: []
-    acceptance:
-      - In an 80-column terminal, rawr status shows every column, and long cells wrap inside them.
-    notes:
-      - 2026-11-23, rawr status at about 80 columns showed the Title column as a single ellipsis while Folder wrapped.
-      - Check first whether the ctl-core Table pinned in Cargo.toml (=0.7.4) can wrap cells; the local ctl-core checkout is at 0.6.13, so this is unverified.
-
-  - id: RAWR-028
-    title: Enter on a search hit opens the session instead of resuming it
-    scope: app
-    outcome: Choosing a search hit never starts Claude by surprise.
-    blocked_by: []
-    acceptance:
-      - Enter on a search hit closes the search and shows that session in the session detail, and r resumes it from there.
-      - A test covers Enter on a hit whose session has no pane.
-    notes:
-      - 2026-11-23, open_hit in src/app/state.rs resumes a hit with no running pane at once; the maintainer asked for no immediate resume.
-
-  - id: RAWR-029
-    title: Show readable text for search hits inside tool calls
-    scope: app
-    outcome: Every search snippet reads as text a person wrote or Claude printed.
-    blocked_by: []
-    acceptance:
-      - A hit inside a tool call input or result shows that text, never transcript JSON.
-    notes:
-      - 2026-11-23, searching rate showed a snippet with raw JSON keys such as usage and input_tokens for a hit in a Bash tool call.
-
-  - id: RAWR-030
-    title: Title the pane after its Claude session while rawr runs
-    scope: app
-    outcome: A Rex tab running rawr reads as the work in it, not as rawr.
-    blocked_by: []
-    acceptance:
-      - While a stand-in (rawr --startup) runs in a pane, the Rex tab title is the title of its newest resumable Claude session, or the folder name when it has none; the floating app leaves the title alone.
-      - When the stand-in gives the terminal back, the pane title is empty again, as a new shell leaves it.
-    notes:
-      - 2026-11-23, after rawr --startup, most tabs in the Rex sidebar read rawr plus a folder; the maintainer asked that only the source say rawr, as Claude Code panes say claude.
-    plan: openspec/changes/stand-in/proposal.md
-
-  - id: RAWR-031
-    title: Split the stand-in from the floating app, and report only own state
-    scope: app
-    outcome: >-
-      A killed pane offers only its own sessions, the full app opens floating on
-      cmd+alt+r, and no rawr window changes its Rex status because another pane changed.
-    blocked_by: []
-    acceptance:
-      - rawr --startup lists only the sessions recorded for its pane, newest first, with the selected one in detail; r resumes there.
-      - The README names cmd+alt+r as the way to open rawr and gives the init.lua action that provides it.
-      - A status change in one pane sends no OSC 7501 report from a stand-in in another pane, and the floating app reports only when it flips between idle and blocked; tests prove both.
-      - A stand-in reports idle once, with app rawr and its session title as the title, never rawr; the floating app reports idle with a constant line and the title rawr, and blocked with a constant line while any agent needs the user.
-    notes:
-      - 2026-11-23, the maintainer saw every rawr stand-in jump to the top of Rex Activity at once, because each one reported counts over all panes.
-      - '2026-11-23, the maintainer chose: stand-in shows this pane sessions only; full app is the floating window; each reports its own state only.'
-      - 2026-11-23, the maintainer restated that only the origin says rawr, as Claude sessions come from claude; RAWR-030 covers the tab title, this row the status record.
-    plan: openspec/changes/stand-in/proposal.md
-
-  - id: RAWR-032
-    title: Scroll lists smoothly with the wheel and a trackpad
-    scope: app
-    outcome: >-
-      The Conversation and Activity tabs scroll with the hand on a trackpad, and a new entry never moves the text being read.
-    blocked_by: []
-    acceptance:
-      - A trackpad gesture moves the list on evenly spaced frames, never a whole batch in one frame and none in the next.
-      - A new tool call while the reader is scrolled leaves the entries on screen on the same rows.
-      - A frame with 3,000 entries held takes less than 2 ms at p99 while the view scrolls.
-    plan: openspec/changes/smooth-scroll/proposal.md
-    notes:
-      - 2026-11-25, the maintainer asked for scrolling as smooth as a native list, paced as another of their clients paces the wheel.
-
-  - id: RAWR-033
-    title: Load older history on demand
-    scope: app
-    outcome: >-
-      The Conversation and Activity tabs reach back to the start of a session, with
-      no stop at 300 and no visible loading.
-    blocked_by:
-      - RAWR-032
-    acceptance:
-      - Scrolling down a session with 2,400 tool calls reaches its first call, and the view never waits at the end of what is held at the speed the maintainer scrolls.
-      - A window holds at most 3,000 entries of each list, and the daemon keeps no page.
-      - The Activity tab reads the whole session total once the daemon has read the transcript.
-    plan: openspec/changes/history-pages/proposal.md
-    notes:
-      - 2026-11-25, the maintainer chose load on demand for the history past 300 entries, and asked that the loading go unnoticed.
-
-  - id: RAWR-034
-    title: Drag the scrollbar, and show it only while in use
-    scope: app
-    outcome: >-
-      Every list in rawr scrolls by dragging its scrollbar, and the bar stays out of
-      sight until the list scrolls or the pointer reaches it.
-    blocked_by: []
-    acceptance:
-      - Dragging the Activity thumb moves the list with the pointer, and dragging it to the bottom of a long session shows its first calls without loading every page between.
-      - A press on the track pages the list by one view toward the press.
-      - A bar shows while its list scrolls, under the pointer and while held, and is gone 1 s after.
-    plan: openspec/changes/scrollbar/proposal.md
-    notes:
-      - 2026-11-25, the maintainer asked for a draggable scrollbar that is not always visible.
-
-  - id: RAWR-035
-    title: Fold the session header while the list is scrolled
-    scope: app
-    outcome: >-
-      A scrolled Conversation or Activity list gets most of the session column, and
-      the header comes back under the pointer.
-    blocked_by:
-      - RAWR-034
-    acceptance:
-      - Scrolling a tab off its top folds the header into one row, and the list gains about eight rows.
-      - Moving the pointer onto the folded row slides the full header out over the list without moving it.
-      - Back at the top of the list, the full header returns.
-    plan: openspec/changes/compact-header/proposal.md
-    notes:
-      - 2026-11-25, the maintainer asked for the header to fold while scrolled and come back on hover, as the pane rail does.
-
-  - id: RAWR-036
-    title: Open a search result in rawr instead of resuming it
-    scope: app
-    outcome: >-
-      Choosing a search result shows its session in rawr, and only its buttons resume
-      it or go to its pane.
-    blocked_by:
-      - RAWR-035
-    acceptance:
-      - Enter or a click on a result never sends a resume or a pane switch.
-      - A result no pane lists opens as a closable pane under Opened.
-    plan: openspec/changes/search-opens/proposal.md
-
-  - id: RAWR-037
-    title: Review the whole codebase and split it into modules of 500 to 800 lines
-    scope: code
-    outcome: >-
-      Every source file has one responsibility and fits on a few screens, so a reader
-      finds code by module and not by search.
-    blocked_by: []
-    acceptance:
-      - No source file in the repository runs over 1,000 lines, and most run 500 to 800.
-      - Modules are grouped by responsibility in folders, with no flat list of source files at any level.
-      - A written review records where each piece went and why, including whether parts become separate crates in a workspace.
-      - CI passes, with the same tests, before and after each move.
-    notes:
-      - 2026-11-25, the maintainer asked for a whole-codebase review like the one ctl-core had when it was refactored, with files kept between 500 and 800 lines and under 1,000.
-      - '2026-11-25, largest files on main: src/app/view.rs 4,967 lines, src/app/state.rs 3,686, src/app/facts.rs 2,586, src/app/history.rs 1,378, src/daemon/server.rs 938, src/app.rs 849.'
-
-  - id: RAWR-039
-    title: Resume every pane and list the sessions its panes recorded
-    scope: cli
-    outcome: >-
-      rawr resume --all resumes every pane that has a session, and rawr status
-      --sessions lists the sessions the panes recorded, with no Rex server.
-    blocked_by: []
-    acceptance:
-      - Every task in the resume-all-and-sessions change is checked off with evidence.
-    plan: openspec/changes/resume-all-and-sessions/proposal.md
-
-  - id: RAWR-040
-    title: Resume into the pane that shows rawr instead of opening a tab
-    scope: cli
-    outcome: >-
-      A resume goes into the session's own pane when its shell waits or a rawr window
-      runs there, and opens a tab only when the pane runs another program or is gone.
-    blocked_by: []
-    acceptance:
-      - Every task in the resume-into-stand-in change is checked off with evidence.
-    plan: openspec/changes/resume-into-stand-in/proposal.md
-    notes:
-      - 2026-11-30, a resume opened a new tab while the session's own pane still showed rawr (operator, 2026-11-30).
-
-  - id: RAWR-041
-    title: Show a pane, search and show a session from the command line
-    scope: cli
-    outcome: >-
-      rawr go, rawr search and rawr show do what the app's go-to, search box and
-      session panel do, with no rawr window, and every app action names its command.
-    blocked_by: []
-    acceptance:
-      - Every task in the go-search-show change is checked off with evidence.
-    plan: openspec/changes/go-search-show/proposal.md
-    notes:
-      - '2026-11-30, the command line is the headless twin of the app: an operation that reaches outside the window runs the same function from its key and from a command (operator, 2026-11-30).'
-
-  - id: RAWR-042
-    title: Admit daemon clients by protocol version, not by binary
-    scope: daemon
-    outcome: >-
-      A release no longer refuses the windows and commands of the release before it;
-      the daemon admits a client by protocol version, a newer client replaces an older
-      daemon, and an older client never stops a newer one.
-    blocked_by: []
-    acceptance:
-      - Every task in the daemon-protocol change is checked off with evidence.
-    plan: openspec/changes/daemon-protocol/proposal.md
-    notes:
-      - 2026-11-30, a protocol version replaces the exact build check, which every release broke for every running window (operator, 2026-11-30).
-
-  - id: RAWR-043
-    title: Make folders, transcripts and pull request URLs clickable
-    scope: cli
-    outcome: >-
-      rawr status and rawr show print folders, transcript files, changed and read
-      files and pull request URLs as terminal hyperlinks, and print a path that cannot be
-      linked as text.
-    blocked_by: []
-    acceptance:
-      - Every task in the clickable-paths change is checked off with evidence.
-    plan: openspec/changes/clickable-paths/proposal.md
-    notes:
-      - 2026-11-30, links come from ctl-core 0.8.0-rc.4 (operator, 2026-11-30).
-
   - id: RAWR-044
     title: Suspend idle Claude Code panes into rawr stand-ins on demand and automatically
     scope: supervisor
@@ -371,6 +67,311 @@ queue:
     acceptance:
       - Every task in openspec/changes/suspend-idle-sessions/tasks.md passes CI and openspec validate --strict
     plan: openspec/changes/suspend-idle-sessions/proposal.md
+archive:
+  - id: RAWR-006
+    title: Print shell integration and add the Claude hook on request
+    scope: cli
+    outcome: >-
+      bash, zsh and fish users get rawr working from one printed line, and Claude
+      Code records sessions after one explicit command.
+    plan: openspec/changes/archive/2026-12-02-install-and-shells/proposal.md
+    notes:
+      - 2026-11-07, setup claude stays in rawr, since it edits Claude Code settings only.
+      - 2026-11-07, pick and find resume the chosen session themselves, so rawr prints no command and needs no per-shell quoting; ctl-core shell integration keeps only the once-before-first-prompt hook.
+      - 2026-11-07, ctl-core owns init as a shared shell-integration feature in ctl-core stack 182; rawr adopts it after a ctl-core release.
+    completed: 2026-12-03T03:51:24
+    evidence:
+      - Shipped on main and archived during 2026-12-02 repo audit.
+    disposition: completed
+
+  - id: RAWR-007
+    title: Ship macOS arm64 and Linux glibc binaries with an install script
+    scope: release
+    outcome: >-
+      A release carries darwin-arm64, linux-x64 and linux-arm64 tarballs with
+      digests, and install.sh installs the right one without editing shell files.
+    plan: openspec/changes/archive/2026-12-02-install-and-shells/proposal.md
+    completed: 2026-12-03T03:51:24
+    evidence:
+      - Shipped on main and archived during 2026-12-02 repo audit.
+    disposition: completed
+
+  - id: RAWR-008
+    title: Install from the organization Homebrew tap
+    scope: release
+    outcome: >-
+      brew install victor-software-house/tap/rawr installs the binary and its
+      completions, and each release updates the formula.
+    plan: openspec/changes/archive/2026-12-02-install-and-shells/proposal.md
+    completed: 2026-12-03T03:51:24
+    evidence:
+      - Shipped on main and archived during 2026-12-02 repo audit.
+    disposition: completed
+
+  - id: RAWR-009
+    title: Offer shell completions through ctl-core
+    scope: cli
+    outcome: >-
+      rawr completion <bash|zsh|fish> prints static completions from the shared
+      ctl-core verb.
+    plan: openspec/changes/archive/2026-12-02-install-and-shells/proposal.md
+    notes:
+      - ctl-core owns the verb; its research and OpenSpec change come first, in that repository.
+    completed: 2026-12-03T03:51:24
+    evidence:
+      - Shipped on main and archived during 2026-12-02 repo audit.
+    disposition: completed
+
+  - id: RAWR-010
+    title: Complete rawr's verbs and flags in bash, zsh and fish
+    scope: src/main.rs
+    outcome: >-
+      rawr completion <shell> prints a registration script, and Tab completes from
+      the installed binary
+    plan: openspec/changes/archive/2026-12-02-shell-completion/proposal.md
+    completed: 2026-12-03T03:51:24
+    evidence:
+      - Shipped on main and archived during 2026-12-02 repo audit.
+    disposition: completed
+
+  - id: RAWR-013
+    title: Open every pane and its sessions in one rawr app
+    scope: app
+    outcome: >-
+      Bare rawr opens one app that lists every pane, its sessions and a search, and
+      goes to or resumes any of them.
+    plan: openspec/changes/archive/2026-12-02-rawr-app/proposal.md
+    notes:
+      - '2026-11-13, before the pull request: the rawr-app change still describes three layouts and ctrl+l, while the app now has two columns and a drawer; AGENTS.md rules 3 and 4 still name pick and say the binary starts nothing else, but the app opens files with /usr/bin/open; clippy and the test suite are not yet clean on feat/tui; the branch is one commit behind main.'
+    completed: 2026-12-03T03:51:24
+    evidence:
+      - Shipped on main and archived during 2026-12-02 repo audit.
+    disposition: completed
+
+  - id: RAWR-014
+    title: Serve every rawr window from one daemon
+    scope: app
+    outcome: >-
+      One daemon reads Rex, transcripts and the search catalog for every window, and
+      each window only draws.
+    plan: openspec/changes/archive/2026-12-02-app-daemon/proposal.md
+    completed: 2026-12-03T03:51:24
+    evidence:
+      - Shipped on main and archived during 2026-12-02 repo audit.
+    disposition: completed
+
+  - id: RAWR-027
+    title: Wrap rawr status cells instead of hiding a column
+    scope: cli
+    outcome: rawr status stays readable in a narrow terminal.
+    notes:
+      - 2026-11-23, rawr status at about 80 columns showed the Title column as a single ellipsis while Folder wrapped.
+      - Check first whether the ctl-core Table pinned in Cargo.toml (=0.7.4) can wrap cells; the local ctl-core checkout is at 0.6.13, so this is unverified.
+    completed: 2026-12-03T03:51:24
+    evidence:
+      - Shipped on main and archived during 2026-12-02 repo audit.
+    disposition: completed
+
+  - id: RAWR-028
+    title: Enter on a search hit opens the session instead of resuming it
+    scope: app
+    outcome: Choosing a search hit never starts Claude by surprise.
+    notes:
+      - 2026-11-23, open_hit in src/app/state.rs resumes a hit with no running pane at once; the maintainer asked for no immediate resume.
+    completed: 2026-12-03T03:51:24
+    evidence:
+      - Shipped on main and archived during 2026-12-02 repo audit.
+    disposition: completed
+
+  - id: RAWR-029
+    title: Show readable text for search hits inside tool calls
+    scope: app
+    outcome: Every search snippet reads as text a person wrote or Claude printed.
+    notes:
+      - 2026-11-23, searching rate showed a snippet with raw JSON keys such as usage and input_tokens for a hit in a Bash tool call.
+    completed: 2026-12-03T03:51:24
+    evidence:
+      - Shipped on main and archived during 2026-12-02 repo audit.
+    disposition: completed
+
+  - id: RAWR-030
+    title: Title the pane after its Claude session while rawr runs
+    scope: app
+    outcome: A Rex tab running rawr reads as the work in it, not as rawr.
+    notes:
+      - 2026-11-23, after rawr --startup, most tabs in the Rex sidebar read rawr plus a folder; the maintainer asked that only the source say rawr, as Claude Code panes say claude.
+    plan: openspec/changes/archive/2026-12-02-stand-in/proposal.md
+    completed: 2026-12-03T03:51:24
+    evidence:
+      - Shipped on main and archived during 2026-12-02 repo audit.
+    disposition: completed
+
+  - id: RAWR-031
+    title: Split the stand-in from the floating app, and report only own state
+    scope: app
+    outcome: >-
+      A killed pane offers only its own sessions, the full app opens floating on
+      cmd+alt+r, and no rawr window changes its Rex status because another pane changed.
+    notes:
+      - 2026-11-23, the maintainer saw every rawr stand-in jump to the top of Rex Activity at once, because each one reported counts over all panes.
+      - '2026-11-23, the maintainer chose: stand-in shows this pane sessions only; full app is the floating window; each reports its own state only.'
+      - 2026-11-23, the maintainer restated that only the origin says rawr, as Claude sessions come from claude; RAWR-030 covers the tab title, this row the status record.
+    plan: openspec/changes/archive/2026-12-02-stand-in/proposal.md
+    completed: 2026-12-03T03:51:24
+    evidence:
+      - Shipped on main and archived during 2026-12-02 repo audit.
+    disposition: completed
+
+  - id: RAWR-032
+    title: Scroll lists smoothly with the wheel and a trackpad
+    scope: app
+    outcome: >-
+      The Conversation and Activity tabs scroll with the hand on a trackpad, and a new entry never moves the text being read.
+    plan: openspec/changes/archive/2026-12-02-smooth-scroll/proposal.md
+    notes:
+      - 2026-11-25, the maintainer asked for scrolling as smooth as a native list, paced as another of their clients paces the wheel.
+    completed: 2026-12-03T03:51:24
+    evidence:
+      - Shipped on main and archived during 2026-12-02 repo audit.
+    disposition: completed
+
+  - id: RAWR-033
+    title: Load older history on demand
+    scope: app
+    outcome: >-
+      The Conversation and Activity tabs reach back to the start of a session, with
+      no stop at 300 and no visible loading.
+    plan: openspec/changes/archive/2026-12-02-history-pages/proposal.md
+    notes:
+      - 2026-11-25, the maintainer chose load on demand for the history past 300 entries, and asked that the loading go unnoticed.
+    completed: 2026-12-03T03:51:24
+    evidence:
+      - Shipped on main and archived during 2026-12-02 repo audit.
+    disposition: completed
+
+  - id: RAWR-034
+    title: Drag the scrollbar, and show it only while in use
+    scope: app
+    outcome: >-
+      Every list in rawr scrolls by dragging its scrollbar, and the bar stays out of
+      sight until the list scrolls or the pointer reaches it.
+    plan: openspec/changes/archive/2026-12-02-scrollbar/proposal.md
+    notes:
+      - 2026-11-25, the maintainer asked for a draggable scrollbar that is not always visible.
+    completed: 2026-12-03T03:51:24
+    evidence:
+      - Shipped on main and archived during 2026-12-02 repo audit.
+    disposition: completed
+
+  - id: RAWR-035
+    title: Fold the session header while the list is scrolled
+    scope: app
+    outcome: >-
+      A scrolled Conversation or Activity list gets most of the session column, and
+      the header comes back under the pointer.
+    plan: openspec/changes/archive/2026-12-02-compact-header/proposal.md
+    notes:
+      - 2026-11-25, the maintainer asked for the header to fold while scrolled and come back on hover, as the pane rail does.
+    completed: 2026-12-03T03:51:24
+    evidence:
+      - Shipped on main and archived during 2026-12-02 repo audit.
+    disposition: completed
+
+  - id: RAWR-036
+    title: Open a search result in rawr instead of resuming it
+    scope: app
+    outcome: >-
+      Choosing a search result shows its session in rawr, and only its buttons resume
+      it or go to its pane.
+    plan: openspec/changes/archive/2026-12-02-search-opens/proposal.md
+    completed: 2026-12-03T03:51:24
+    evidence:
+      - Shipped on main and archived during 2026-12-02 repo audit.
+    disposition: completed
+
+  - id: RAWR-038
+    title: Resume a session by ID from the command line and from Rex actions
+    scope: cli
+    outcome: >-
+      rawr resume <session> resumes with no terminal, and rex do rawr_resume takes the
+      same arguments, both from one Clap declaration.
+    plan: openspec/changes/archive/2026-12-02-headless-resume/proposal.md
+    notes:
+      - 2026-11-29, the move to ctl-core 0.8 in this change also closes RAWR-027 (operator, 2026-11-29).
+    completed: 2026-12-03T03:51:24
+    evidence:
+      - Shipped on main and archived during 2026-12-02 repo audit.
+    disposition: completed
+
+  - id: RAWR-039
+    title: Resume every pane and list the sessions its panes recorded
+    scope: cli
+    outcome: >-
+      rawr resume --all resumes every pane that has a session, and rawr status
+      --sessions lists the sessions the panes recorded, with no Rex server.
+    plan: openspec/changes/archive/2026-12-02-resume-all-and-sessions/proposal.md
+    completed: 2026-12-03T03:51:24
+    evidence:
+      - Shipped on main and archived during 2026-12-02 repo audit.
+    disposition: completed
+
+  - id: RAWR-040
+    title: Resume into the pane that shows rawr instead of opening a tab
+    scope: cli
+    outcome: >-
+      A resume goes into the session's own pane when its shell waits or a rawr window
+      runs there, and opens a tab only when the pane runs another program or is gone.
+    plan: openspec/changes/archive/2026-12-02-resume-into-stand-in/proposal.md
+    notes:
+      - 2026-11-30, a resume opened a new tab while the session's own pane still showed rawr (operator, 2026-11-30).
+    completed: 2026-12-03T03:51:24
+    evidence:
+      - Shipped on main and archived during 2026-12-02 repo audit.
+    disposition: completed
+
+  - id: RAWR-041
+    title: Show a pane, search and show a session from the command line
+    scope: cli
+    outcome: >-
+      rawr go, rawr search and rawr show do what the app's go-to, search box and
+      session panel do, with no rawr window, and every app action names its command.
+    plan: openspec/changes/archive/2026-12-02-go-search-show/proposal.md
+    notes:
+      - '2026-11-30, the command line is the headless twin of the app: an operation that reaches outside the window runs the same function from its key and from a command (operator, 2026-11-30).'
+    completed: 2026-12-03T03:51:24
+    evidence:
+      - Shipped on main and archived during 2026-12-02 repo audit.
+    disposition: completed
+
+  - id: RAWR-042
+    title: Admit daemon clients by protocol version, not by binary
+    scope: daemon
+    outcome: >-
+      A release no longer refuses the windows and commands of the release before it;
+      the daemon admits a client by protocol version, a newer client replaces an older
+      daemon, and an older client never stops a newer one.
+    plan: openspec/changes/archive/2026-12-02-daemon-protocol/proposal.md
+    notes:
+      - 2026-11-30, a protocol version replaces the exact build check, which every release broke for every running window (operator, 2026-11-30).
+    completed: 2026-12-03T03:51:24
+    evidence:
+      - Shipped on main and archived during 2026-12-02 repo audit.
+    disposition: completed
+
+  - id: RAWR-043
+    title: Make folders, transcripts and pull request URLs clickable
+    scope: cli
+    outcome: >-
+      rawr status and rawr show print folders, transcript files, changed and read
+      files and pull request URLs as terminal hyperlinks, and print a path that cannot be
+      linked as text.
+    plan: openspec/changes/archive/2026-12-02-clickable-paths/proposal.md
+    notes:
+      - 2026-11-30, links come from ctl-core 0.8.0-rc.4 (operator, 2026-11-30).
+    completed: 2026-12-03T03:51:24
+    evidence:
+      - Shipped on main and archived during 2026-12-02 repo audit.
+    disposition: completed
 
   - id: RAWR-045
     title: Hibernate unfocused stand-ins and bound daemon threads, CPU, and memory
@@ -379,13 +380,14 @@ queue:
       Unfocused stand-ins hibernate near the process floor with zero idle wakeups,
       and rawr daemon runs with constant threads, scoped broadcasts, paused
       closed-session scans, and bounded caches.
-    blocked_by: []
-    acceptance:
-      - Every task in openspec/changes/idle-efficiency/tasks.md is checked off with evidence and mise run verify passes in CI.
-    plan: openspec/changes/idle-efficiency/proposal.md
+    plan: openspec/changes/archive/2026-12-02-idle-efficiency/proposal.md
     notes:
       - 2026-12-02, measured live idle stand-ins at 7.1 MiB dirty / 4 threads / 5 wakeups per second and rawr daemon at 36.6 MiB dirty (75.2 MiB peak) / 119 threads / 41m22s CPU (operator, 2026-12-02).
-archive:
+    completed: 2026-12-03T03:51:24
+    evidence:
+      - Shipped on main and archived during 2026-12-02 repo audit.
+    disposition: completed
+
   - id: RAWR-021
     title: Draw the picker search box at the bottom
     scope: picker
@@ -568,3 +570,23 @@ horizon:
     outcome: The app offers more than one view of its panes and sessions.
     reason: deferred
     open: The app ships first.
+
+  - id: RAWR-046
+    title: Launch coding agents through rawr and record exact flags
+    scope: launcher
+    outcome: >-
+      rawr <agent> records pane launches with flags and supports adapters beyond
+      Claude Code
+    reason: deferred
+    open: Follows the workspace overhaul and suspend-idle-sessions work
+    plan: openspec/changes/agent-launcher/proposal.md
+
+  - id: RAWR-047
+    title: Ship signed macOS pkg and packslip release channels
+    scope: release
+    outcome: >-
+      Releases ship a signed packslip bundle and notarized macOS pkg installer
+      alongside Homebrew
+    reason: deferred
+    open: Follows crates.io publishing and workspace release migration
+    plan: openspec/changes/pkg-and-packslip/proposal.md

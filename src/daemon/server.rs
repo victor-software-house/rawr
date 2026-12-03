@@ -22,7 +22,7 @@ use rustix::process::setsid;
 
 use super::cache::{ClosedGate, FactsCache};
 use super::{
-    Build, FromDaemon, Here, PROTOCOL, Reach, Role, ToDaemon, Visibility, actions, folder, socket,
+    FromDaemon, Here, PROTOCOL, Reach, Role, ToDaemon, Visibility, actions, folder, socket,
 };
 use crate::app::facts::{self, EntryId, List, Way};
 use crate::app::feed::{self, Pane, Update};
@@ -70,7 +70,6 @@ type Catalog = (Option<SystemTime>, Arc<[Found]>);
 
 /// What every client shares.
 struct Hub {
-    build: Build,
     state: Mutex<State>,
     /// Bounded LRU cache of transcript readings; cleared when no active window
     /// remains.
@@ -401,7 +400,7 @@ fn hold<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn start_hub(build: Build) -> Result<(Arc<Hub>, UnixStream)> {
+fn start_hub() -> Result<(Arc<Hub>, UnixStream)> {
     let (wake_rx, wake_tx) = UnixStream::pair().context("create daemon wakeup pair")?;
     wake_rx
         .set_nonblocking(true)
@@ -413,7 +412,6 @@ fn start_hub(build: Build) -> Result<(Arc<Hub>, UnixStream)> {
     let (pages_tx, pages_rx) = mpsc::channel::<PageJob>();
     let (searches_tx, searches_rx) = mpsc::channel::<SearchJob>();
     let hub = Arc::new(Hub {
-        build,
         state: Mutex::new(State::new()),
         facts: Mutex::new(FactsCache::default()),
         catalog: Mutex::new(None),
@@ -509,7 +507,7 @@ pub(crate) fn run() -> Result<()> {
     listener
         .set_nonblocking(true)
         .context("set daemon listener non-blocking")?;
-    let (hub, wake_rx) = start_hub(Build::current()?)?;
+    let (hub, wake_rx) = start_hub()?;
     {
         let hub = Arc::clone(&hub);
         thread::spawn(move || follow(&hub));
@@ -1043,7 +1041,6 @@ impl Mux {
 
     fn handle_handshake(&mut self, index: usize, request: ToDaemon) {
         let ToDaemon::Hello {
-            build: _,
             protocol,
             view,
             here,
@@ -1054,10 +1051,7 @@ impl Mux {
             return;
         };
         if protocol != PROTOCOL {
-            self.conns[index].queue_message(&FromDaemon::Refused {
-                build: self.hub.build.clone(),
-                protocol: PROTOCOL,
-            });
+            self.conns[index].queue_message(&FromDaemon::Refused { protocol: PROTOCOL });
             self.conns[index].phase = Phase::Refused {
                 peer_newer: protocol > PROTOCOL,
                 refused_at: Instant::now(),
@@ -1132,7 +1126,6 @@ impl Mux {
     ) {
         match request {
             ToDaemon::Hello {
-                build: _,
                 protocol: _,
                 view: _,
                 here: _,

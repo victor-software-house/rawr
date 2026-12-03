@@ -40,5 +40,5 @@ None.
 1. Modules: new `src/daemon.rs` with `src/daemon/{server,link,actions}.rs`; `src/app.rs` and `src/app/feed.rs` read from the link; `src/app/facts.rs` and `src/catalog.rs` run in the daemon; `src/main.rs` gains `rawr daemon` and `rawr --view`.
 2. Dependencies: none new; the messages are JSON lines through `serde_json`.
 
-[setup-and-tap]: ../setup-and-tap/design.md
-[supervisor]: ../rex-supervisor/design.md
+[setup-and-tap]: ../../setup-and-tap/design.md
+[supervisor]: ../../rex-supervisor/design.md

@@ -31,4 +31,4 @@ None.
 2. The placeholder constant replaces the literal in `src/catalog.rs` and in `src/app/`.
 3. `AGENTS.md` rules 1 and 4.
 
-[headless-resume]: ../headless-resume/proposal.md
+[headless-resume]: ../2026-12-02-headless-resume/proposal.md

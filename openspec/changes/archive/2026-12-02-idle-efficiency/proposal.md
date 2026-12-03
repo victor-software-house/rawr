@@ -47,4 +47,4 @@ The user gains stand-ins that hibernate when unfocused (dropping dirty memory ne
 [feed]: https://github.com/victor-software-house/rawr/blob/3eaad0c/src/app/feed.rs
 [control]: https://github.com/victor-software-house/rawr/blob/3eaad0c/src/rex/control.rs
 [cargo]: https://github.com/victor-software-house/rawr/blob/3eaad0c/Cargo.toml
-[protocol-change]: ../daemon-protocol/proposal.md
+[protocol-change]: ../2026-12-02-daemon-protocol/proposal.md
