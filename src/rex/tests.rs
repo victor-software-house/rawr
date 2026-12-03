@@ -301,28 +301,30 @@ fn processes_owns_process_matches_pane_foreground_and_rejects_external_ptys() {
         child: Some(proc(100, "zsh")),
         ancestors: Some(vec![proc(100, "zsh")]),
     };
-    assert!(in_pane.owns_process(420, 100));
-    assert!(!in_pane.owns_process(900, 899));
+    assert!(in_pane.owns_process(420));
+    assert!(!in_pane.owns_process(900));
 
+    // A background job spawned by the prompt shell must not match the shell's
+    // foreground pid.
     let shell_fg = Processes {
         foreground: Some(proc(100, "zsh")),
         child: Some(proc(100, "zsh")),
         ancestors: None,
     };
-    assert!(shell_fg.owns_process(420, 100));
-    assert!(!shell_fg.owns_process(900, 899));
+    assert!(!shell_fg.owns_process(420));
+    assert!(!shell_fg.owns_process(900));
 
     let wrapped = Processes {
         foreground: Some(proc(500, "child")),
         child: Some(proc(100, "zsh")),
         ancestors: Some(vec![proc(420, "rawr"), proc(100, "zsh")]),
     };
-    assert!(wrapped.owns_process(420, 100));
+    assert!(wrapped.owns_process(420));
 
     let empty = Processes {
         foreground: None,
         child: Some(proc(100, "zsh")),
         ancestors: None,
     };
-    assert!(!empty.owns_process(420, 100));
+    assert!(!empty.owns_process(420));
 }

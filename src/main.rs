@@ -23,7 +23,6 @@ mod status;
 
 use std::collections::HashSet;
 use std::io::{self, IsTerminal};
-use std::os::unix::process::parent_id;
 use std::path::Path;
 use std::{env, process};
 
@@ -457,6 +456,21 @@ fn startup() -> Result<Outcome> {
     open_app(None, &app::Mode::StandIn { block, title })
 }
 
+/// Opens this pane's stand-in for an explicit `rawr resume` with no session
+/// argument, without applying the silent shell-hook Rex ownership gate.
+fn resume_stand_in() -> Result<Outcome> {
+    if !io::stderr().is_terminal() {
+        eprintln!("rawr needs a terminal; rawr resume <session> resumes without one");
+        return Ok(Outcome::Nothing);
+    }
+    let agents = pane_agents(&session::live_sessions()?)?;
+    let (Some(newest), Ok(block)) = (agents.first(), env::var("REX_BLOCK")) else {
+        return Ok(Outcome::Closed);
+    };
+    let title = stand_in_title(newest);
+    open_app(None, &app::Mode::StandIn { block, title })
+}
+
 /// Environment markers checked before `rawr --startup` claims a terminal.
 #[derive(Clone, Copy)]
 struct StartupEnv<'a> {
@@ -492,10 +506,15 @@ fn pane_owns_current_process(rex_session: &str, block: &str) -> bool {
     let Ok(processes) = client.processes(rex_session, block) else {
         return false;
     };
-    processes.owns_process(process::id(), parent_id())
+    processes.owns_process(process::id())
 }
 
 /// Builds the guarded `rawr init <shell>` hook script through `ctl-core`.
+///
+/// Rex sets lowercase `TERM_PROGRAM=rex`, so the static shell guard compares
+/// literally against `rex` (working across bash 3.2, zsh, and fish without
+/// spawning a subshell); `in_rex_pane` additionally accepts any ASCII case
+/// when `rawr --startup` is invoked directly.
 fn init_script(command: &InitCommand) -> Result<Outcome> {
     let hook = Hook::command("rawr", ["--startup"])?
         .require_equals("TERM_PROGRAM", "rex")?
@@ -538,7 +557,7 @@ fn resume_session(args: ResumeArgs) -> Result<Outcome> {
         return resume_all();
     }
     let Some(session) = args.session else {
-        return startup();
+        return resume_stand_in();
     };
     if args.exec {
         match resume::exec(&session)? {}
