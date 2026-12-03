@@ -1,9 +1,9 @@
-use std::env;
 use std::io::{BufRead, BufReader};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::time::{Instant, UNIX_EPOCH};
+use std::{env, process};
 
 use rawr_core::facts::{EntryId, Facts, List, Reading, Way};
 use rawr_core::protocol::{
