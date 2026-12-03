@@ -401,8 +401,8 @@ fn keep_area(app: &App, area: Rect, rail: Rect, column: Focus) -> Rect {
 /// when `grip` lets it move.
 fn edge_line(frame: &mut Frame<'_>, app: &App, area: Rect, grip: Option<Grip>, hits: &mut Hits) {
     let lit = grip.is_some_and(|grip| {
-        matches!(app.dragging, Some(Drag::Edge(held)) if held.column == grip.column)
-            || app.hover == Some(Target::Edge(grip))
+        matches!(app.dragging, Some(Drag::Divider(held)) if held.column == grip.column)
+            || app.hover == Some(Target::Divider(grip))
     });
     let (glyph, style) = if lit {
         ("┃", Style::new().fg(theme::ACCENT))
@@ -415,7 +415,7 @@ fn edge_line(frame: &mut Frame<'_>, app: &App, area: Rect, grip: Option<Grip>, h
     frame.render_widget(Paragraph::new(lines), area);
     if let Some(grip) = grip {
         // Before the rows, so the edge's own column always takes the drag.
-        hits.targets.insert(0, (area, Target::Edge(grip)));
+        hits.targets.insert(0, (area, Target::Divider(grip)));
     }
 }
 

@@ -1,9 +1,16 @@
-use std::fs::Permissions;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
 use std::process;
+use std::time::Duration;
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use rawr_core::config::{Files, Opening};
+use rawr_core::status::Status;
 
 use super::*;
+use crate::history::History;
+use crate::layouts::Layouts;
 use crate::state::fixtures::pane;
 
 /// A file called `name` with permission `mode` in a folder of its own.

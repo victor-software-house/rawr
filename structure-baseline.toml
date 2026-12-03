@@ -4,6 +4,4 @@
 # `mise run check:structure -- --write-baseline`.
 
 [files]
-"crates/rawr-app/src/lib.rs" = 887
-"crates/rawr-app/src/state.rs" = 2493
 "crates/rawr-app/src/view.rs" = 3650
