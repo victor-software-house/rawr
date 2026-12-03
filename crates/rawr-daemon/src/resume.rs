@@ -4,7 +4,6 @@
 //! runs there, which replaces itself. A pane that runs another program, or
 //! is gone, gets a new tab that takes no focus.
 
-/// `rawr resume --all` orchestration.
 pub mod all;
 pub(crate) mod pane;
 
