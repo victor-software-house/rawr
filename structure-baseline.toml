@@ -7,7 +7,7 @@
 "src/app.rs" = 895
 "src/app/facts.rs" = 1759
 "src/app/state.rs" = 2610
-"src/app/view.rs" = 3637
+"src/app/view.rs" = 3650
 "src/daemon/server.rs" = 1575
 
 [directories]

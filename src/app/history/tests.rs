@@ -258,7 +258,7 @@ fn a_page_at_the_start_ends_the_list() {
         .settle(view(&history, (0, 10), (0, 100)), LEAD_MIN)
         .expect("a page is asked for");
     let (entries, more) = answer(&all, ask);
-    assert!(!more);
+    assert_eq!(more, PageTail::End);
     history.land(ask, entries, more);
     assert_eq!(held(&history), 350);
     assert_eq!(

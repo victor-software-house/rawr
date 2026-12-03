@@ -2010,6 +2010,42 @@ fn stand(
     Stand { top, lo, hi, tail }
 }
 
+/// Renders the visible rows of `shown` entries in `visible`.
+fn visible_entry_rows(
+    app: &App,
+    layouts: &mut Layouts,
+    items: &[Said],
+    shown: &[&Placed],
+    width: usize,
+    visible: Range<usize>,
+) -> (Vec<Line<'static>>, Rows) {
+    let mut lines = Vec::new();
+    let mut rows = Rows::new();
+    for entry in shown {
+        let item = &items[entry.index];
+        let folding = if entry.open {
+            Folding::Open
+        } else {
+            Folding::Folded
+        };
+        let laid = layouts.get(entry.id, folding, || lay_out(item, folding, width));
+        let hover = if app.hover == Some(Target::Entry(entry.id)) {
+            Hover::Hovered
+        } else {
+            Hover::Plain
+        };
+        let from = visible.start.saturating_sub(entry.start);
+        let to = (visible.end - entry.start).min(entry.height);
+        for row in from..to {
+            lines.push(entry_row(item, laid, row, folding, hover));
+            if laid.folds {
+                rows.push((entry.start + row, None, Target::Entry(entry.id)));
+            }
+        }
+    }
+    (lines, rows)
+}
+
 /// The entries of the prompts or the activity, newest first, as Claude
 /// Code draws them. A folded entry shows its first lines with how many it
 /// leaves out; a click opens it.
@@ -2060,34 +2096,11 @@ fn said(
             })
     };
     let bottom = (top + usize::from(height)).min(hi);
-    let mut lines = Vec::new();
-    let mut rows = Rows::new();
     let shown: Vec<&Placed> = placed
         .iter()
         .filter(|entry| entry.start < bottom && entry.start + entry.height > top)
         .collect();
-    for entry in &shown {
-        let item = &items[entry.index];
-        let folding = if entry.open {
-            Folding::Open
-        } else {
-            Folding::Folded
-        };
-        let laid = layouts.get(entry.id, folding, || lay_out(item, folding, width));
-        let hover = if app.hover == Some(Target::Entry(entry.id)) {
-            Hover::Hovered
-        } else {
-            Hover::Plain
-        };
-        let from = top.saturating_sub(entry.start);
-        let to = (bottom - entry.start).min(entry.height);
-        for row in from..to {
-            lines.push(entry_row(item, laid, row, folding, hover));
-            if laid.folds {
-                rows.push((entry.start + row, None, Target::Entry(entry.id)));
-            }
-        }
-    }
+    let (mut lines, rows) = visible_entry_rows(app, layouts, items, &shown, width, top..bottom);
     if tail && bottom == hi {
         lines.push(Line::styled(UNSEARCHED, theme::dim()));
     }

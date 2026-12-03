@@ -20,7 +20,7 @@ use serde::Serialize;
 
 use crate::daemon::link;
 use crate::index::{self, BlockId};
-use crate::rex::{Client, Endpoint, Input, Key, Processes, Session, session_is_gone};
+use crate::rex::{Client, Endpoint, Input, Key, Processes, Session, TabFocus, session_is_gone};
 use crate::session::Agent;
 use crate::{catalog, session};
 
@@ -752,7 +752,7 @@ fn open_tab(
             "--resume".to_owned(),
             session.to_string(),
         ],
-        crate::rex::TabFocus::Background,
+        TabFocus::Background,
     )?;
     if focus == Focus::Show {
         client.show_new_tab(near.unwrap_or(rex_session), rex_session, &tab.window_id)?;
