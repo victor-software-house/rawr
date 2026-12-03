@@ -75,5 +75,5 @@ Integrating a single-pane hand-off request (`--drain`) can layer on top once [dr
 - **Process-group teardown:** If a wrapper (such as `fnox exec`) sits between the shell and `claude`, sending `SIGTERM` to the foreground process group of the pane's TTY terminates the wrapper, `claude`, and its child language servers while leaving the parent shell alive.
 
 [pps]: https://github.com/victor-software-house/rawr/blob/3eaad0c/openspec/changes/rex-supervisor/design.md
-[stand-in]: ../stand-in/proposal.md
+[stand-in]: ../archive/2026-12-02-stand-in/proposal.md
 [drain]: ../drain-and-restart/proposal.md

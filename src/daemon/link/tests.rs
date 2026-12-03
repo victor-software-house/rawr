@@ -76,15 +76,6 @@ fn welcome() -> FromDaemon {
     }
 }
 
-/// A build of another release: its own path, size and time.
-fn other_build() -> Build {
-    Build {
-        path: PathBuf::from("/opt/other/bin/rawr"),
-        size: 1,
-        modified: None,
-    }
-}
-
 #[test]
 fn the_asker_names_no_pane_and_waits_past_the_panes_for_the_answer() {
     let (path, daemon) = fake_daemon(
@@ -101,14 +92,12 @@ fn the_asker_names_no_pane_and_waits_past_the_panes_for_the_answer() {
             ],
         ],
     );
-    let build = Build::current().expect("the test binary has a build");
-    let sent = exec_in_at(&path, &build, PANE, &agent(), &marker()).expect("an answer");
+    let sent = exec_in_at(&path, PANE, &agent(), &marker()).expect("an answer");
     let seen = daemon.join().expect("the fake daemon ends");
     fs::remove_dir_all(path.parent().expect("a folder")).expect("remove the folder");
     assert!(sent);
     let [
         ToDaemon::Hello {
-            build: _,
             protocol: _,
             view: _,
             here: None,
@@ -132,8 +121,7 @@ fn a_daemon_that_says_no_window_runs_there_answers_false() {
         "none",
         vec![vec![welcome()], vec![FromDaemon::Execed { sent: false }]],
     );
-    let build = Build::current().expect("the test binary has a build");
-    let sent = exec_in_at(&path, &build, PANE, &agent(), &marker()).expect("an answer");
+    let sent = exec_in_at(&path, PANE, &agent(), &marker()).expect("an answer");
     daemon.join().expect("the fake daemon ends");
     fs::remove_dir_all(path.parent().expect("a folder")).expect("remove the folder");
     assert!(!sent);
@@ -142,8 +130,7 @@ fn a_daemon_that_says_no_window_runs_there_answers_false() {
 #[test]
 fn no_daemon_means_no_window_and_none_is_started() {
     let path = env::temp_dir().join(format!("rawr-link-gone-{}.sock", process::id()));
-    let build = Build::current().expect("the test binary has a build");
-    let sent = exec_in_at(&path, &build, PANE, &agent(), &marker()).expect("an answer");
+    let sent = exec_in_at(&path, PANE, &agent(), &marker()).expect("an answer");
     assert!(!sent);
     assert!(!path.exists(), "nothing started a daemon");
 }
@@ -153,12 +140,10 @@ fn a_daemon_of_a_newer_protocol_has_no_window_of_this_one() {
     let (path, daemon) = fake_daemon(
         "newer-exec",
         vec![vec![FromDaemon::Refused {
-            build: other_build(),
             protocol: PROTOCOL + 1,
         }]],
     );
-    let build = Build::current().expect("the test binary has a build");
-    let sent = exec_in_at(&path, &build, PANE, &agent(), &marker()).expect("an answer");
+    let sent = exec_in_at(&path, PANE, &agent(), &marker()).expect("an answer");
     let seen = daemon.join().expect("the fake daemon ends");
     fs::remove_dir_all(path.parent().expect("a folder")).expect("remove the folder");
     assert!(!sent);
@@ -166,7 +151,6 @@ fn a_daemon_of_a_newer_protocol_has_no_window_of_this_one() {
         matches!(
             &seen[..],
             [ToDaemon::Hello {
-                build: _,
                 protocol: _,
                 view: _,
                 here: _,
@@ -182,14 +166,11 @@ fn a_client_of_a_newer_protocol_asks_an_older_daemon_to_stop() {
     let (path, daemon) = fake_daemon(
         "older",
         vec![vec![FromDaemon::Refused {
-            build: other_build(),
             protocol: PROTOCOL - 1,
         }]],
     );
-    let build = Build::current().expect("the test binary has a build");
     let stream = UnixStream::connect(&path).expect("the daemon listens");
-    let Hello::Refused(stream, theirs) =
-        hello(stream, &build, None, None, &Role::Full).expect("an answer")
+    let Hello::Refused(stream, theirs) = hello(stream, None, None, &Role::Full).expect("an answer")
     else {
         panic!("the daemon refuses a client of another protocol");
     };
@@ -202,7 +183,6 @@ fn a_client_of_a_newer_protocol_asks_an_older_daemon_to_stop() {
             &seen[..],
             [
                 ToDaemon::Hello {
-                    build: _,
                     protocol: PROTOCOL,
                     view: _,
                     here: _,
@@ -222,12 +202,10 @@ fn a_window_that_finds_a_newer_daemon_there_is_outdated_and_starts_none() {
     let (path, daemon) = fake_daemon(
         "race",
         vec![vec![FromDaemon::Refused {
-            build: other_build(),
             protocol: PROTOCOL + 1,
         }]],
     );
-    let build = Build::current().expect("the test binary has a build");
-    let joined = join(&path, &build, None, None, &Role::Full).expect("an answer");
+    let joined = join(&path, None, None, &Role::Full).expect("an answer");
     let seen = daemon.join().expect("the fake daemon ends");
     fs::remove_dir_all(path.parent().expect("a folder")).expect("remove the folder");
     assert!(matches!(joined, Some(Connection::Outdated)));
@@ -235,7 +213,6 @@ fn a_window_that_finds_a_newer_daemon_there_is_outdated_and_starts_none() {
         matches!(
             &seen[..],
             [ToDaemon::Hello {
-                build: _,
                 protocol: _,
                 view: _,
                 here: _,
@@ -251,17 +228,14 @@ fn a_client_of_an_older_protocol_leaves_a_newer_daemon_running_and_its_window_ge
     let (path, daemon) = fake_daemon(
         "newer",
         vec![vec![FromDaemon::Refused {
-            build: other_build(),
             protocol: PROTOCOL + 1,
         }]],
     );
-    let build = Build::current().expect("the test binary has a build");
     let (requests, outbox) = mpsc::channel::<Outbound>();
     let delivered = Mutex::new(Vec::new());
     // The first loss ends the link, so the test reads one round of it.
     keep(
         &path,
-        &build,
         None,
         &Role::Full,
         &requests,
@@ -291,7 +265,6 @@ fn a_client_of_an_older_protocol_leaves_a_newer_daemon_running_and_its_window_ge
         matches!(
             &seen[..],
             [ToDaemon::Hello {
-                build: _,
                 protocol: _,
                 view: _,
                 here: _,

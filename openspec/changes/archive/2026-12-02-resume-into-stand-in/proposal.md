@@ -36,5 +36,5 @@ None.
 2. `testdata/rex/rawr.golden.lua`, since the action's description is the help text.
 3. `AGENTS.md` rules 1 and 4, and the README.
 
-[headless-resume]: ../headless-resume/proposal.md
-[resume-all]: ../resume-all-and-sessions/proposal.md
+[headless-resume]: ../2026-12-02-headless-resume/proposal.md
+[resume-all]: ../2026-12-02-resume-all-and-sessions/proposal.md

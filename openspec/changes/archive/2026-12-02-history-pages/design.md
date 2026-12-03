@@ -64,4 +64,4 @@
    - The trim never drops the page that just landed.
    - Searching the whole transcript stays with `ctrl+f`, whose results already come from the daemon.
 
-[smooth-scroll]: ../smooth-scroll/proposal.md
+[smooth-scroll]: ../2026-12-02-smooth-scroll/proposal.md

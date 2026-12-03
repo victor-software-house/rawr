@@ -30,4 +30,4 @@ None.
 2. `Cargo.toml`: ctl-core 0.8 with `input-document` and `input-json`.
 3. `AGENTS.md` rules 3 and 4.
 
-[agent-launcher]: ../agent-launcher/proposal.md
+[agent-launcher]: ../../agent-launcher/proposal.md

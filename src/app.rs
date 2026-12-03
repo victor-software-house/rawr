@@ -540,10 +540,7 @@ pub(crate) fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
                                 focused: _,
                             }
                             | FromDaemon::Execed { sent: _ }
-                            | FromDaemon::Refused {
-                                build: _,
-                                protocol: _,
-                            } => {}
+                            | FromDaemon::Refused { protocol: _ } => {}
                         }
                         Action::None
                     }

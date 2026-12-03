@@ -21,11 +21,7 @@ struct Harness {
 
 impl Harness {
     fn new() -> Self {
-        Self::of(Build::current().expect("the test binary has a build"))
-    }
-
-    fn of(build: Build) -> Self {
-        let (hub, wake_rx) = start_hub(build).expect("start test hub");
+        let (hub, wake_rx) = start_hub().expect("start test hub");
         let (admit, admit_rx) = mpsc::channel();
         let socket = env::temp_dir().join(format!("rawr-serve-{}.sock", process::id()));
         let mux_hub = Arc::clone(&hub);
@@ -49,8 +45,7 @@ impl Harness {
     }
 
     fn connect(&self, here: Option<&str>, role: Role) -> (UnixStream, BufReader<UnixStream>) {
-        let build = Build::current().expect("the test binary has a build");
-        let (writer, mut lines) = self.open(&hello(build, PROTOCOL, here, role));
+        let (writer, mut lines) = self.open(&hello(PROTOCOL, here, role));
         next_message(&mut lines, |message| {
             matches!(
                 message,
@@ -75,9 +70,8 @@ fn agent() -> Agent {
     }
 }
 
-fn hello(build: Build, protocol: u32, here: Option<&str>, role: Role) -> ToDaemon {
+fn hello(protocol: u32, here: Option<&str>, role: Role) -> ToDaemon {
     ToDaemon::Hello {
-        build,
         protocol,
         view: None,
         here: here.map(|block| Here {
@@ -88,22 +82,12 @@ fn hello(build: Build, protocol: u32, here: Option<&str>, role: Role) -> ToDaemo
     }
 }
 
-/// A build of another release: its own path, size and time.
-fn other_build() -> Build {
-    Build {
-        path: PathBuf::from("/opt/other/bin/rawr"),
-        size: 1,
-        modified: None,
-    }
-}
-
 #[test]
-fn clients_of_two_builds_and_the_daemons_protocol_are_both_admitted() {
+fn multiple_clients_of_the_daemons_protocol_are_admitted() {
     let harness = Harness::new();
-    let current = Build::current().expect("the test binary has a build");
     let mut windows = Vec::new();
-    for build in [current, other_build()] {
-        let (client, mut lines) = harness.open(&hello(build, PROTOCOL, None, Role::Full));
+    for _ in 0..2 {
+        let (client, mut lines) = harness.open(&hello(PROTOCOL, None, Role::Full));
         let first = next_message(&mut lines, |_| true);
         assert!(
             matches!(
@@ -125,8 +109,8 @@ fn clients_of_two_builds_and_the_daemons_protocol_are_both_admitted() {
 }
 
 #[test]
-fn a_resume_reaches_the_window_in_a_pane_though_the_daemon_runs_another_build() {
-    let harness = Harness::of(other_build());
+fn a_resume_reaches_the_window_in_a_pane() {
+    let harness = Harness::new();
     let (_window, mut window_lines) = harness.connect(
         Some(PANE),
         Role::StandIn {
@@ -168,17 +152,10 @@ fn a_resume_reaches_the_window_in_a_pane_though_the_daemon_runs_another_build() 
 fn a_client_of_another_protocol_is_refused_with_the_daemons() {
     let harness = Harness::new();
     for protocol in [PROTOCOL + 1, 0] {
-        let build = Build::current().expect("the test binary has a build");
-        let (_client, mut lines) = harness.open(&hello(build, protocol, None, Role::Full));
+        let (_client, mut lines) = harness.open(&hello(protocol, None, Role::Full));
         let first = next_message(&mut lines, |_| true);
         assert!(
-            matches!(
-                first,
-                FromDaemon::Refused {
-                    build: _,
-                    protocol: PROTOCOL,
-                }
-            ),
+            matches!(first, FromDaemon::Refused { protocol: PROTOCOL }),
             "{first:?}"
         );
     }

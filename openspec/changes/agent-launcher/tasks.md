@@ -29,7 +29,7 @@
 
 ## 4. Rex module
 
-- [ ] 4.1 The guarded rules in `rawr.lua`, whose actions [headless-resume](../headless-resume/tasks.md) renders, and the daemon keeping it current.
+- [ ] 4.1 The guarded rules in `rawr.lua`, whose actions [headless-resume](../archive/2026-12-02-headless-resume/tasks.md) renders, and the daemon keeping it current.
   Done when the scenarios of "Rex resumes no supported agent itself" and "The daemon keeps rawr.lua current" pass.
 
 ## 5. Shell line

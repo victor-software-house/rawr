@@ -1,11 +1,6 @@
 {
   "type": "hello",
-  "build": {
-    "path": "/opt/rawr/1.2.3/bin/rawr",
-    "size": 4096,
-    "modified": { "secs_since_epoch": 1764460800, "nanos_since_epoch": 0 }
-  },
-  "protocol": 2,
+  "protocol": 1,
   "view": 7,
   "here": {
     "session": "session:0190a000-0000-7000-8000-00000000000a",

@@ -32,4 +32,4 @@ The `daemon-link` capability is still added by the open `app-daemon` change, and
    A window and a daemon of different versions already refuse each other at the handshake.
 3. It needs the entry IDs and the layout cache of the [smooth-scroll][smooth-scroll] change.
 
-[smooth-scroll]: ../smooth-scroll/proposal.md
+[smooth-scroll]: ../2026-12-02-smooth-scroll/proposal.md

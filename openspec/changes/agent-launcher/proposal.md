@@ -42,5 +42,5 @@ This change edits the open changes that define the stand-in and the shell line i
 4. Requires Rex server 0.1.0-preview.25 or later for the rule; an older server has no Claude rule to turn off.
 
 [protocol]: https://www.superlogical.com/rex/docs/build/program-resume
-[stand-in]: ../stand-in/proposal.md
-[install-and-shells]: ../install-and-shells/proposal.md
+[stand-in]: ../archive/2026-12-02-stand-in/proposal.md
+[install-and-shells]: ../archive/2026-12-02-install-and-shells/proposal.md

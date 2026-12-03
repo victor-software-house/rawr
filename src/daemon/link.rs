@@ -16,7 +16,7 @@ use std::{env, thread};
 
 use anyhow::{Context, Result, bail};
 
-use super::{Build, FromDaemon, Here, PROTOCOL, Role, ToDaemon, folder, socket};
+use super::{FromDaemon, Here, PROTOCOL, Role, ToDaemon, folder, socket};
 use crate::app::state::Carry;
 use crate::session::Agent;
 
@@ -74,27 +74,17 @@ pub(crate) fn start(
     role: Role,
     deliver: impl Fn(Incoming) -> bool + Send + 'static,
 ) -> Result<Link> {
-    let build = Build::current()?;
     let path = socket()?;
     let (requests, outbox) = mpsc::channel::<Outbound>();
     let stopper = requests.clone();
     thread::spawn(move || {
-        keep(
-            &path,
-            &build,
-            view,
-            &role,
-            &stopper,
-            &Mutex::new(outbox),
-            &deliver,
-        );
+        keep(&path, view, &role, &stopper, &Mutex::new(outbox), &deliver);
     });
     Ok(Link { requests })
 }
 
 fn keep(
     path: &Path,
-    build: &Build,
     mut view: Option<u64>,
     role: &Role,
     stopper: &Sender<Outbound>,
@@ -103,7 +93,7 @@ fn keep(
 ) {
     let mut wait = BACKOFF.0;
     loop {
-        let why = match connect(path, build, view, role) {
+        let why = match connect(path, view, role) {
             Ok(Connection::Welcomed(Welcomed {
                 stream,
                 view: id,
@@ -210,16 +200,10 @@ fn write(stream: &mut UnixStream, request: &ToDaemon) -> Result<()> {
 ///
 /// Fails when the daemon's answer does not come.
 pub(crate) fn exec_in(block: &str, agent: &Agent, marker: &Path) -> Result<bool> {
-    exec_in_at(&socket()?, &Build::current()?, block, agent, marker)
+    exec_in_at(&socket()?, block, agent, marker)
 }
 
-fn exec_in_at(
-    path: &Path,
-    build: &Build,
-    block: &str,
-    agent: &Agent,
-    marker: &Path,
-) -> Result<bool> {
+fn exec_in_at(path: &Path, block: &str, agent: &Agent, marker: &Path) -> Result<bool> {
     let Ok(stream) = UnixStream::connect(path) else {
         return Ok(false);
     };
@@ -230,7 +214,7 @@ fn exec_in_at(
         view: _,
         carry: _,
         focused: _,
-    }) = hello(stream, build, None, None, &Role::Full)?
+    }) = hello(stream, None, None, &Role::Full)?
     else {
         return Ok(false);
     };
@@ -263,9 +247,9 @@ enum Connection {
     Outdated,
 }
 
-fn connect(path: &Path, build: &Build, view: Option<u64>, role: &Role) -> Result<Connection> {
+fn connect(path: &Path, view: Option<u64>, role: &Role) -> Result<Connection> {
     let here = Here::current();
-    if let Some(connection) = join(path, build, view, here.as_ref(), role)? {
+    if let Some(connection) = join(path, view, here.as_ref(), role)? {
         return Ok(connection);
     }
     let dir = folder()?;
@@ -273,12 +257,12 @@ fn connect(path: &Path, build: &Build, view: Option<u64>, role: &Role) -> Result
     let lock = File::create(dir.join("start.lock")).context("open start.lock")?;
     lock.lock().context("wait for start.lock")?;
     // Another window may have started one while this one waited.
-    if let Some(connection) = join(path, build, view, here.as_ref(), role)? {
+    if let Some(connection) = join(path, view, here.as_ref(), role)? {
         return Ok(connection);
     }
     spawn()?;
     let stream = UnixStream::connect(path).context("connect to the rawr daemon")?;
-    match hello(stream, build, view, here, role)? {
+    match hello(stream, view, here, role)? {
         Hello::Welcome(welcomed) => Ok(Connection::Welcomed(welcomed)),
         Hello::Refused(..) => bail!("the rawr daemon it started refused this window"),
     }
@@ -289,7 +273,6 @@ fn connect(path: &Path, build: &Build, view: Option<u64>, role: &Role) -> Result
 /// it is when none answers: the caller then starts its own.
 fn join(
     path: &Path,
-    build: &Build,
     view: Option<u64>,
     here: Option<&Here>,
     role: &Role,
@@ -297,7 +280,7 @@ fn join(
     let Ok(stream) = UnixStream::connect(path) else {
         return Ok(None);
     };
-    match hello(stream, build, view, here.cloned(), role)? {
+    match hello(stream, view, here.cloned(), role)? {
         Hello::Welcome(welcomed) => Ok(Some(Connection::Welcomed(welcomed))),
         Hello::Refused(stream, theirs) => match answer_refusal(stream, path, theirs)? {
             Refusal::Stopped => Ok(None),
@@ -356,7 +339,6 @@ enum Hello {
 
 fn hello(
     mut stream: UnixStream,
-    build: &Build,
     view: Option<u64>,
     here: Option<Here>,
     role: &Role,
@@ -364,7 +346,6 @@ fn hello(
     write(
         &mut stream,
         &ToDaemon::Hello {
-            build: build.clone(),
             protocol: PROTOCOL,
             view,
             here,
@@ -399,7 +380,7 @@ fn hello(
             carry,
             focused,
         })),
-        FromDaemon::Refused { build: _, protocol } => Ok(Hello::Refused(stream, protocol)),
+        FromDaemon::Refused { protocol } => Ok(Hello::Refused(stream, protocol)),
         FromDaemon::Exec {
             agent: _,
             marker: _,

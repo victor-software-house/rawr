@@ -79,7 +79,7 @@ A command that exits non-zero with its result on stdout, as `resume --all` does 
 1. Rule 1: `rawr status --sessions` is how a tool outside rawr reads the pane index.
 2. Rule 4: `rawr resume --all`, asked for from the command line or a Rex action, is the user's choice.
 
-[headless-resume]: ../headless-resume/design.md
-[headless-resume-design]: ../headless-resume/design.md#2-one-declaration-for-the-commands-and-the-rex-actions
-[resume]: ../../../src/resume.rs
-[status]: ../../../src/status.rs
+[headless-resume]: ../2026-12-02-headless-resume/design.md
+[headless-resume-design]: ../2026-12-02-headless-resume/design.md#2-one-declaration-for-the-commands-and-the-rex-actions
+[resume]: ../../../../src/resume.rs
+[status]: ../../../../src/status.rs

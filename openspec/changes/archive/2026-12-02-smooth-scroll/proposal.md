@@ -29,4 +29,4 @@ The `app` capability is still added by the open `rawr-app` change, and its requi
 1. Modules: `src/app.rs` (the frame loop), a new `src/app/pacing.rs` (the clock, the wheel queue and the beat), `src/app/{state,view}.rs` (the scroll anchor and the layout cache), `src/app/facts.rs` (entry IDs).
 2. The [history-pages][history-pages] change builds on the entry IDs and the layout cache to load older entries.
 
-[history-pages]: ../history-pages/proposal.md
+[history-pages]: ../2026-12-02-history-pages/proposal.md

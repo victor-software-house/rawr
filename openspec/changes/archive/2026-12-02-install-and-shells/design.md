@@ -48,5 +48,5 @@ rawr follows the first camp.
 [zoxide]: https://github.com/ajeetdsouza/zoxide#installation
 [starship]: https://starship.rs/guide/
 [uv]: https://docs.astral.sh/uv/configuration/installer/
-[setup-and-tap]: ../setup-and-tap/design.md
-[agent-launcher]: ../agent-launcher/design.md
+[setup-and-tap]: ../../setup-and-tap/design.md
+[agent-launcher]: ../../agent-launcher/design.md
