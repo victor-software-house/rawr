@@ -22,8 +22,7 @@ use ratatui::crossterm::terminal::{
     LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
 use ratatui::crossterm::{execute, queue};
-
-use super::report::{TITLE_BYTES, one_line};
+use report::{TITLE_BYTES, one_line};
 
 /// How long input is read and dropped after mouse reporting stops, so reports
 /// already on their way are not typed into the shell.
