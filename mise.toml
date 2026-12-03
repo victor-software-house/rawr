@@ -73,6 +73,7 @@ OPENSPEC_BUDGETS = "proposal=600 design=2500 tasks=1500 note=60 spec=1200 resear
 description = "Every offline check this repository runs"
 depends = [
   "verify:static",
+  "check:versions",
   "verify:lint",
   "verify:test",
   "verify:doc",
