@@ -37,15 +37,19 @@ const fn status_role(status: Status) -> Role {
     }
 }
 
-pub(crate) fn status_cells(row: &StatusRow) -> [Text; 4] {
-    let title = if row.title == session::UNTITLED {
-        Text::new().muted(row.title.as_str())
+/// Formats a session title, muting the placeholder for an untitled session.
+pub(crate) fn title_text(title: &str) -> Text {
+    if title == session::UNTITLED {
+        Text::new().muted(title)
     } else {
-        Text::plain(row.title.as_str())
-    };
+        Text::plain(title)
+    }
+}
+
+pub(crate) fn status_cells(row: &StatusRow) -> [Text; 4] {
     [
         Text::plain(row.pane.as_str()),
-        title,
+        title_text(&row.title),
         path_text(&row.folder),
         Text::new().span(status_role(row.status), row.status.word()),
     ]

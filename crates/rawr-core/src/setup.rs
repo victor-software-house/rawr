@@ -12,6 +12,8 @@ use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
+use crate::config;
+
 /// The command the hook runs. Any hook command that contains it counts as
 /// the hook, so a guarded form such as `command -v rawr && rawr record` is
 /// not added twice.
@@ -91,13 +93,7 @@ pub fn rex_init() -> Result<PathBuf> {
     if let Some(path) = env::var_os("REX_CONFIG").filter(|path| !path.is_empty()) {
         return Ok(PathBuf::from(path));
     }
-    let base = match env::var_os("XDG_CONFIG_HOME") {
-        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
-        _ => env::home_dir()
-            .context("no home directory")?
-            .join(".config"),
-    };
-    Ok(base.join("rex/init.lua"))
+    Ok(config::config_home()?.join("rex/init.lua"))
 }
 
 /// The module `setup rex` writes, beside `init`, where Lua's `require`

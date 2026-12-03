@@ -137,19 +137,7 @@ impl Held {
             entries.first().map(|said| said.id),
             entries.last().map(|said| said.id),
         );
-        let mut added = Vec::new();
-        for said in entries {
-            match mine.binary_search_by_key(&said.id, |held| held.id) {
-                // The facts' entry is the live one, unless it lacks a result.
-                Ok(at) => {
-                    if mine[at].result.is_none() && said.result.is_some() {
-                        stale.push(said.id);
-                        mine[at] = said;
-                    }
-                }
-                Err(_) => added.push(said),
-            }
-        }
+        let added = collect_fresh(mine, entries, &mut stale);
         let fresh = added.len();
         match ask.way {
             Way::Older => {
@@ -214,18 +202,7 @@ impl Held {
         let end = mine.partition_point(|said| said.id <= last);
         let older_held = below.checked_sub(1).map(|at| mine[at].id);
         let newer_held = mine.get(end).map(|said| said.id);
-        let mut fresh = Vec::new();
-        for said in entries {
-            match mine.binary_search_by_key(&said.id, |held| held.id) {
-                Ok(at) => {
-                    if mine[at].result.is_none() && said.result.is_some() {
-                        stale.push(said.id);
-                        mine[at] = said;
-                    }
-                }
-                Err(_) => fresh.push(said),
-            }
-        }
+        let fresh = collect_fresh(mine, entries, &mut stale);
         let fresh_in = |from: Option<EntryId>, to: Option<EntryId>| {
             fresh
                 .iter()
@@ -380,6 +357,25 @@ impl Held {
         }
         *mine = kept;
     }
+}
+
+/// Attaches newly arrived tool results onto held entries and returns the
+/// entries that were not already held.
+fn collect_fresh(mine: &mut [Said], entries: Vec<Said>, stale: &mut Vec<EntryId>) -> Vec<Said> {
+    let mut fresh = Vec::new();
+    for said in entries {
+        match mine.binary_search_by_key(&said.id, |held| held.id) {
+            // The facts' entry is the live one, unless it lacks a result.
+            Ok(at) => {
+                if mine[at].result.is_none() && said.result.is_some() {
+                    stale.push(said.id);
+                    mine[at] = said;
+                }
+            }
+            Err(_) => fresh.push(said),
+        }
+    }
+    fresh
 }
 
 /// `entries` shared between a side with `before` bytes and one with `after`:

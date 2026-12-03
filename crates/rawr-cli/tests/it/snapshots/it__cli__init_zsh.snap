@@ -1,0 +1,14 @@
+---
+source: crates/rawr-cli/tests/it/cli.rs
+expression: stdout
+---
+# Load in ~/.zshrc: eval "$(rawr init zsh)"
+__rawr_first_prompt() {
+    precmd_functions=(${precmd_functions:#__rawr_first_prompt})
+    if [[ ${TERM_PROGRAM-} == rex ]] && [[ -n ${REX_BLOCK-} ]] && [[ -n ${REX_SESSION-} ]] && [[ -z ${TERMINAL_EMULATOR-} ]] && [[ -z ${VSCODE_PID-} ]] && [[ -z ${CURSOR_AGENT-} ]] && whence -p rawr >/dev/null; then
+        command rawr --startup
+    fi
+}
+if (( ! ${precmd_functions[(I)__rawr_first_prompt]:-0} )); then
+    precmd_functions+=(__rawr_first_prompt)
+fi

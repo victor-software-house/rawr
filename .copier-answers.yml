@@ -20,6 +20,7 @@ deny_bans:
     - rawr-core
     - rawr-daemon
     - crossterm
+    - tempfile
     - terminal_size
 -   crate: ratatui
     reason: terminal UI stays isolated in rawr-app

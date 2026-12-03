@@ -5,7 +5,7 @@ use std::mem;
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use rawr_core::facts::List;
 use rawr_core::session::Agent;
@@ -18,7 +18,7 @@ use super::{Completeness, Hits, put};
 use crate::history::{History, Reach};
 use crate::layouts::Layouts;
 use crate::state::{Anchor, App, Focus, Seek, Tab, Target};
-use crate::theme;
+use crate::theme::{self, ChipTone};
 
 /// How many entries a list has: in the whole transcript, or in the part read
 /// so far with a `+` while the rest is still being read.
@@ -67,15 +67,13 @@ pub(super) fn tabs(
         let cell = Rect { x, width, ..area };
         let current = tab == app.tab;
         let hovered = app.hover == Some(Target::Tab(tab));
-        let style = if current {
-            theme::raised()
-                .fg(theme::ACCENT)
-                .add_modifier(Modifier::BOLD)
+        let style = theme::chip(if current {
+            ChipTone::Active
         } else if hovered {
-            theme::hover()
+            ChipTone::Hovered
         } else {
-            theme::dim()
-        };
+            ChipTone::Plain
+        });
         put(frame, cell, Line::styled(text, style));
         hits.add(cell, Target::Tab(tab));
         x += width + 1;

@@ -11,8 +11,8 @@ use super::format::truncate;
 use super::panes::{session_glyph, summary};
 use super::{Hits, SLACK, SLIDE, SessionPresence, Shown, below, put, row_at, rule, shift, view};
 use crate::layouts::Layouts;
-use crate::state::{App, Drag, FULL, Focus, Grip, RAIL, Tab, Target};
-use crate::theme::{self, RowTone};
+use crate::state::{App, Drag, FULL, Focus, Grip, RAIL, Tab, Target, interpolate_u16};
+use crate::theme::{self, ChipTone, RowTone};
 
 /// Each column's width when `focus` has settled, of `total` columns.
 pub(super) fn rails(
@@ -33,15 +33,7 @@ pub(super) fn rails(
         .filter(|(column, _)| *column == Focus::Panes && a < FULL);
     if let Some((column, out)) = drawn {
         let full = app.drawer_full(column).max(a);
-        #[expect(
-            clippy::as_conversions,
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "the value is rounded and floored at zero, and lies between two u16 values"
-        )]
-        let wide = (f32::from(a) + (f32::from(full) - f32::from(a)) * out)
-            .round()
-            .max(0.0) as u16;
+        let wide = interpolate_u16(a, full, out);
         let total = a + b;
         a = wide.min(total.saturating_sub(RAIL));
         b = total - a;
@@ -412,15 +404,13 @@ fn crumbs(frame: &mut Frame<'_>, app: &App, area: Rect, hits: &mut Hits) {
             break;
         }
         let cell = Rect { x, width, ..area };
-        let style = if current {
-            theme::raised()
-                .fg(theme::ACCENT)
-                .add_modifier(Modifier::BOLD)
+        let style = theme::chip(if current {
+            ChipTone::Active
         } else if hovered {
-            theme::hover()
+            ChipTone::Hovered
         } else {
-            theme::dim()
-        };
+            ChipTone::Plain
+        });
         put(frame, cell, Line::styled(text, style));
         hits.add(cell, Target::Column(column));
         x += width;

@@ -1,0 +1,23 @@
+---
+source: crates/rawr-cli/tests/it/cli.rs
+expression: normalize_testdata(&stdout)
+---
+{
+  "outcome": "search",
+  "matches": [
+    {
+      "session": "5e2a7c10-93b4-4d68-a1f5-7c0e4b9d3a21",
+      "title": "Fix the checkout total",
+      "folder": "/work/shop",
+      "line": "Fix the checkout total",
+      "prompts": 3
+    },
+    {
+      "session": "c47a9e05-6b2d-4f18-8e3a-1d5c7b0f9a63",
+      "title": "Rename the cart module",
+      "folder": "/work/shop",
+      "line": "…named the module and added an idempotency key to the checkout call.\"}],\"usage\":{\"output_tokens\":60}}}",
+      "prompts": 1
+    }
+  ]
+}

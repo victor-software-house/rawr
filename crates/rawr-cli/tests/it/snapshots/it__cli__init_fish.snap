@@ -1,0 +1,11 @@
+---
+source: crates/rawr-cli/tests/it/cli.rs
+expression: stdout
+---
+# Load in ~/.config/fish/config.fish: rawr init fish | source
+function __rawr_first_prompt --on-event fish_prompt
+    functions --erase __rawr_first_prompt
+    if test "$TERM_PROGRAM" = rex; and test -n "$REX_BLOCK"; and test -n "$REX_SESSION"; and test -z "$TERMINAL_EMULATOR"; and test -z "$VSCODE_PID"; and test -z "$CURSOR_AGENT"; and command -q rawr
+        command rawr --startup
+    end
+end

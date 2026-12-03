@@ -1,0 +1,24 @@
+---
+source: crates/rawr-cli/tests/it/cli.rs
+expression: stdout
+---
+{
+  "outcome": "sessions",
+  "sessions": [
+    {
+      "session": "0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10",
+      "block": "block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f01",
+      "transcript": "/work/claude/projects/-work-shop/0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10.jsonl"
+    },
+    {
+      "session": "1a4d7b20-5c9e-4f31-8b62-3e7a9d0c5f11",
+      "block": "block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f01",
+      "transcript": "/work/claude/projects/-work-shop/1a4d7b20-5c9e-4f31-8b62-3e7a9d0c5f11.jsonl"
+    },
+    {
+      "session": "2b5e8c31-6daf-4042-9c73-4f8bae1d6022",
+      "block": "block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f02",
+      "transcript": "/work/claude/projects/-work-notes/2b5e8c31-6daf-4042-9c73-4f8bae1d6022.jsonl"
+    }
+  ]
+}

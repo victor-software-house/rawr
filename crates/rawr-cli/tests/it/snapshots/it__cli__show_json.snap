@@ -1,0 +1,55 @@
+---
+source: crates/rawr-cli/tests/it/cli.rs
+expression: normalize_testdata(&stdout)
+---
+{
+  "outcome": "show",
+  "session": "5e2a7c10-93b4-4d68-a1f5-7c0e4b9d3a21",
+  "title": "Fix the checkout total",
+  "folder": "/work/shop",
+  "model": "claude-sonnet-5-5",
+  "branch": "fix/checkout-total",
+  "prs": [
+    {
+      "repo": "acme/shop",
+      "number": 42,
+      "url": "https://github.com/acme/shop/pull/42"
+    }
+  ],
+  "started": "2026-11-13T09:00:00.000Z",
+  "last_activity": "2026-11-13T09:30:00.000Z",
+  "prompts": 2,
+  "replies": 3,
+  "output_tokens": 400,
+  "sub_agents": 1,
+  "tasks": [
+    {
+      "id": "1",
+      "subject": "Reproduce the rounding error",
+      "status": "completed"
+    },
+    {
+      "id": "2",
+      "subject": "Add a regression test",
+      "status": "pending"
+    }
+  ],
+  "last_prompt": "the coupon field rejects valid codes",
+  "files_changed": [
+    {
+      "path": "/work/shop/src/cart.rs",
+      "count": 1
+    }
+  ],
+  "files_read": [
+    {
+      "path": "/work/shop/src/cart.rs",
+      "count": 2
+    },
+    {
+      "path": "/work/shop/README.md",
+      "count": 1
+    }
+  ],
+  "transcript": "<TESTDATA>/claude/projects/-work-shop/5e2a7c10-93b4-4d68-a1f5-7c0e4b9d3a21.jsonl"
+}

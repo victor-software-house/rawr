@@ -20,8 +20,8 @@ The README describes the behaviour; this file holds the rules for changing it.
    `rawr --startup` prints nothing and exits 0 when the pane has nothing to resume, because it runs in every new shell.
    `rawr resume <session>`, `rawr resume --all` and `rawr status --sessions` run with no terminal and write their result to stdout.
    So do `rawr go <session>`, `rawr search <words>...` and `rawr show <session>`, the command-line versions of the app's go-to, search box and session panel.
-   An app operation that reaches outside the window runs the same function from its key and from its command: `go::show_pane`, the `catalog` functions and `app::facts`.
-   `app::commands::command` names the command for each app `Action`, so a new action does not compile until it is mapped.
+   An app operation that reaches outside the window runs the same function from its key and from its command: `rawr_rex::go::show_pane`, `rawr_core::catalog`, and `rawr_core::facts`.
+   `rawr_app::commands::command` names the command for each app `Action`, so a new action does not compile until it is mapped.
 4. The binary talks to the Rex server over its control protocol instead of starting `rex`.
    It starts three programs and nothing else: its own `rawr daemon`, `claude` on a resume, and `/usr/bin/open` (`xdg-open` off macOS) for a file the user clicks.
    Nothing resumes and nothing opens without the user's choice.
@@ -34,10 +34,20 @@ The README describes the behaviour; this file holds the rules for changing it.
    The daemon never reads `REX_SESSION` or `REX_BLOCK`, and `link::spawn` removes both from its environment.
 5. The repository is public.
    Examples, fixtures and docs use invented session titles, folders and IDs, never ones taken from a real machine.
-6. The daemon admits a client by `PROTOCOL` in `src/daemon.rs`, never by its binary: a client with the daemon's protocol is admitted whatever build it runs, so a release that changes no message leaves every running window in place.
+6. The daemon admits a client by `PROTOCOL` in `crates/rawr-core/src/protocol.rs`, never by its binary: a client with the daemon's protocol is admitted whatever build it runs, so a release that changes no message leaves every running window in place.
    Bump `PROTOCOL` in the same change whenever a `ToDaemon` or `FromDaemon` message changes shape or meaning, or the daemon stops doing something a client relies on.
    A client with a newer protocol replaces the daemon; one with an older protocol never stops it, and its window shows a notice to restart.
-   The shape test in `src/daemon.rs` compares `hello` and `refused` with `testdata/daemon/`, so a shape change without a bump shows in review as a fixture change beside an unchanged constant.
+   The shape test in `crates/rawr-core/src/protocol/tests.rs` compares `hello` and `refused` with `crates/rawr-core/testdata/daemon/`, so a shape change without a bump shows in review as a fixture change beside an unchanged constant.
+
+## Workspace
+
+The repository is a five-crate virtual Cargo workspace under `crates/`:
+
+- `crates/rawr-core`: pane index, session discovery, transcript facts, search catalog, configuration, setup helpers, shell write analysis, memory reclamation, status vocabulary, and daemon protocol types.
+- `crates/rawr-rex`: Rex WebSocket control client, events, pane navigation (`go`), and Rex-backed status and index helpers (isolates `tungstenite`).
+- `crates/rawr-daemon`: Unix-socket daemon, single-thread `poll` multiplexer, bounded LRU transcript cache, Rex live feed, and headless session resume.
+- `crates/rawr-app`: Ratatui terminal interface, markdown rendering, and `nishiki` syntax highlighting (isolates `ratatui`, `pulldown-cmark`, `nishiki`, and `textwrap`).
+- `crates/rawr-cli`: thin `rawr` binary, `clap` parser, `ctl-core` table presentation, `rawr.lua` module generator, and consolidated integration test suite `tests/it/` (isolates `clap`).
 
 ## Development
 

@@ -9,7 +9,7 @@ use rawr_core::status::Status;
 use super::App;
 use super::model::{
     AWAY, Drawer, FOLD, FULL, Fold, GRACE, HeaderFold, Move, Peek, PeekDirection, PointerPlace,
-    RAIL, Under, eased, span, widths,
+    RAIL, Under, eased, interpolate_u16, span, widths,
 };
 
 impl App {
@@ -47,19 +47,7 @@ impl App {
             return to;
         };
         let progress = self.progress();
-        let mix = |a: u16, b: u16| -> u16 {
-            let at = f32::from(a) + (f32::from(b) - f32::from(a)) * progress;
-            // The result lies between two u16 values, so it fits.
-            #[expect(
-                clippy::as_conversions,
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "the value is rounded and floored at zero, and lies between two u16 values"
-            )]
-            let at = at.round().max(0.0) as u16;
-            at
-        };
-        let first = mix(moved.from[0], to[0]).min(total);
+        let first = interpolate_u16(moved.from[0], to[0], progress).min(total);
         [first, total - first]
     }
 
@@ -71,15 +59,7 @@ impl App {
         // taking the room from the widest of the others.
         if let Some((column, out)) = self.drawn() {
             let full = self.drawer_full(column);
-            #[expect(
-                clippy::as_conversions,
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "the value is rounded and floored at zero, and lies between two u16 values"
-            )]
-            let wide = (f32::from(RAIL) + (f32::from(full) - f32::from(RAIL)) * out)
-                .round()
-                .max(0.0) as u16;
+            let wide = interpolate_u16(RAIL, full, out);
             let total = self.total();
             from = if column.column() == 0 {
                 [wide.min(total), total.saturating_sub(wide)]

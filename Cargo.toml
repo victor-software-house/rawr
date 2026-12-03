@@ -29,6 +29,9 @@ clap = { version = "4.6.7", features = ["derive"] }
 ctl-core = { version = "=0.8.0-rc.5", default-features = false }
 garde = { version = "0.23.0", default-features = false, features = ["derive"] }
 indoc = "2.0.8"
+# Snapshot tests for rendered CLI output. Pinned exactly so snapshot format
+# bumps stay reviewed; no colors keeps CI logs and review diffs plain.
+insta = { version = "=1.49.0", default-features = false }
 memchr = "2.8.3"
 nishiki = { version = "=0.2.0-rc.1", default-features = false, features = [
   "all",

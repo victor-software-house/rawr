@@ -46,7 +46,7 @@ use crate::history::{Gaps, Shape};
 use crate::history::{History, Reach};
 use crate::layouts::Layouts;
 use crate::scrollbar::Track;
-use crate::state::{Anchor, App, Arrangement, Focus, Seek, Target, Under};
+use crate::state::{Anchor, App, Arrangement, Focus, Seek, Target, Under, interpolate_u16};
 #[cfg(test)]
 use crate::state::{Button, Tab};
 
@@ -352,16 +352,7 @@ fn paste(buf: &mut Buffer, from: &Buffer, area: Rect) {
 
 /// The whole number of rows that lies `t` of the way from `from` to `to`.
 fn mix(from: u16, to: u16, t: f32) -> u16 {
-    #[expect(
-        clippy::as_conversions,
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "the value is rounded and floored at zero, and lies between two u16 values"
-    )]
-    let rows = (f32::from(from) + (f32::from(to) - f32::from(from)) * t)
-        .round()
-        .max(0.0) as u16;
-    rows
+    interpolate_u16(from, to, t)
 }
 
 /// Moves the cells of `area` `by` columns, right when positive, and blanks
