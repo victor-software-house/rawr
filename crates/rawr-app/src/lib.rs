@@ -348,7 +348,7 @@ pub fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
                     Action::None
                 }
                 Msg::Daemon(incoming) => {
-                    match handle_daemon(*incoming, &mut app, &mut session, &daemon, is_stand_in) {
+                    match handle_daemon(*incoming, &mut app, &mut session, &daemon) {
                         DaemonOutcome::Exec(agent) => return Ok(Some(agent)),
                         DaemonOutcome::Continue {
                             action,

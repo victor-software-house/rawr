@@ -271,7 +271,12 @@ impl History {
             let mine = self.facts.entries_mut(list);
             mine.drain(..mine.len().saturating_sub(KEEP));
             let epoch = self.lists[list.index()].epoch + 1;
-            self.lists[list.index()] = Held::reset(self.facts.older(list), epoch);
+            let tail = if self.facts.older(list) {
+                PageTail::More
+            } else {
+                PageTail::End
+            };
+            self.lists[list.index()] = Held::reset(tail, epoch);
         }
     }
 

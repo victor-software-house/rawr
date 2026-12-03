@@ -74,7 +74,6 @@ pub(crate) fn handle_daemon(
     app: &mut App,
     session: &mut SessionState,
     daemon: &DaemonLink,
-    is_stand_in: bool,
 ) -> DaemonOutcome {
     let mut calm = true;
     let mut suppress_draw = false;
@@ -95,7 +94,7 @@ pub(crate) fn handle_daemon(
                 daemon.send(ToDaemon::Visibility {
                     visibility: Visibility::Idle,
                 });
-            } else if is_stand_in && focused == Some(false) {
+            } else if app.is_stand_in() && focused == Some(false) {
                 session.hibernate_after_first_frame = true;
             }
             // Note: Rex's `session.view` reports `focused_block_id`

@@ -1,5 +1,6 @@
 //! State value types, geometry constants, and pure helper functions.
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use rawr_core::facts::{EntryId, List};
@@ -173,7 +174,7 @@ pub(super) struct Reaching {
     /// Where the pointer keeps the thumb, in rows of its track, at that place.
     pub(super) top: u32,
     /// The transcript the place is in: the one the frame found it in.
-    pub(super) path: std::path::PathBuf,
+    pub(super) path: PathBuf,
     /// The request out for the entries around a place: its number, the epoch
     /// of the held entries when it was sent, and the byte it asked for.
     pub(super) ask: Option<(u64, u64, u64)>,
@@ -185,7 +186,7 @@ pub(super) struct Reaching {
 pub(crate) struct Jump {
     pub(crate) list: List,
     pub(crate) at: u64,
-    pub(crate) path: std::path::PathBuf,
+    pub(crate) path: PathBuf,
     /// Names the request, so only the answer to the newest one lands.
     pub(crate) ask: u64,
 }

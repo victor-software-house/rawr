@@ -42,9 +42,9 @@ impl Default for Held {
 }
 
 impl Held {
-    pub(super) fn reset(older: bool, epoch: u64) -> Self {
+    pub(super) fn reset(tail: PageTail, epoch: u64) -> Self {
         Self {
-            older,
+            older: tail == PageTail::More,
             epoch,
             ..Self::default()
         }
