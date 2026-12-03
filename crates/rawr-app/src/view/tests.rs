@@ -1,6 +1,6 @@
 use std::io::{self, Write as _};
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ratatui::crossterm::event::{
     KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -12,6 +12,7 @@ use super::*;
 use crate::history::{Ask, PageTail};
 use crate::state::Action;
 use crate::state::fixtures::{agent, pane};
+use crate::theme;
 
 const OWN: &str = "block-own";
 
