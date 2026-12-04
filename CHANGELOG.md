@@ -1,5 +1,9 @@
 # Changelog
 
+## rawr 0.0.14
+
+- Upgrade `nishiki` to `0.2.0-rc.4`, cache native `Highlighter<Language>` instances across code blocks, fix single-entry transcript tab visibility in `view::entries::stand`, and add full ANSI `insta` snapshot coverage across `rawr-app` ([`ea0f2ae`](https://github.com/victor-software-house/rawr/commit/ea0f2ae64f62297c97b099a8222e527dfd8490b4)).
+
 ## rawr 0.0.13
 
 - Add complete crate-root rustdoc landing pages with compiled doctests, module tables, and Cargo feature docs for `rawr-core`, `rawr-rex`, `rawr-daemon`, and `rawr-app`, plus full README pages for all five published crates ([`dbe1c1d`](https://github.com/victor-software-house/rawr/commit/dbe1c1d2909b6f121b2c9fd14d7f8de78df4be72)).
