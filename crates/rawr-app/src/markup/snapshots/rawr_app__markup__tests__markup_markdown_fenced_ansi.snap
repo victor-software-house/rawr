@@ -1,0 +1,16 @@
+---
+source: crates/rawr-app/src/markup/tests.rs
+expression: lines_to_ansi(&lines)
+---
+<ESC>[1;3;4mHighlighting Upgrade<ESC>[0m
+
+Switched <ESC>[34mrawr-app<ESC>[0m to <ESC>[1mnishiki<ESC>[0m with <ESC>[3mcached<ESC>[0m native lexers and <ESC>[9msyntect<ESC>[0m removed.
+
+<ESC>[2m▎ <ESC>[0m<ESC>[2;3mExact TextMate scopes with zero C Oniguruma dependency.<ESC>[0m
+
+  <ESC>[38;2;249;38;114mpub<ESC>[0m <ESC>[3;38;2;102;217;239mconst<ESC>[0m <ESC>[38;2;174;129;255mFAST<ESC>[0m<ESC>[38;2;249;38;114m:<ESC>[0m <ESC>[4;38;2;166;226;46mbool<ESC>[0m <ESC>[38;2;249;38;114m=<ESC>[0m <ESC>[38;2;174;129;255mtrue<ESC>[0m;
+  <ESC>[38;2;249;38;114mfn<ESC>[0m <ESC>[38;2;166;226;46mscore<ESC>[0m(n<ESC>[38;2;249;38;114m:<ESC>[0m <ESC>[4;38;2;166;226;46musize<ESC>[0m) <ESC>[38;2;249;38;114m-><ESC>[0m <ESC>[4;38;2;166;226;46musize<ESC>[0m { n <ESC>[38;2;249;38;114m*<ESC>[0m <ESC>[38;2;174;129;255m2<ESC>[0m }
+
+  <ESC>[38;2;249;38;114mSELECT<ESC>[0m pane_id, <ESC>[38;2;249;38;114mstatus<ESC>[0m <ESC>[38;2;249;38;114mFROM<ESC>[0m panes <ESC>[38;2;249;38;114mWHERE<ESC>[0m active <ESC>[38;2;249;38;114m=<ESC>[0m TRUE;
+
+  (<ESC>[38;2;249;38;114mdefn<ESC>[0m greet [who] (<ESC>[38;2;166;226;46mstr<ESC>[0m :hello/world who))

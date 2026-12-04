@@ -392,4 +392,6 @@ fn centred(area: Rect, width: u16, height: u16) -> Rect {
 }
 
 #[cfg(test)]
+mod ansi_tests;
+#[cfg(test)]
 mod tests;

@@ -1,0 +1,41 @@
+---
+source: crates/rawr-app/src/markup/tests.rs
+expression: combined
+---
+=== rust ===
+<ESC>[38;2;136;132;111m/// Sum positive items.<ESC>[0m
+<ESC>[38;2;249;38;114mpub<ESC>[0m <ESC>[38;2;249;38;114mfn<ESC>[0m <ESC>[38;2;166;226;46msum_pos<ESC>[0m<'<ESC>[4;38;2;166;226;46ma<ESC>[0m>(items<ESC>[38;2;249;38;114m:<ESC>[0m <ESC>[38;2;249;38;114m&<ESC>[0m'<ESC>[4;38;2;166;226;46ma<ESC>[0m [<ESC>[4;38;2;166;226;46mi64<ESC>[0m]) <ESC>[38;2;249;38;114m-><ESC>[0m <ESC>[4;38;2;166;226;46mi64<ESC>[0m {
+    <ESC>[3;38;2;102;217;239mlet<ESC>[0m tag <ESC>[38;2;249;38;114m=<ESC>[0m <ESC>[38;2;230;219;116mr#"ok"#<ESC>[0m;
+    <ESC>[3;38;2;102;217;239mlet<ESC>[0m _ <ESC>[38;2;249;38;114m=<ESC>[0m <ESC>[38;2;166;226;46mformat!<ESC>[0m(<ESC>[38;2;230;219;116m"{tag}: {}"<ESC>[0m, items<ESC>[38;2;249;38;114m.<ESC>[0m<ESC>[38;2;166;226;46mlen<ESC>[0m());
+    items<ESC>[38;2;249;38;114m.<ESC>[0m<ESC>[38;2;166;226;46miter<ESC>[0m()<ESC>[38;2;249;38;114m.<ESC>[0m<ESC>[38;2;166;226;46mcopied<ESC>[0m()<ESC>[38;2;249;38;114m.<ESC>[0m<ESC>[38;2;166;226;46mfilter<ESC>[0m(<ESC>[38;2;249;38;114m|&<ESC>[0mn<ESC>[38;2;249;38;114m|<ESC>[0m n <ESC>[38;2;249;38;114m><ESC>[0m <ESC>[38;2;174;129;255m0<ESC>[0m)<ESC>[38;2;249;38;114m.<ESC>[0m<ESC>[38;2;166;226;46msum<ESC>[0m()
+}
+=== tsx ===
+<ESC>[38;2;249;38;114mexport<ESC>[0m <ESC>[3;38;2;102;217;239mfunction<ESC>[0m <ESC>[38;2;166;226;46mBadge<ESC>[0m({ <ESC>[3;38;2;253;151;31mcount<ESC>[0m }<ESC>[38;2;249;38;114m:<ESC>[0m { count<ESC>[38;2;249;38;114m:<ESC>[0m <ESC>[3;38;2;102;217;239mnumber<ESC>[0m }) {
+  <ESC>[38;2;249;38;114mreturn<ESC>[0m <<ESC>[38;2;249;38;114mspan<ESC>[0m <ESC>[38;2;166;226;46mdata-count<ESC>[0m<ESC>[38;2;249;38;114m={<ESC>[0mcount<ESC>[38;2;249;38;114m}<ESC>[0m><ESC>[38;2;249;38;114m{<ESC>[0m<ESC>[38;2;230;219;116m`total: <ESC>[0m<ESC>[38;2;249;38;114m${<ESC>[0mcount<ESC>[38;2;249;38;114m}<ESC>[0m<ESC>[38;2;230;219;116m`<ESC>[0m<ESC>[38;2;249;38;114m}<ESC>[0m</<ESC>[38;2;249;38;114mspan<ESC>[0m>;
+}
+=== sql ===
+<ESC>[38;2;136;132;111m-- Active accounts<ESC>[0m
+<ESC>[38;2;249;38;114mSELECT<ESC>[0m id, <ESC>[38;2;102;217;239mlower<ESC>[0m(email) <ESC>[38;2;249;38;114mAS<ESC>[0m mail
+<ESC>[38;2;249;38;114mFROM<ESC>[0m accounts
+<ESC>[38;2;249;38;114mWHERE<ESC>[0m active <ESC>[38;2;249;38;114m=<ESC>[0m TRUE
+<ESC>[38;2;249;38;114mORDER BY<ESC>[0m id <ESC>[38;2;249;38;114mDESC<ESC>[0m <ESC>[38;2;249;38;114mLIMIT<ESC>[0m <ESC>[38;2;174;129;255m10<ESC>[0m;
+=== bash ===
+<ESC>[38;2;136;132;111m#!/usr/bin/env bash<ESC>[0m
+<ESC>[38;2;102;217;239mset<ESC>[0m <ESC>[38;2;174;129;255m-euo<ESC>[0m <ESC>[38;2;230;219;116mpipefail<ESC>[0m
+<ESC>[38;2;102;217;239mprintf<ESC>[0m <ESC>[38;2;230;219;116m'%s\n'<ESC>[0m <ESC>[38;2;230;219;116m"<ESC>[0m<ESC>[3;38;2;253;151;31m${1<ESC>[0m<ESC>[38;2;249;38;114m:-<ESC>[0mready<ESC>[3;38;2;253;151;31m}<ESC>[0m<ESC>[38;2;230;219;116m"<ESC>[0m <ESC>[38;2;249;38;114m|<ESC>[0m <ESC>[38;2;166;226;46mwc<ESC>[0m <ESC>[38;2;174;129;255m-c<ESC>[0m
+=== diff ===
+<ESC>[38;2;117;113;94m--- a/src/markup.rs<ESC>[0m
+<ESC>[38;2;117;113;94m+++ b/src/markup.rs<ESC>[0m
+<ESC>[38;2;117;113;94m@@ -1,3 +1,3 @@<ESC>[0m
+<ESC>[38;2;249;38;114m-let mut hl = Highlighter::new(lang);<ESC>[0m
+<ESC>[38;2;166;226;46m+let hl = cache.entry(lang).or_insert_with(|| Highlighter::new(lang));<ESC>[0m
+ highlight_with(hl, text)
+=== clojure ===
+<ESC>[38;2;136;132;111m; Long-tail TextMate grammar via Detector + nishiki-grammars<ESC>[0m
+(<ESC>[38;2;249;38;114mdefn<ESC>[0m positive-squares [xs]
+  (<ESC>[38;2;166;226;46m->><ESC>[0m xs (<ESC>[38;2;166;226;46mfilter<ESC>[0m pos?) (<ESC>[38;2;166;226;46mmap<ESC>[0m #(<ESC>[38;2;166;226;46m*<ESC>[0m % %)) (<ESC>[38;2;166;226;46minto<ESC>[0m [])))
+=== nix ===
+{ <ESC>[3;38;2;253;151;31mpkgs<ESC>[0m <ESC>[38;2;249;38;114m?<ESC>[0m <ESC>[38;2;102;217;239mimport<ESC>[0m <ESC>[38;2;230;219;116m<nixpkgs><ESC>[0m {} }:
+<ESC>[3;38;2;253;151;31mpkgs<ESC>[0m<ESC>[38;2;249;38;114m.<ESC>[0m<ESC>[3;38;2;253;151;31mmkShell<ESC>[0m {
+  <ESC>[38;2;166;226;46mpackages<ESC>[0m <ESC>[38;2;249;38;114m=<ESC>[0m [ <ESC>[3;38;2;253;151;31mpkgs<ESC>[0m<ESC>[38;2;249;38;114m.<ESC>[0m<ESC>[3;38;2;253;151;31mrustup<ESC>[0m <ESC>[3;38;2;253;151;31mpkgs<ESC>[0m<ESC>[38;2;249;38;114m.<ESC>[0m<ESC>[3;38;2;253;151;31mbun<ESC>[0m ];
+}
