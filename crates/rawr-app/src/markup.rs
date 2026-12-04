@@ -27,6 +27,10 @@ pub(crate) fn clear_cache() {
         drawn.clear();
         drawn.shrink_to_fit();
     });
+    NATIVE_HIGHLIGHTERS.with_borrow_mut(|cache| {
+        cache.clear();
+        cache.shrink_to_fit();
+    });
     GRAMMAR_HIGHLIGHTERS.with_borrow_mut(|cache| {
         cache.clear();
         cache.shrink_to_fit();
@@ -38,6 +42,8 @@ const CACHE: usize = 4096;
 
 thread_local! {
     static DRAWN: RefCell<HashMap<u64, Vec<Line<'static>>>> = RefCell::new(HashMap::new());
+    static NATIVE_HIGHLIGHTERS: RefCell<HashMap<Language, Highlighter<Language>>> =
+        RefCell::new(HashMap::new());
     static GRAMMAR_HIGHLIGHTERS: RefCell<HashMap<&'static str, Highlighter<Grammar>>> =
         RefCell::new(HashMap::new());
 }
@@ -79,8 +85,7 @@ fn highlight_code(text: &str, token: &str) -> Option<Vec<Line<'static>>> {
         return None;
     }
     if let Some(language) = Language::from_name(token) {
-        let mut highlighter = Highlighter::new(language);
-        return Some(highlight_with(&mut highlighter, text));
+        return Some(highlight_native(language, text));
     }
     let detector = Detector::new();
     let canonical = detector
@@ -93,8 +98,7 @@ fn highlight_code(text: &str, token: &str) -> Option<Vec<Line<'static>>> {
                 .map(|hit| hit.language())
         })?;
     if let Some(language) = Language::from_name(canonical) {
-        let mut highlighter = Highlighter::new(language);
-        return Some(highlight_with(&mut highlighter, text));
+        return Some(highlight_native(language, text));
     }
     GRAMMAR_HIGHLIGHTERS.with_borrow_mut(|cache| {
         if !cache.contains_key(canonical) {
@@ -104,6 +108,15 @@ fn highlight_code(text: &str, token: &str) -> Option<Vec<Line<'static>>> {
         }
         let highlighter = cache.get_mut(canonical)?;
         Some(highlight_with(highlighter, text))
+    })
+}
+
+fn highlight_native(language: Language, text: &str) -> Vec<Line<'static>> {
+    NATIVE_HIGHLIGHTERS.with_borrow_mut(|cache| {
+        let highlighter = cache
+            .entry(language)
+            .or_insert_with(|| Highlighter::new(language));
+        highlight_with(highlighter, text)
     })
 }
 
@@ -259,4 +272,4 @@ pub(crate) fn fit(line: &Line<'static>, width: usize) -> Line<'static> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

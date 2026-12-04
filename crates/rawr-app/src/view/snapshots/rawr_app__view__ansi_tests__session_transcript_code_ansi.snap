@@ -1,0 +1,38 @@
+---
+source: crates/rawr-app/src/view/ansi_tests.rs
+expression: ansi
+---
+
+ <ESC>[2m 1<ESC>[0m   <ESC>[38;5;238m│<ESC>[0m<ESC>[1;94m 2 <ESC>[0m<ESC>[1mPane<ESC>[0m
+ <ESC>[38;5;238m─────│<ESC>[0m<ESC>[94m────────────────────────────────────────────────────────────────────────────────────────────<ESC>[0m
+ <ESC>[94m▌<ESC>[0m <ESC>[2m○<ESC>[0m  <ESC>[38;5;238m│<ESC>[0m <ESC>[1malpha/one<ESC>[0m<ESC>[2m · tab 1<ESC>[0m
+      <ESC>[38;5;238m│<ESC>[0m <ESC>[2m○ Idle<ESC>[0m
+      <ESC>[38;5;238m│<ESC>[0m
+      <ESC>[38;5;238m│<ESC>[0m <ESC>[1mVerify nishiki ANSI highlighting<ESC>[0m
+      <ESC>[38;5;238m│<ESC>[0m <ESC>[2m/work/shop · block-a-<ESC>[0m
+      <ESC>[38;5;238m│<ESC>[0m <ESC>[2m○ resumable<ESC>[0m
+      <ESC>[38;5;238m│<ESC>[0m
+      <ESC>[38;5;238m│<ESC>[0m <ESC>[1;94;48;5;234m g <ESC>[0m<ESC>[2;48;5;234mGo to pane <ESC>[0m<ESC>[48;5;234m  <ESC>[0m  <ESC>[1;94;48;5;234m r <ESC>[0m<ESC>[2;48;5;234mResume <ESC>[0m<ESC>[48;5;234m   <ESC>[0m
+      <ESC>[38;5;238m│<ESC>[0m
+      <ESC>[38;5;238m│<ESC>[0m <ESC>[2m Overview <ESC>[0m <ESC>[1;94;48;5;236m Conversation 1 <ESC>[0m <ESC>[2m Activity 0 <ESC>[0m <ESC>[2m Files 0 <ESC>[0m
+      <ESC>[38;5;238m│────────────────────────────────────────────────────────────────────────────────────────────<ESC>[0m
+      <ESC>[38;5;238m│<ESC>[0m <ESC>[2;38;2;184;179;170m        <ESC>[0m<ESC>[38;2;184;179;170m  ⏺ Updated the highlighter cache and verified full ANSI rendering:             <ESC>[0m
+      <ESC>[38;5;238m│<ESC>[0m <ESC>[38;2;184;179;170m            Updated the highlighter cache and verified full ANSI rendering:             <ESC>[0m
+      <ESC>[38;5;238m│<ESC>[0m <ESC>[38;2;184;179;170m                                                                                        <ESC>[0m
+      <ESC>[38;5;238m│<ESC>[0m <ESC>[38;2;184;179;170m              <ESC>[0m<ESC>[38;2;249;38;114mpub<ESC>[0m<ESC>[38;2;184;179;170m <ESC>[0m<ESC>[38;2;249;38;114mfn<ESC>[0m<ESC>[38;2;184;179;170m <ESC>[0m<ESC>[38;2;166;226;46mhighlight_cached<ESC>[0m<ESC>[38;2;184;179;170m(src<ESC>[0m<ESC>[38;2;249;38;114m:<ESC>[0m<ESC>[38;2;184;179;170m <ESC>[0m<ESC>[38;2;249;38;114m&<ESC>[0m<ESC>[4;38;2;166;226;46mstr<ESC>[0m<ESC>[38;2;184;179;170m) <ESC>[0m<ESC>[38;2;249;38;114m-><ESC>[0m<ESC>[38;2;184;179;170m <ESC>[0m<ESC>[4;38;2;166;226;46musize<ESC>[0m<ESC>[38;2;184;179;170m {                             <ESC>[0m
+      <ESC>[38;5;238m│<ESC>[0m <ESC>[38;2;184;179;170m                  <ESC>[0m<ESC>[3;38;2;102;217;239mlet<ESC>[0m<ESC>[38;2;184;179;170m count <ESC>[0m<ESC>[38;2;249;38;114m=<ESC>[0m<ESC>[38;2;184;179;170m src<ESC>[0m<ESC>[38;2;249;38;114m.<ESC>[0m<ESC>[38;2;166;226;46mlines<ESC>[0m<ESC>[38;2;184;179;170m()<ESC>[0m<ESC>[38;2;249;38;114m.<ESC>[0m<ESC>[38;2;166;226;46mcount<ESC>[0m<ESC>[38;2;184;179;170m();                                      <ESC>[0m
+      <ESC>[38;5;238m│<ESC>[0m <ESC>[38;2;184;179;170m                  count<ESC>[0m<ESC>[38;2;249;38;114m.<ESC>[0m<ESC>[38;2;166;226;46msaturating_mul<ESC>[0m<ESC>[38;2;184;179;170m(<ESC>[0m<ESC>[38;2;174;129;255m2<ESC>[0m<ESC>[38;2;184;179;170m)                                               <ESC>[0m
+      <ESC>[38;5;238m│<ESC>[0m <ESC>[38;2;184;179;170m              }                                                                         <ESC>[0m
+      <ESC>[38;5;238m│<ESC>[0m <ESC>[38;2;184;179;170m                                                                                        <ESC>[0m
+      <ESC>[38;5;238m│<ESC>[0m <ESC>[38;2;184;179;170m              <ESC>[0m<ESC>[38;2;249;38;114mSELECT<ESC>[0m<ESC>[38;2;184;179;170m pane_id, <ESC>[0m<ESC>[38;2;249;38;114mstatus<ESC>[0m<ESC>[38;2;184;179;170m <ESC>[0m<ESC>[38;2;249;38;114mFROM<ESC>[0m<ESC>[38;2;184;179;170m <ESC>[0m<ESC>[38;2;249;38;114msessions<ESC>[0m<ESC>[38;2;184;179;170m <ESC>[0m<ESC>[38;2;249;38;114mWHERE<ESC>[0m<ESC>[38;2;184;179;170m active <ESC>[0m<ESC>[38;2;249;38;114m=<ESC>[0m<ESC>[38;2;184;179;170m TRUE;                 <ESC>[0m
+      <ESC>[38;5;238m│<ESC>[0m <ESC>[38;2;184;179;170m                                                                                        <ESC>[0m
+      <ESC>[38;5;238m│<ESC>[0m <ESC>[38;2;184;179;170m              (<ESC>[0m<ESC>[38;2;249;38;114mdefn<ESC>[0m<ESC>[38;2;184;179;170m greet [name] (<ESC>[0m<ESC>[38;2;166;226;46mstr<ESC>[0m<ESC>[38;2;184;179;170m :ready name))                                     <ESC>[0m
+      <ESC>[38;5;238m│<ESC>[0m <ESC>[38;2;184;179;170m                                                                                        <ESC>[0m
+      <ESC>[38;5;238m│<ESC>[0m <ESC>[38;2;184;179;170m                                                                                        <ESC>[0m
+      <ESC>[38;5;238m│<ESC>[0m <ESC>[38;2;184;179;170m                                                                                        <ESC>[0m
+      <ESC>[38;5;238m│<ESC>[0m <ESC>[38;2;184;179;170m                                                                                        <ESC>[0m
+      <ESC>[38;5;238m│<ESC>[0m <ESC>[38;2;184;179;170m                                                                                        <ESC>[0m
+      <ESC>[38;5;238m│<ESC>[0m <ESC>[38;2;184;179;170m                                                                                        <ESC>[0m
+<ESC>[38;5;238m╭──────────────────────────────────────────────────────────────────────────────────────────────────╮<ESC>[0m
+<ESC>[38;5;238m│<ESC>[0m<ESC>[2m/ filter this tab   ctrl+f search every session<ESC>[0m                                                   <ESC>[38;5;238m│<ESC>[0m
+<ESC>[38;5;238m╰──────────────────────────────────────────────────────────────────────────<ESC>[0m<ESC>[2;38;5;238m ? keys · ctrl+l layout <ESC>[0m<ESC>[38;5;238m╯<ESC>[0m

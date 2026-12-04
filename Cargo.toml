@@ -33,7 +33,7 @@ indoc = "2.0.8"
 # bumps stay reviewed; no colors keeps CI logs and review diffs plain.
 insta = { version = "=1.49.0", default-features = false }
 memchr = "2.8.3"
-nishiki = { version = "=0.2.0-rc.1", default-features = false, features = [
+nishiki = { version = "=0.2.0-rc.4", default-features = false, features = [
   "all",
   "detect",
   "grammars",

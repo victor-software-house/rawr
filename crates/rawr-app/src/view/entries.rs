@@ -118,9 +118,11 @@ fn stand(
         },
     );
     let mut in_run = placed.iter().filter(|entry| entry.run == current);
-    let lo = in_run.next().map_or(0, |entry| entry.start);
+    let first = in_run.next();
+    let lo = first.map_or(0, |entry| entry.start);
     let end = in_run
         .next_back()
+        .or(first)
         .map_or(lo, |entry| entry.start + entry.height);
     let tail = tail == TailLine::Present && placed.last().is_some_and(|last| last.run == current);
     let hi = end.max(lo) + usize::from(tail);

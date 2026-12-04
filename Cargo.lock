@@ -776,9 +776,9 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "nishiki"
-version = "0.2.0-rc.1"
+version = "0.2.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "26fd4d1d23d6ecba7e148f40da1c7daf7cb7dcff46821652a74a899b2ed43638"
+checksum = "541cf299aecfd65aa43f5ccee4359f0b54caa2bedf3b23f8f64bdc0a79f4ffa6"
 dependencies = [
  "nishiki-core",
  "nishiki-detect",
@@ -790,9 +790,9 @@ dependencies = [
 
 [[package]]
 name = "nishiki-core"
-version = "0.2.0-rc.1"
+version = "0.2.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5815ec679f7642b8002b5697d14c0a9d525e0da2a64b51cdcf5e518ecbde885a"
+checksum = "cced86555f0f53883a9be1474fdab5400beac725cf843536aa71fdab9cf08c87"
 dependencies = [
  "memchr",
  "serde_json",
@@ -800,27 +800,27 @@ dependencies = [
 
 [[package]]
 name = "nishiki-detect"
-version = "0.2.0-rc.1"
+version = "0.2.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b9cac22288588280c82de46caf290e8f068b6436f77f9816992f87b9f26395f2"
+checksum = "04b847fbecc94103528b4ed4823e8cb2c501790a4a2a1885df9da8a363ef67c8"
 dependencies = [
  "nishiki-core",
 ]
 
 [[package]]
 name = "nishiki-grammars"
-version = "0.2.0-rc.1"
+version = "0.2.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b7c48f06f9e09841836a7d953aa58652b92f3c27483ef46d08e8d61c3b66535d"
+checksum = "cffc9df1e794908fc6e198714f4a6c936544ad76e702dca3cbb9f63b0108f4c4"
 dependencies = [
  "nishiki-textmate",
 ]
 
 [[package]]
 name = "nishiki-langs"
-version = "0.2.0-rc.1"
+version = "0.2.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b0552911dc36c1b7ded0a9edf9adabb1ec1632244c68ceefbaa5372dfa9095a1"
+checksum = "31887605527b5265e9a12234645a0dcc13fceddb22f013216a572f69333c5bc8"
 dependencies = [
  "memchr",
  "nishiki-core",
@@ -828,9 +828,9 @@ dependencies = [
 
 [[package]]
 name = "nishiki-textmate"
-version = "0.2.0-rc.1"
+version = "0.2.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "611002af6f10f4b423e26bed9dbd18346be4d2547b169682d8c0477e95a288a7"
+checksum = "f8b43a148d01b682ece9adf06cb2ea3745f91591e684d3ac62b81fb5bac4e2cc"
 dependencies = [
  "memchr",
  "nishiki-core",
@@ -842,9 +842,9 @@ dependencies = [
 
 [[package]]
 name = "nishiki-themes"
-version = "0.2.0-rc.1"
+version = "0.2.0-rc.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "37797f53d9342bab56eac74a3bf1abd0c06392518fb1a7241c62c5273086f7b2"
+checksum = "9c58f7ea352ea6e2a4158ec09f8549f8c387ed9b44b3f64a4ea2fefdb6021962"
 dependencies = [
  "nishiki-core",
 ]
@@ -1077,6 +1077,7 @@ version = "0.0.13"
 dependencies = [
  "anyhow",
  "indoc",
+ "insta",
  "nishiki",
  "pulldown-cmark",
  "ratatui",
