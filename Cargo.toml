@@ -26,7 +26,7 @@ rawr-rex = { path = "crates/rawr-rex", version = "=0.0.13" }
 
 anyhow = "1.0.104"
 clap = { version = "4.6.7", features = ["derive"] }
-ctl-core = { version = "=0.8.0-rc.5", default-features = false }
+ctl-core = { version = "=0.8.0-rc.7", default-features = false }
 garde = { version = "0.23.0", default-features = false, features = ["derive"] }
 indoc = "2.0.8"
 # Snapshot tests for rendered CLI output. Pinned exactly so snapshot format
