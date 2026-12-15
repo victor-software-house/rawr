@@ -22,7 +22,7 @@ jobs:
       pull-requests: write # the Version PR without the App
       id-token: write # the called workflow's publish job requests it
       attestations: write # tarball build-provenance attestations requested by verctl
-    uses: victor-software-house/verctl/.github/workflows/release.yml@8d23a4390f48fa022c08f0cfb141b7092e7b651a # v0.9.1
+    uses: victor-software-house/verctl/.github/workflows/release.yml@b35355d2459d9f8a3f1cf70f062fa69c01b0b56a # v0.9.10
     with:
       mise-version: 2026.11.16
       mise-env: ci,release
@@ -97,7 +97,7 @@ jobs:
       - name: Mint the dispatch token
         if: steps.version.outputs.version != ''
         id: app-token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ secrets.CHANGESET_VERSION_APP_CLIENT_ID }}
           private-key: ${{ secrets.CHANGESET_VERSION_APP_PRIVATE_KEY }}
