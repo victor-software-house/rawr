@@ -339,11 +339,7 @@ fn wait_or_check_idle(
         }
         bail!(
             "pane {block_id} is {}; rawr stopped nothing",
-            if working_child {
-                "Working"
-            } else {
-                current.word()
-            }
+            if working_child { "Working" } else { current.word() }
         );
     }
 }

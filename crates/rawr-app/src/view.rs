@@ -261,11 +261,7 @@ fn draw_with(frame: &mut Frame<'_>, app: &App, layouts: &mut Layouts, shown: Sho
         hits.cursor = None;
         help(
             frame,
-            if app.is_stand_in() {
-                HelpMode::StandIn
-            } else {
-                HelpMode::Full
-            },
+            if app.is_stand_in() { HelpMode::StandIn } else { HelpMode::Full },
         );
     }
     if let Some(cursor) = hits.cursor {

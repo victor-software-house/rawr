@@ -182,11 +182,7 @@ fn play_scene(
     for _ in 0..100_000 {
         let spinner = (now < t0 + scene.spinner_until)
             .then(|| t0 + SPIN * u32::try_from(spin_at(now) + 1).expect("a small number"));
-        let motion = if now < t0 + scene.moving_until {
-            Motion::Moving
-        } else {
-            Motion::Still
-        };
+        let motion = if now < t0 + scene.moving_until { Motion::Moving } else { Motion::Still };
         let wait = pacer.wait(motion, &[spinner]);
         let next = script.peek().map(|input| input.0);
         let (at, by_input) = match (next, wait) {
@@ -465,11 +461,7 @@ fn a_wheel_held_at_the_clock_rate_waits_for_an_even_tick() {
         }
     };
     let late = |i: u32| {
-        if i % 8 == 5 {
-            jitter(i, Duration::from_millis(2))
-        } else {
-            both_ways(i)
-        }
+        if i % 8 == 5 { jitter(i, Duration::from_millis(2)) } else { both_ways(i) }
     };
     let frames = held_wheel_frames(&mut WheelBeat::default(), period, reports, late);
     assert_eq!(

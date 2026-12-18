@@ -145,11 +145,7 @@ fn visible_entry_rows(
     let mut rows = Rows::new();
     for entry in shown {
         let item = &items[entry.index];
-        let folding = if entry.open {
-            Folding::Open
-        } else {
-            Folding::Folded
-        };
+        let folding = if entry.open { Folding::Open } else { Folding::Folded };
         let laid = layouts.get(entry.id, folding, || lay_out(item, folding, width));
         let hover = if app.hover == Some(Target::Entry(entry.id)) {
             Hover::Hovered
@@ -192,16 +188,8 @@ pub(super) fn said(
     let filter = app.filter(Focus::Session);
     let (placed, total) = place(app, layouts, open, (items, shape.gaps), width);
     let filtered = !filter.is_empty();
-    let filtering = if filtered {
-        Filtering::Filtered
-    } else {
-        Filtering::Unfiltered
-    };
-    let tail_line = if unsearched {
-        TailLine::Present
-    } else {
-        TailLine::Absent
-    };
+    let filtering = if filtered { Filtering::Filtered } else { Filtering::Unfiltered };
+    let tail_line = if unsearched { TailLine::Present } else { TailLine::Absent };
     let asked = app.scroll_of(Focus::Session).seek;
     let seek = asked.and_then(|at| seek_line(&placed, shape, filtering, (at, total)));
     let Stand { top, lo, hi, tail } = stand(app, &placed, height, tail_line, seek);

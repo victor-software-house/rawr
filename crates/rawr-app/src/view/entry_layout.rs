@@ -141,11 +141,7 @@ pub(super) fn lay_out(item: &Said, folding: Folding, width: usize) -> Laid {
         left
     };
     // What a folded entry leaves out shows at its end, never cut off.
-    let tail = if left > 0 {
-        format!("  +{left}")
-    } else {
-        String::new()
-    };
+    let tail = if left > 0 { format!("  +{left}") } else { String::new() };
     let folds = left > 0 || open;
     let mut lines = Vec::new();
     let mut tail_row = None;

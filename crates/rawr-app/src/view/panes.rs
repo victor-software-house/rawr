@@ -222,11 +222,7 @@ fn pane_row(frame: &mut Frame<'_>, app: &App, index: usize, cell: Rect) {
     let hovered = app.hover == Some(Target::Pane(index));
     let age = short_age(pane.sessions.first().and_then(|(agent, _)| agent.idle));
     let width = usize::from(cell.width);
-    let mark = if pane.opened {
-        usize::from(CLOSE_MARK) - 1
-    } else {
-        0
-    };
+    let mark = if pane.opened { usize::from(CLOSE_MARK) - 1 } else { 0 };
     let room = width.saturating_sub(4 + age.chars().count() + 2 + mark);
     let title = truncate(pane.title(), room);
     let gap = room.saturating_sub(title.chars().count());
@@ -267,11 +263,7 @@ fn pane_row(frame: &mut Frame<'_>, app: &App, index: usize, cell: Rect) {
         let closing = app.hover == Some(Target::Close(index));
         first.push(Span::styled(
             "× ",
-            if closing {
-                Style::new().fg(theme::ACCENT)
-            } else {
-                theme::dim()
-            },
+            if closing { Style::new().fg(theme::ACCENT) } else { theme::dim() },
         ));
     }
     let mut lines = vec![Line::from(first)];

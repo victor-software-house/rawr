@@ -322,11 +322,7 @@ impl Mux {
                 thread::spawn(move || {
                     let grace = Config::load()
                         .map_or_else(|_| Duration::from_secs(5), |config| config.suspend.grace);
-                    let draft = if force {
-                        DraftPolicy::Force
-                    } else {
-                        DraftPolicy::Skip
-                    };
+                    let draft = if force { DraftPolicy::Force } else { DraftPolicy::Skip };
                     let outcome = BlockId::try_new(&block).and_then(|block_id| {
                         suspend::one(
                             &Target::Block(block_id),

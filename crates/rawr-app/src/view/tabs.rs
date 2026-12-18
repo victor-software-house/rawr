@@ -42,11 +42,7 @@ pub(super) fn tabs(
     let mut x = area.x;
     for tab in Tab::ALL {
         let count = counts.map(|(counts, partial)| {
-            let completeness = if partial {
-                Completeness::Partial
-            } else {
-                Completeness::Complete
-            };
+            let completeness = if partial { Completeness::Partial } else { Completeness::Complete };
             match tab {
                 Tab::Overview => None,
                 Tab::Prompts => Some(counted(counts.log, completeness)),
@@ -217,11 +213,7 @@ pub(super) fn tab_lines(
             }
         }
         Tab::Prompts | Tab::Activity => {
-            let list = if app.tab == Tab::Prompts {
-                List::Log
-            } else {
-                List::Activity
-            };
+            let list = if app.tab == Tab::Prompts { List::Log } else { List::Activity };
             let source = Source {
                 list,
                 entries: facts.entries(list),

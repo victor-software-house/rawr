@@ -155,11 +155,7 @@ pub(crate) fn parse_rfc3339(stamp: &str) -> Option<SystemTime> {
     } else {
         return None;
     };
-    let (y, m) = if month <= 2 {
-        (year - 1, month + 9)
-    } else {
-        (year, month - 3)
-    };
+    let (y, m) = if month <= 2 { (year - 1, month + 9) } else { (year, month - 3) };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
     let doy = (153 * m + 2) / 5 + day - 1;

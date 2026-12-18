@@ -38,11 +38,7 @@ fn transcript(turns: usize) -> String {
             turn / 100
         );
         text.push('\n');
-        let long = if turn % 5 == 0 {
-            "x".repeat(300_000)
-        } else {
-            String::new()
-        };
+        let long = if turn % 5 == 0 { "x".repeat(300_000) } else { String::new() };
         let _ = write!(
             text,
             r#"{{"type":"assistant","timestamp":"{at}","message":{{"model":"m{}","usage":{{"output_tokens":{turn}}},"content":[{{"type":"text","text":"{long}"}},{{"type":"tool_use","name":"TaskCreate","input":{{"subject":"task {turn}"}}}},{{"type":"tool_use","name":"TaskUpdate","input":{{"taskId":"{}","status":"completed"}}}},{{"type":"tool_use","id":"e{turn}","name":"Edit","input":{{"file_path":"f{}"}}}}]}}}}"#,
