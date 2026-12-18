@@ -419,12 +419,7 @@ fn teammate_note(from: String, json: &str) -> Option<Shown> {
                 .unwrap_or(false);
             (
                 EntryRole::Message { from },
-                if approved {
-                    "✓ Plan approved"
-                } else {
-                    "✗ Plan rejected"
-                }
-                .to_owned(),
+                if approved { "✓ Plan approved" } else { "✗ Plan rejected" }.to_owned(),
                 field("feedback"),
             )
         }

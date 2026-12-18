@@ -42,11 +42,7 @@ fn facts_of(all: &[Said], window: Range<usize>) -> Facts {
 /// What the daemon answers: the entries of `all` the ask names.
 fn answer(all: &[Said], ask: Ask) -> (Vec<Said>, PageTail) {
     let tail = |has_more| {
-        if has_more {
-            PageTail::More
-        } else {
-            PageTail::End
-        }
+        if has_more { PageTail::More } else { PageTail::End }
     };
     match ask.way {
         Way::Older => {

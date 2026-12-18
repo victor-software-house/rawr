@@ -72,11 +72,7 @@ impl App {
                 Action::None
             }
             MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
-                let by: i16 = if mouse.kind == MouseEventKind::ScrollDown {
-                    1
-                } else {
-                    -1
-                };
+                let by: i16 = if mouse.kind == MouseEventKind::ScrollDown { 1 } else { -1 };
                 under.list.map_or(Action::None, |list| {
                     Action::Wheel(list, i32::from(by.saturating_mul(WHEEL)))
                 })

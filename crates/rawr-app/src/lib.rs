@@ -298,11 +298,7 @@ pub fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
                     + SPIN * u32::try_from(spin_at(started, Instant::now()) + 1).unwrap_or(u32::MAX)
             });
             match pacer.wait(
-                if app.moving() {
-                    Motion::Moving
-                } else {
-                    Motion::Still
-                },
+                if app.moving() { Motion::Moving } else { Motion::Still },
                 &[
                     spinner,
                     app.wake_at(),

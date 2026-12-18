@@ -91,11 +91,7 @@ impl Markdown {
             .into_iter()
             .enumerate()
         {
-            let lead = if index == 0 {
-                first.clone()
-            } else {
-                rest.clone()
-            };
+            let lead = if index == 0 { first.clone() } else { rest.clone() };
             line.spans.insert(
                 0,
                 Span::styled(lead, if quoted { dim() } else { Style::new() }),

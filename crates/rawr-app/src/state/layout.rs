@@ -78,11 +78,7 @@ impl App {
     pub(crate) fn folded(&self) -> f32 {
         let to = if self.fold.folded { 1.0 } else { 0.0 };
         let (t, eased) = eased(self.now.saturating_duration_since(self.fold.at), FOLD);
-        if t >= 1.0 {
-            to
-        } else {
-            self.fold.from + (to - self.fold.from) * eased
-        }
+        if t >= 1.0 { to } else { self.fold.from + (to - self.fold.from) * eased }
     }
 
     /// Folds the header, or unfolds it, from where it stands now so a
@@ -128,11 +124,7 @@ impl App {
             return;
         };
         // The curve is the drawer's: see [`App::draw_out`].
-        let t = if open {
-            1.0 - (1.0 - out).cbrt()
-        } else {
-            1.0 - out.cbrt()
-        };
+        let t = if open { 1.0 - (1.0 - out).cbrt() } else { 1.0 - out.cbrt() };
         let at = self.now.checked_sub(FOLD.mul_f32(t)).unwrap_or(self.now);
         self.peek = Some(Peek { at, open });
     }
@@ -246,11 +238,7 @@ impl App {
             Some((column, out)) if column == target => out,
             _ => 0.0,
         };
-        let t = if open {
-            1.0 - (1.0 - out).cbrt()
-        } else {
-            1.0 - out.cbrt()
-        };
+        let t = if open { 1.0 - (1.0 - out).cbrt() } else { 1.0 - out.cbrt() };
         let at = Instant::now()
             .checked_sub(self.drawer_span(target).mul_f32(t))
             .unwrap_or_else(Instant::now);

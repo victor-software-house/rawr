@@ -91,11 +91,7 @@ fn resume_session(args: ResumeArgs) -> Result<Outcome> {
         (Some(block), false) => resume::Asked::Pane(block),
         (None, false) => resume::Asked::Recorded,
     };
-    let focus = if args.placement.show {
-        resume::Focus::Show
-    } else {
-        resume::Focus::Keep
-    };
+    let focus = if args.placement.show { resume::Focus::Show } else { resume::Focus::Keep };
     let near = env::var("REX_SESSION").ok();
     resume::run(&session, &asked, focus, near.as_deref()).map(Outcome::Resumed)
 }
@@ -125,21 +121,13 @@ fn resume_all() -> Result<Outcome> {
 fn suspend_panes(args: &SuspendArgs) -> Result<Outcome> {
     let grace = Config::load()?.suspend.grace;
     let options = suspend::Options {
-        busy: if args.wait {
-            suspend::BusyPolicy::Wait
-        } else {
-            suspend::BusyPolicy::Refuse
-        },
+        busy: if args.wait { suspend::BusyPolicy::Wait } else { suspend::BusyPolicy::Refuse },
         draft: if args.force {
             suspend::DraftPolicy::Force
         } else {
             suspend::DraftPolicy::Skip
         },
-        mode: if args.dry_run {
-            suspend::Mode::DryRun
-        } else {
-            suspend::Mode::Apply
-        },
+        mode: if args.dry_run { suspend::Mode::DryRun } else { suspend::Mode::Apply },
         grace,
     };
     if let Some(threshold) = args.idle {

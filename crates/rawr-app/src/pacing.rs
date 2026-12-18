@@ -97,11 +97,7 @@ impl Clock {
             return None;
         }
         let after = self.next + self.period;
-        Some(if after < now {
-            now + self.period
-        } else {
-            after
-        })
+        Some(if after < now { now + self.period } else { after })
     }
 
     /// Move to `after`, the tick `peek` gave.

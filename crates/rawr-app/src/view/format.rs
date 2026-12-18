@@ -144,11 +144,7 @@ pub(super) fn when(stamp: &str) -> String {
         return stamp.to_owned();
     };
     // Days from 1970-01-01 to the date, by the civil-calendar formula.
-    let (y, m) = if month <= 2 {
-        (year - 1, month + 9)
-    } else {
-        (year, month - 3)
-    };
+    let (y, m) = if month <= 2 { (year - 1, month + 9) } else { (year, month - 3) };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
     let doy = (153 * m + 2) / 5 + day - 1;
@@ -160,11 +156,7 @@ pub(super) fn when(stamp: &str) -> String {
         .map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(0));
     let ago = u64::try_from(now - then).unwrap_or(0);
     let age = short_age(Some(Duration::from_secs(ago)));
-    if age == "now" {
-        age
-    } else {
-        format!("{age} ago")
-    }
+    if age == "now" { age } else { format!("{age} ago") }
 }
 
 /// `123456` as `123k`.

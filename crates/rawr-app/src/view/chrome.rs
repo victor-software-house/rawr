@@ -166,11 +166,7 @@ fn header(frame: &mut Frame<'_>, app: &App, column: Focus, area: Rect, hits: &mu
     rule(
         frame,
         row_at(area, area.y + 1),
-        if focused {
-            Style::new().fg(theme::ACCENT)
-        } else {
-            theme::line()
-        },
+        if focused { Style::new().fg(theme::ACCENT) } else { theme::line() },
     );
     hits.add(top, Target::Column(column));
 }
@@ -249,11 +245,7 @@ fn rail_view(
             .into_iter()
             .filter_map(|index| {
                 let (agent, live) = app.selected()?.sessions.get(index)?;
-                let presence = if *live {
-                    SessionPresence::Live
-                } else {
-                    SessionPresence::Stopped
-                };
+                let presence = if *live { SessionPresence::Live } else { SessionPresence::Stopped };
                 let (glyph, style) = session_glyph(app, agent, presence);
                 Some((
                     Target::Session(index),
@@ -352,11 +344,7 @@ pub(super) fn single(
     if let Some(was) = app.moved.map(|moved| moved.was)
         && was.column() != at.column()
     {
-        let sign: f32 = if at.column() > was.column() {
-            1.0
-        } else {
-            -1.0
-        };
+        let sign: f32 = if at.column() > was.column() { 1.0 } else { -1.0 };
         #[expect(
             clippy::as_conversions,
             clippy::cast_possible_truncation,

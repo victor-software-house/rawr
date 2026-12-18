@@ -45,11 +45,8 @@ pub(super) fn files(
         .collect();
     // Files in temporary folders, such as a session's scratch logs, stay
     // out unless asked for, as scratch sessions do.
-    let scratch_files = if app.show_scratch_files {
-        ScratchFiles::Show
-    } else {
-        ScratchFiles::Hide
-    };
+    let scratch_files =
+        if app.show_scratch_files { ScratchFiles::Show } else { ScratchFiles::Hide };
     let kept = |list| scratch_split(list, filter, scratch_files);
     let (changed_list, changed_scratch) = kept(facts.files.iter().enumerate().collect());
     let (read_list, read_scratch) = kept(read);
@@ -204,11 +201,7 @@ pub(super) fn files(
         rows.push((lines.len(), None, Target::ScratchFiles));
         lines.push(Line::styled(
             text,
-            if hovered {
-                Style::new().fg(theme::ACCENT)
-            } else {
-                theme::dim()
-            },
+            if hovered { Style::new().fg(theme::ACCENT) } else { theme::dim() },
         ));
     }
 }

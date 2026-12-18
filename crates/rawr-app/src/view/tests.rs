@@ -408,11 +408,7 @@ fn load_older(rig: &mut Rig, all: &[Said]) -> bool {
     };
     let end = all.partition_point(|said| said.id < ask.at);
     let from = end.saturating_sub(ask.count);
-    let tail = if from > 0 {
-        PageTail::More
-    } else {
-        PageTail::End
-    };
+    let tail = if from > 0 { PageTail::More } else { PageTail::End };
     rig.history.land(ask, all[from..end].to_vec(), tail);
     true
 }
