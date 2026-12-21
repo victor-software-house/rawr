@@ -76,11 +76,7 @@ pub(super) fn session_list(
         Line::from(vec![
             Span::styled(
                 "Sessions",
-                if focused {
-                    theme::header().fg(theme::ACCENT)
-                } else {
-                    theme::header()
-                },
+                if focused { theme::header().fg(theme::ACCENT) } else { theme::header() },
             ),
             Span::styled(format!("  {}", visible.len()), theme::dim()),
         ]),
@@ -131,11 +127,7 @@ pub(super) fn session_list(
         let cell = row_at(rows, rows.y + u16::try_from(offset).unwrap_or(0));
         let selected = *index == app.session;
         let hovered = app.hover == Some(Target::Session(*index));
-        let presence = if *live {
-            SessionPresence::Live
-        } else {
-            SessionPresence::Stopped
-        };
+        let presence = if *live { SessionPresence::Live } else { SessionPresence::Stopped };
         let (glyph, style) = session_glyph(app, agent, presence);
         let age = short_age(agent.idle);
         let room = usize::from(cell.width).saturating_sub(4 + age.chars().count() + 2);
@@ -152,11 +144,7 @@ pub(super) fn session_list(
                 Span::raw(" "),
                 Span::styled(
                     title,
-                    if selected {
-                        Style::new().add_modifier(Modifier::BOLD)
-                    } else {
-                        Style::new()
-                    },
+                    if selected { Style::new().add_modifier(Modifier::BOLD) } else { Style::new() },
                 ),
                 Span::raw(" ".repeat(gap)),
                 Span::styled(format!(" {age} "), theme::dim()),
@@ -184,11 +172,7 @@ pub(super) fn session_list(
         frame.render_widget(
             Paragraph::new(Line::styled(
                 text,
-                if hovered {
-                    Style::new().fg(theme::ACCENT)
-                } else {
-                    theme::dim()
-                },
+                if hovered { Style::new().fg(theme::ACCENT) } else { theme::dim() },
             ))
             .style(theme::row(if hovered {
                 RowTone::Hovered
@@ -284,11 +268,8 @@ pub(super) fn session_rows(
             if selected { "▌" } else { " " },
             Style::new().fg(theme::ACCENT),
         );
-        let title_style = if selected {
-            Style::new().add_modifier(Modifier::BOLD)
-        } else {
-            Style::new()
-        };
+        let title_style =
+            if selected { Style::new().add_modifier(Modifier::BOLD) } else { Style::new() };
         let mut lines = vec![Line::from(vec![
             bar.clone(),
             Span::raw(" "),

@@ -221,11 +221,8 @@ impl Screen {
     ///
     /// Fails when a write to stderr fails.
     pub(crate) fn draw(&mut self, render: impl FnOnce(&mut ratatui::Frame<'_>)) -> Result<()> {
-        let start = if self.terminal.is_none() {
-            FrameStart::FullRepaint
-        } else {
-            FrameStart::Diff
-        };
+        let start =
+            if self.terminal.is_none() { FrameStart::FullRepaint } else { FrameStart::Diff };
         let terminal = match &mut self.terminal {
             Some(terminal) => terminal,
             None => self.terminal.insert(

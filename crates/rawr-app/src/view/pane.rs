@@ -117,11 +117,7 @@ fn head(
         }
     }
     let Some((agent, _)) = shown else {
-        let text = if app.panes.is_empty() {
-            empty_text(app)
-        } else {
-            "No session selected"
-        };
+        let text = if app.panes.is_empty() { empty_text(app) } else { "No session selected" };
         put(
             frame,
             row_at(inner, y),

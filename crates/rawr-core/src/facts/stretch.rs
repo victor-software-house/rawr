@@ -190,13 +190,11 @@ pub fn stored_tasks(transcript: &Path) -> Option<Vec<Task>> {
         let note: String = note.trim().chars().take(64).collect();
         let name: String = note
             .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-                    c
-                } else {
-                    '-'
-                }
-            })
+            .map(
+                |c| {
+                    if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '-' }
+                },
+            )
             .collect();
         if !name.is_empty() {
             folders.insert(0, root.join(name));

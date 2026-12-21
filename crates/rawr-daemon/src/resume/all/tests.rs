@@ -47,11 +47,7 @@ fn state(name: &str, folder: &str) -> PathBuf {
     let dir = env::temp_dir().join(format!("rawr-resume-all-{name}-{}", process::id()));
     fs::create_dir_all(&dir).unwrap();
     for (number, session) in (1..).zip(SESSIONS).chain([(9, SESSIONS[0])]) {
-        let cwd = if number == 3 {
-            "/rawr-no-such-folder"
-        } else {
-            folder
-        };
+        let cwd = if number == 3 { "/rawr-no-such-folder" } else { folder };
         let mut entries = vec![serde_json::json!({
             "session_id": session, "cwd": cwd, "transcript": "/work/t.jsonl",
         })];

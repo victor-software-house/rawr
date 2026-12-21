@@ -108,11 +108,7 @@ impl Geometry {
             return line(scrollable);
         }
         let offset = (2 * top * scrollable + room) / (2 * room);
-        line(if scrollable < 2 {
-            offset
-        } else {
-            offset.clamp(1, scrollable - 1)
-        })
+        line(if scrollable < 2 { offset } else { offset.clamp(1, scrollable - 1) })
     }
 }
 

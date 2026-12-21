@@ -24,11 +24,7 @@ impl App {
         // A stand-in opens on the pane's sessions when it lists them, else on
         // the session.
         if first && self.is_stand_in() {
-            let focus = if self.lists_sessions() {
-                Focus::Sessions
-            } else {
-                Focus::Session
-            };
+            let focus = if self.lists_sessions() { Focus::Sessions } else { Focus::Session };
             (self.focus, self.lead, self.back) = (focus, focus, focus);
         }
     }
@@ -148,11 +144,7 @@ impl App {
             .filter(|(_, (agent, _))| passes(filter, &format!("{} {}", agent.title, agent.cwd)))
             .map(|(index, (agent, _))| (index, is_scratch(agent)))
             .partition(|(_, scratch)| *scratch);
-        let shown = if self.show_scratch {
-            scratch
-        } else {
-            Vec::new()
-        };
+        let shown = if self.show_scratch { scratch } else { Vec::new() };
         titled
             .into_iter()
             .chain(shown)

@@ -89,11 +89,7 @@ impl App {
                     .iter()
                     .position(|focus| *focus == self.focus)
                     .unwrap_or(0);
-                let by = if key.code == KeyCode::Tab {
-                    1
-                } else {
-                    order.len() - 1
-                };
+                let by = if key.code == KeyCode::Tab { 1 } else { order.len() - 1 };
                 self.focus_on(order[(at + by) % order.len()]);
                 Action::None
             }
