@@ -28,7 +28,7 @@ tags = ["check"]
 file = ".config/mise/scripts/lint/workflows.sh"
 
 [tasks."lint:workflows".tools]
-jactionlint = "2.7.0"
+jactionlint = "v3.0.0"
 "aqua:koalaman/shellcheck" = "0.11.0"
 
 [tasks."lint:workflow-policy"]
