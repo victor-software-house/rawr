@@ -70,7 +70,7 @@ fn the_status_and_an_untitled_session_carry_their_roles() {
         (Status::NeedsLogin, Role::Warning),
         (Status::NeedsInput, Role::Warning),
         (Status::Failed, Role::Error),
-        (Status::Done, Role::Value),
+        (Status::Done, Role::Metavar),
         (Status::Idle, Role::Muted),
         (Status::Stopped, Role::Muted),
     ];
@@ -88,7 +88,7 @@ fn the_status_and_an_untitled_session_carry_their_roles() {
             panic!("the status cell is one span");
         };
         assert_eq!(status_span.role(), role, "{status:?}");
-        assert_eq!(status_span.value(), status.word());
+        assert_eq!(status_span.text(), status.word());
     }
     let titled = status_cells(&row("Fix checkout", Status::Idle));
     assert_eq!(titled[1].spans()[0].role(), Role::Plain);
