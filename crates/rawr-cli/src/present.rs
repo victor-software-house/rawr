@@ -32,7 +32,7 @@ const fn status_role(status: Status) -> Role {
             Role::Warning
         }
         Status::Failed => Role::Error,
-        Status::Done => Role::Value,
+        Status::Done => Role::Metavar,
         Status::Working => Role::Success,
         Status::Idle | Status::Stopped => Role::Muted,
     }
