@@ -20,20 +20,20 @@ url = "https://github.com/victor-software-house/qctl/releases/download/v0.7.0/qc
 url_api = "https://api.github.com/repos/victor-software-house/qctl/releases/assets/733207589"
 
 [[tools."github:victor-software-house/verctl"]]
-version = "0.9.1"
+version = "0.10.0-rc.14"
 backend = "github:victor-software-house/verctl"
-specifiers = ["0.9.1"]
+specifiers = ["0.10.0-rc.14"]
 
 [tools."github:victor-software-house/verctl"."platforms.linux-x64"]
-checksum = "sha256:f49076e7ef93f7bab533e5eba543b8b12e13b7bf92b5742cb5254b70b6c00d4f"
-url = "https://github.com/victor-software-house/verctl/releases/download/v0.9.1/verctl_0.9.1_linux_x64.tar.gz"
-url_api = "https://api.github.com/repos/victor-software-house/verctl/releases/assets/825293413"
+checksum = "sha256:5822a73b0c066569829ae7d1dd5d5fc62a2cb9b41c59b92a6399b39f4c88e4ea"
+url = "https://github.com/victor-software-house/verctl/releases/download/v0.10.0-rc.14/ver_0.10.0-rc.14_linux_x64.tar.gz"
+url_api = "https://api.github.com/repos/victor-software-house/verctl/releases/assets/904269895"
 provenance = "github-attestations"
 
 [tools."github:victor-software-house/verctl"."platforms.macos-arm64"]
-checksum = "sha256:3fc30257d9c5921fcee7960a0535b104e0c1623cc464050bc0b1048323501a5b"
-url = "https://github.com/victor-software-house/verctl/releases/download/v0.9.1/verctl_0.9.1_macos_arm64.tar.gz"
-url_api = "https://api.github.com/repos/victor-software-house/verctl/releases/assets/825293065"
+checksum = "sha256:48db00dd2d5c8cd2f53c3a0567738ff3e5325bc1cf48d90e4060767fa83ef9d1"
+url = "https://github.com/victor-software-house/verctl/releases/download/v0.10.0-rc.14/ver_0.10.0-rc.14_macos_arm64.tar.gz"
+url_api = "https://api.github.com/repos/victor-software-house/verctl/releases/assets/904269610"
 provenance = "github-attestations"
 
 [[tools.packslip]]
