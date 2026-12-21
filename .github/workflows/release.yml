@@ -22,7 +22,7 @@ jobs:
       pull-requests: write # the Version PR without the App
       id-token: write # the called workflow's publish job requests it
       attestations: write # tarball build-provenance attestations requested by verctl
-    uses: victor-software-house/verctl/.github/workflows/release.yml@8d23a4390f48fa022c08f0cfb141b7092e7b651a # v0.9.1
+    uses: victor-software-house/verctl/.github/workflows/release.yml@d075432b3a0de6dd282c2c6065cc518a2dbe9399 # v0.10.0-rc.14
     with:
       mise-version: 2026.11.16
       mise-env: ci,release
