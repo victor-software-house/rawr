@@ -1,5 +1,9 @@
 # Changelog
 
+## rawr [0.0.15](https://github.com/victor-software-house/rawr/compare/v0.0.14...v0.0.15) - 2026-12-21
+
+- Build on ctl-core 0.9.0-rc.7 ([`fcd0e9e`](https://github.com/victor-software-house/rawr/commit/fcd0e9ef7e1280323dae585d4364ca634ff0d1e9)).
+
 ## rawr [0.0.14](https://github.com/victor-software-house/rawr/compare/v0.0.13...v0.0.14) - 2026-12-21
 
 - Upgrade `nishiki` to `0.2.0-rc.4`, cache native `Highlighter<Language>` instances across code blocks, fix single-entry transcript tab visibility in `view::entries::stand`, and add full ANSI `insta` snapshot coverage across `rawr-app` ([`ea0f2ae`](https://github.com/victor-software-house/rawr/commit/ea0f2ae64f62297c97b099a8222e527dfd8490b4)).
