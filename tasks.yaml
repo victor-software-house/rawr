@@ -39,6 +39,19 @@ queue:
     plan: openspec/changes/setup-and-tap/proposal.md
     notes:
       - 2026-11-13, overlaps RAWR-006 and RAWR-008, whose install-and-shells change predates the daemon; one of the two changes should absorb the other.
+
+  - id: RAWR-048
+    title: Suspend a Claude Code pane that a wrapper such as fnox exec started
+    scope: crates/rawr-daemon/src/suspend
+    outcome: >-
+      rawr suspend recognises Claude Code when it runs as a child of the foreground
+      group leader, and suspends that pane as it does one that runs claude directly.
+    blocked_by: []
+    acceptance:
+      - a test covers a foreground group led by fnox exec with claude as its child, and one led by an unrelated wrapper that stays refused
+      - rawr suspend --idle on a Mac whose claude shim runs fnox exec suspends an idle pane into its stand-in
+    notes:
+      - '2026-12-21, rawr 0.0.13: suspend --idle 5m skipped 15 of 15 idle panes with "foreground process is not Claude Code"; is_claude_foreground reads only the foreground group leader, which was fnox.'
 archive:
   - id: RAWR-044
     title: Suspend idle Claude Code panes into rawr stand-ins on demand and automatically
