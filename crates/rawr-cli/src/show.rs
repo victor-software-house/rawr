@@ -4,55 +4,68 @@
 //! from its newest line back until every line is read, with the task list
 //! Claude Code keeps for the session winning over the one the calls give.
 
-use std::path::Path;
+use std::{path::Path, result::Result as StdResult};
 
 use anyhow::{Context, Result};
-use ctl_core::prelude::*;
-use rawr_core::facts::{self, Facts, Pr, Reading, Task};
-use rawr_core::session::{self, SessionId};
-use serde::Serialize;
+use ctl_core::prelude::{Document, Fields, Text, doc, text};
+use rawr_core::{
+    facts::{self, Facts, Reading},
+    session::{self, SessionId},
+};
+use serde::{Serialize, Serializer, ser::SerializeStruct};
 
 use crate::present::{path_text, url_text};
 
 /// A file a session changed or read, with how often.
-#[derive(Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct Touched {
-    pub(crate) path: String,
-    pub(crate) count: usize,
+#[derive(Debug, Serialize)]
+struct Touched<'a> {
+    path: &'a str,
+    count: usize,
 }
 
-/// What `rawr show` reports.
-#[derive(Debug, PartialEq, Eq, Serialize)]
+/// What `rawr show` reports: session identity paired with its parsed transcript
+/// [`Facts`].
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Panel {
     pub(crate) session: String,
     pub(crate) title: String,
     pub(crate) folder: String,
-    pub(crate) model: Option<String>,
-    pub(crate) branch: Option<String>,
-    /// The pull requests the session opened, in that order.
-    pub(crate) prs: Vec<Pr>,
-    /// The first and last timestamps, as the transcript writes them.
-    pub(crate) started: Option<String>,
-    pub(crate) last_activity: Option<String>,
-    pub(crate) prompts: usize,
-    pub(crate) replies: usize,
-    pub(crate) output_tokens: u64,
-    pub(crate) sub_agents: usize,
-    pub(crate) tasks: Vec<Task>,
-    pub(crate) last_prompt: Option<String>,
-    /// The files it changed, the most recent last.
-    pub(crate) files_changed: Vec<Touched>,
-    /// The files it read, the most recent last. A file it also changed is
-    /// here too, with its reads.
-    pub(crate) files_read: Vec<Touched>,
     pub(crate) transcript: String,
+    pub(crate) facts: Facts,
 }
 
-fn touched(files: Vec<(String, usize)>) -> Vec<Touched> {
+fn touched(files: &[(String, usize)]) -> Vec<Touched<'_>> {
     files
-        .into_iter()
-        .map(|(path, count)| Touched { path, count })
+        .iter()
+        .map(|(path, count)| Touched {
+            path: path.as_str(),
+            count: *count,
+        })
         .collect()
+}
+
+impl Serialize for Panel {
+    fn serialize<S: Serializer>(&self, serializer: S) -> StdResult<S::Ok, S::Error> {
+        let mut state = serializer.serialize_struct("Panel", 17)?;
+        state.serialize_field("session", &self.session)?;
+        state.serialize_field("title", &self.title)?;
+        state.serialize_field("folder", &self.folder)?;
+        state.serialize_field("model", &self.facts.model)?;
+        state.serialize_field("branch", &self.facts.branch)?;
+        state.serialize_field("prs", &self.facts.prs)?;
+        state.serialize_field("started", &self.facts.started)?;
+        state.serialize_field("last_activity", &self.facts.last)?;
+        state.serialize_field("prompts", &self.facts.prompts)?;
+        state.serialize_field("replies", &self.facts.replies)?;
+        state.serialize_field("output_tokens", &self.facts.output_tokens)?;
+        state.serialize_field("sub_agents", &self.facts.agents)?;
+        state.serialize_field("tasks", &self.facts.tasks)?;
+        state.serialize_field("last_prompt", &self.facts.last_prompt)?;
+        state.serialize_field("files_changed", &touched(&self.facts.files))?;
+        state.serialize_field("files_read", &touched(&self.facts.read))?;
+        state.serialize_field("transcript", &self.transcript)?;
+        state.end()
+    }
 }
 
 /// The panel of `session`, found in the pane indexes under `state`, else
@@ -71,20 +84,8 @@ pub(crate) fn run(state: &Path, claude: &Path, session: &SessionId) -> Result<Pa
             |title| session::sanitize(&title),
         ),
         folder: recorded.cwd.display().to_string(),
-        model: facts.model,
-        branch: facts.branch,
-        prs: facts.prs,
-        started: facts.started,
-        last_activity: facts.last,
-        prompts: facts.prompts,
-        replies: facts.replies,
-        output_tokens: facts.output_tokens,
-        sub_agents: facts.agents,
-        tasks: facts.tasks,
-        last_prompt: facts.last_prompt,
-        files_changed: touched(facts.files),
-        files_read: touched(facts.read),
         transcript: recorded.transcript.display().to_string(),
+        facts,
     })
 }
 
@@ -108,110 +109,122 @@ impl Panel {
     /// the overview, the tasks, the pull requests and the last prompt, then the
     /// files tab's two lists.
     pub(crate) fn document(&self) -> Document {
-        let mut document = Document::new()
-            .heading(self.title.as_str())
-            .fields(
-                Fields::new()
-                    .row("Session", Text::plain(self.session.as_str()))
-                    .row("Folder", path_text(&self.folder))
-                    .row("Transcript", path_text(&self.transcript)),
-            )
-            .paragraph(self.counts());
-        if let (Some(started), Some(last)) = (&self.started, &self.last_activity) {
-            document = document
-                .paragraph(Text::new().muted(format!("started {started} · last activity {last}")));
-        }
-        if !self.tasks.is_empty() {
-            document = document.section(self.task_list());
-        }
-        if !self.prs.is_empty() {
-            let prs = self.prs.iter().fold(Fields::new(), |prs, pr| {
-                prs.text_row(
-                    Text::new().id(format!("{}#{}", pr.repo, pr.number)),
-                    url_text(&pr.url),
-                )
-            });
-            document = document.section(Section::new("Pull requests", Document::new().fields(prs)));
-        }
-        if let Some(prompt) = &self.last_prompt {
-            document = document.section(Section::new(
-                "Last prompt",
-                Document::new().paragraph(prompt.as_str()),
-            ));
-        }
         // A file the session changed shows once, with the changes, as in the
         // panel's files tab.
-        let read: Vec<&Touched> = self
-            .files_read
+        let read: Vec<(&str, usize)> = self
+            .facts
+            .read
             .iter()
-            .filter(|file| {
-                !self
-                    .files_changed
-                    .iter()
-                    .any(|changed| changed.path == file.path)
-            })
+            .filter(|(path, _)| !self.facts.files.iter().any(|(changed, _)| changed == path))
+            .map(|(path, count)| (path.as_str(), *count))
             .collect();
-        let changed: Vec<&Touched> = self.files_changed.iter().collect();
-        for (title, files) in [("Changed files", changed), ("Read files", read)] {
-            if !files.is_empty() {
-                document = document.section(Section::new(
-                    format!("{title}  {}", files.len()),
-                    Document::new().table(files_table(&files)),
-                ));
+        let changed: Vec<(&str, usize)> = self
+            .facts
+            .files
+            .iter()
+            .map(|(path, count)| (path.as_str(), *count))
+            .collect();
+        doc! {
+            h { (self.title.as_str()) }
+            fields {
+                "Session" => self.session.as_str(),
+                "Folder" => path_text(&self.folder),
+                "Transcript" => path_text(&self.transcript),
             }
+            p { (self.counts()) }
+            @if let (Some(started), Some(last)) = (&self.facts.started, &self.facts.last) {
+                p { muted { "started " #(started) " · last activity " #(last) } }
+            }
+            @if !self.facts.tasks.is_empty() {
+                (self.task_list())
+            }
+            @if !self.facts.prs.is_empty() {
+                section("Pull requests") {
+                    (self.pr_fields())
+                }
+            }
+            @if let Some(prompt) = &self.facts.last_prompt {
+                section("Last prompt") {
+                    p { (prompt.as_str()) }
+                }
+            }
+            (files_section("Changed files", &changed))
+            (files_section("Read files", &read))
         }
-        document
     }
 
     /// The panel's first line: the model, the branch and the counts.
     fn counts(&self) -> Text {
-        let mut parts = Vec::new();
-        if let Some(model) = &self.model {
-            parts.push(model.trim_start_matches("claude-").to_owned());
+        text! {
+            plain {
+                @if let Some(model) = &self.facts.model {
+                    (model.trim_prefix("claude-")) " · "
+                }
+                @if let Some(branch) = &self.facts.branch {
+                    "on " (branch.as_str()) " · "
+                }
+                #(self.facts.prompts) " prompts · " #(self.facts.replies) " replies"
+                @if self.facts.output_tokens > 0 {
+                    " · " #(self.facts.output_tokens) " tokens out"
+                }
+                @if self.facts.agents > 0 {
+                    " · " #(self.facts.agents) " sub-agents"
+                }
+            }
         }
-        if let Some(branch) = &self.branch {
-            parts.push(format!("on {branch}"));
-        }
-        parts.push(format!("{} prompts", self.prompts));
-        parts.push(format!("{} replies", self.replies));
-        if self.output_tokens > 0 {
-            parts.push(format!("{} tokens out", self.output_tokens));
-        }
-        if self.sub_agents > 0 {
-            parts.push(format!("{} sub-agents", self.sub_agents));
-        }
-        Text::plain(parts.join(" · "))
     }
 
     /// The tasks, each with a mark for its status, under a count of the
     /// finished ones.
-    fn task_list(&self) -> Section {
+    fn task_list(&self) -> Document {
         let done = self
+            .facts
             .tasks
             .iter()
             .filter(|task| task.status == "completed")
             .count();
-        let tasks = self.tasks.iter().fold(Fields::new(), |tasks, task| {
-            let mark = match task.status.as_str() {
-                "completed" => Text::new().success("✔"),
-                "in_progress" => Text::new().warning("●"),
-                _ => Text::new().muted("○"),
+        let tasks = self.facts.tasks.iter().fold(Fields::new(), |tasks, task| {
+            let mark = text! {
+                @match task.status.as_str() {
+                    "completed" => { success("✔") }
+                    "in_progress" => { warning("●") }
+                    _ => { muted("○") }
+                }
             };
-            tasks.text_row(mark, Text::plain(task.subject.as_str()))
+            tasks.text_row(mark, task.subject.as_str())
         });
-        Section::new(
-            format!("Tasks  {done} of {}", self.tasks.len()),
-            Document::new().fields(tasks),
-        )
+        doc! {
+            section { plain { "Tasks  " #(done) " of " #(self.facts.tasks.len()) } } {
+                (tasks)
+            }
+        }
+    }
+
+    /// The pull requests, each keyed by its `owner/repo#number` identifier.
+    fn pr_fields(&self) -> Fields {
+        self.facts.prs.iter().fold(Fields::new(), |prs, pr| {
+            prs.text_row(
+                text! { id { #(pr.repo) "#" #(pr.number) } },
+                url_text(&pr.url),
+            )
+        })
     }
 }
 
-/// The table of files, which `rawr show` prints for each list.
-fn files_table(files: &[&Touched]) -> Table {
-    files.iter().fold(
-        Table::new(["File", "Times"]).numeric_column(1),
-        |table, file| table.row([path_text(&file.path), Text::plain(file.count.to_string())]),
-    )
+/// A titled section holding a table of changed or read files and their counts.
+fn files_section(title: &str, files: &[(&str, usize)]) -> Document {
+    doc! {
+        @if !files.is_empty() {
+            section { plain { (title) "  " #(files.len()) } } {
+                table {
+                    head { "File", numeric("Times") }
+                    @for (path, count) in files.iter().copied() {
+                        row { path_text(path), { #(count) } }
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

@@ -6,18 +6,20 @@
 //! `projects/*/` says which sessions still have a transcript, and each found
 //! session's title comes from its transcript's end, read once per load.
 
-use std::borrow::Cow;
-use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
-use std::fs::{self, File};
-use std::hash::BuildHasher;
-use std::io::{BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::{
+    borrow::Cow,
+    cmp::Reverse,
+    collections::{BTreeMap, HashMap, HashSet},
+    fs::{self, File},
+    hash::BuildHasher,
+    io::{BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom},
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
 
 use anyhow::{Context, Result};
-use memchr::memmem;
-use serde::Deserialize;
+use memchr::{memchr, memmem};
+use serde::{Deserialize, Serialize};
 
 use crate::session::{Agent, UNTITLED, sanitize, transcript_title};
 
@@ -88,7 +90,7 @@ pub fn load<S: BuildHasher>(claude: &Path, live: &HashSet<String, S>) -> Result<
         Err(error) => return Err(error).with_context(|| format!("open {}", path.display())),
     };
     let now = SystemTime::now();
-    let mut sessions: HashMap<String, Found> = HashMap::new();
+    let mut sessions: BTreeMap<String, Found> = BTreeMap::new();
     for row in BufReader::new(file).split(b'\n') {
         let row = row.with_context(|| format!("read {}", path.display()))?;
         let Ok(prompt) = serde_json::from_slice::<Prompt<'_>>(&row) else {
@@ -195,13 +197,13 @@ fn title(prompt: &str) -> String {
         .find(|line| !line.is_empty())
         .map_or_default(sanitize);
     if line.is_empty() {
-        return UNTITLED.to_owned();
+        UNTITLED.to_owned()
+    } else if line.chars().count() <= TITLE_CHARS {
+        line
+    } else {
+        let cut: String = line.chars().take(TITLE_CHARS).collect();
+        format!("{}…", cut.trim_end())
     }
-    if line.chars().count() <= TITLE_CHARS {
-        return line;
-    }
-    let cut: String = line.chars().take(TITLE_CHARS).collect();
-    format!("{}…", cut.trim_end())
 }
 
 /// The sessions matching `terms`: the pane's own first, in the pane's order,
@@ -238,7 +240,7 @@ pub fn search(pane: &[Agent], catalog: &[Found], terms: &[String]) -> Vec<Agent>
 }
 
 /// A session a search found, with the line that matched.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Hit {
     /// Matched session metadata.
     pub agent: Agent,
@@ -275,7 +277,7 @@ pub fn around(text: &str, term: &str) -> String {
     });
     let start = at.saturating_sub(SNIPPET_CHARS / 3);
     let end = (start + SNIPPET_CHARS).min(chars.len());
-    let mut cut: String = chars[start..end].iter().collect();
+    let mut cut: String = chars.get(start..end).unwrap_or_default().iter().collect();
     if start > 0 {
         cut.insert(0, '…');
     }
@@ -372,7 +374,7 @@ fn scan(path: &Path, terms: &[String], stale: &impl Fn() -> bool) -> Option<Stri
         let start = if from == 0 {
             0
         } else {
-            match memchr::memchr(b'\n', &bytes) {
+            match memchr(b'\n', &bytes) {
                 Some(at) if at + 1 < bytes.len() => at + 1,
                 _ => {
                     size = size.saturating_mul(2);
@@ -405,7 +407,7 @@ fn scan(path: &Path, terms: &[String], stale: &impl Fn() -> bool) -> Option<Stri
                     let start = at.saturating_sub(SNIPPET_CHARS);
                     let end = (at + SNIPPET_CHARS * 2).min(line.len());
                     snippet = Some(
-                        String::from_utf8_lossy(&line[start..end])
+                        String::from_utf8_lossy(line.get(start..end).unwrap_or_default())
                             .replace("\\n", " ")
                             .replace("\\\"", r#"""#)
                             .replace("\\t", " "),

@@ -1,13 +1,16 @@
-use std::fmt::Write as _;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufRead, BufReader, ErrorKind, Write as _};
-use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
-use std::time::{Duration, Instant};
-use std::{env, process, thread};
+use std::{
+    fmt::Write as _,
+    fs::{self, File, OpenOptions},
+    io::{self, BufRead, BufReader, ErrorKind, Write as _},
+    os::unix::net::UnixStream,
+    path::Path,
+    thread,
+    time::{Duration, Instant},
+};
 
-use serde_json::value::RawValue;
-use serde_json::{Value, json};
+use ctl_fixture::suite;
+use rstest::rstest;
+use serde_json::{Value, json, value::RawValue};
 
 use super::{
     AHEAD, EntryId, Facts, KEEP, LINE_MOST, List, RESULT_CHARS, Reading, Said, Stretch, TEXT_CHARS,
@@ -38,11 +41,7 @@ fn transcript(turns: usize) -> String {
             turn / 100
         );
         text.push('\n');
-        let long = if turn % 5 == 0 {
-            "x".repeat(300_000)
-        } else {
-            String::new()
-        };
+        let long = if turn % 5 == 0 { "x".repeat(300_000) } else { String::new() };
         let _ = write!(
             text,
             r#"{{"type":"assistant","timestamp":"{at}","message":{{"model":"m{}","usage":{{"output_tokens":{turn}}},"content":[{{"type":"text","text":"{long}"}},{{"type":"tool_use","name":"TaskCreate","input":{{"subject":"task {turn}"}}}},{{"type":"tool_use","name":"TaskUpdate","input":{{"taskId":"{}","status":"completed"}}}},{{"type":"tool_use","id":"e{turn}","name":"Edit","input":{{"file_path":"f{}"}}}}]}}}}"#,
@@ -77,14 +76,8 @@ fn a_long_tool_result_ends_with_an_ellipsis() {
     assert!(outcome.text.ends_with('…'));
 }
 
-fn file(name: &str, text: &str) -> PathBuf {
-    let path = env::temp_dir().join(format!("rawr-facts-{name}-{}.jsonl", process::id()));
-    fs::write(&path, text).expect("write the transcript");
-    path
-}
-
 /// The facts of the whole file, read from its first line on.
-fn forward(path: &PathBuf) -> Facts {
+fn forward(path: &Path) -> Facts {
     let mut opened = File::open(path).expect("open the transcript");
     let (stretch, _) = read_forward(&mut opened, 0).expect("read the transcript");
     let mut facts = stretch.facts;
@@ -95,7 +88,9 @@ fn forward(path: &PathBuf) -> Facts {
 
 #[test]
 fn reading_back_gives_what_reading_forward_does() {
-    let path = file("back", &transcript(400));
+    let suite = suite!();
+    let root = suite.scenario("back");
+    let path = root.file("transcript.jsonl", transcript(400));
     let mut reading = Reading::default();
     assert_eq!(reading.catch_up(&path), Some(true));
     let mut steps = 0;
@@ -113,7 +108,6 @@ fn reading_back_gives_what_reading_forward_does() {
         .filter(|said| said.result.is_some())
         .count();
     assert_eq!(results, KEEP - 1);
-    let _ = fs::remove_file(path);
 }
 
 /// Every entry of the log and the activity, by id.
@@ -128,7 +122,9 @@ fn ids(facts: &Facts) -> Vec<EntryId> {
 
 #[test]
 fn a_line_read_twice_gives_the_same_ids() {
-    let path = file("ids", &transcript(40));
+    let suite = suite!();
+    let root = suite.scenario("ids");
+    let path = root.file("transcript.jsonl", transcript(40));
     let first = forward(&path);
     // Read again, from the newest line back in parts, and once more
     // from the first line.
@@ -152,12 +148,13 @@ fn a_line_read_twice_gives_the_same_ids() {
         sorted.iter().any(|id| id.index > 0),
         "a line gave more than one entry"
     );
-    let _ = fs::remove_file(path);
 }
 
 #[test]
 fn the_newest_lines_come_first() {
-    let path = file("first", &transcript(400));
+    let suite = suite!();
+    let root = suite.scenario("first");
+    let path = root.file("transcript.jsonl", transcript(400));
     let mut reading = Reading::default();
     reading.catch_up(&path).expect("catch up");
     reading.step_back(&path).expect("step back");
@@ -165,12 +162,13 @@ fn the_newest_lines_come_first() {
     assert!(!facts.whole);
     assert_eq!(facts.last_prompt.as_deref(), Some("prompt 399"));
     assert_eq!(facts.model.as_deref(), Some("m7"));
-    let _ = fs::remove_file(path);
 }
 
 #[test]
 fn every_entry_is_counted_past_the_ones_kept() {
-    let path = file("totals", &transcript(400));
+    let suite = suite!();
+    let root = suite.scenario("totals");
+    let path = root.file("large.jsonl", transcript(400));
     let mut reading = Reading::default();
     reading.catch_up(&path).expect("catch up");
     reading.step_back(&path).expect("step back");
@@ -189,10 +187,9 @@ fn every_entry_is_counted_past_the_ones_kept() {
     assert_eq!((facts.log.len(), facts.activity.len()), (KEEP, KEEP));
     assert!(facts.older(List::Log) && facts.older(List::Activity));
     assert_eq!(facts, forward(&path));
-    let _ = fs::remove_file(path);
 
     // A transcript that fits in the facts has nothing older.
-    let path = file("small", &transcript(40));
+    let path = root.file("small.jsonl", transcript(40));
     let mut reading = Reading::default();
     reading.catch_up(&path).expect("catch up");
     while !reading.whole() {
@@ -201,7 +198,6 @@ fn every_entry_is_counted_past_the_ones_kept() {
     let facts = reading.facts();
     assert_eq!(facts.activity_total, 40);
     assert!(!facts.older(List::Log) && !facts.older(List::Activity));
-    let _ = fs::remove_file(path);
 }
 
 /// One line of a transcript.
@@ -266,49 +262,43 @@ fn of(facts: &Facts, list: List) -> Vec<Said> {
     facts.entries(list).to_vec()
 }
 
-#[test]
-fn a_page_holds_the_entries_before_the_one_asked() {
+#[rstest]
+#[case::activity(List::Activity, 700)]
+#[case::log(List::Log, 850)]
+fn a_page_holds_the_entries_before_the_one_asked(#[case] list: List, #[case] ended: usize) {
+    let suite = suite!();
+    let root = suite.scenario("older");
     let all = turns(1000);
-    let path = file("older", &all.concat());
+    let path = root.file("transcript.jsonl", all.concat());
     // The same lines, ending where the page ends, read as the daemon reads
     // them for the facts.
-    let ends = |turns: usize| forward(&file("prefix", &all[..turns].concat()));
+    let prefix = root.file("prefix.jsonl", all[..ended].concat());
     let window = forward(&path);
-    for (list, ended) in [(List::Activity, 700), (List::Log, 850)] {
-        let first = of(&window, list)[0].id;
-        let got = page(&path, Way::Older, list, first, 100).expect("a page");
-        assert_eq!(got.entries, of(&ends(ended), list)[200..], "{list:?}");
-        assert!(got.more, "{list:?}");
+    let first = of(&window, list)[0].id;
+    let got = page(&path, Way::Older, list, first, 100).expect("a page");
+    assert_eq!(got.entries, of(&forward(&prefix), list)[200..], "{list:?}");
+    assert!(got.more, "{list:?}");
+    if list == List::Activity {
+        // Counted from the newest of 1,000 calls, the newest 300 are held, and
+        // the page is calls 301 to 400.
+        let texts: Vec<_> = got.entries.iter().map(|said| said.text.as_str()).collect();
+        assert_eq!(texts.first(), Some(&"echo 600"));
+        assert_eq!(texts.last(), Some(&"echo 699"));
+        assert!(got.entries.iter().all(|said| said.result.is_some()));
     }
-    let got = page(
-        &path,
-        Way::Older,
-        List::Activity,
-        of(&window, List::Activity)[0].id,
-        100,
-    )
-    .expect("a page");
-    // Counted from the newest of 1,000 calls, the newest 300 are held, and
-    // the page is calls 301 to 400.
-    let texts: Vec<_> = got.entries.iter().map(|said| said.text.as_str()).collect();
-    assert_eq!(texts.first(), Some(&"echo 600"));
-    assert_eq!(texts.last(), Some(&"echo 699"));
-    assert!(got.entries.iter().all(|said| said.result.is_some()));
-    let _ = fs::remove_file(path);
-    let _ =
-        fs::remove_file(env::temp_dir().join(format!("rawr-facts-prefix-{}.jsonl", process::id())));
 }
 
 #[test]
 fn the_first_entries_of_a_session() {
-    let path = file("first-entries", &turns(3).concat());
+    let suite = suite!();
+    let root = suite.scenario("first-entries");
+    let path = root.file("transcript.jsonl", turns(3).concat());
     let all = of(&forward(&path), List::Activity);
     let got = page(&path, Way::Older, List::Activity, all[1].id, 100).expect("a page");
     assert_eq!(got.entries, all[..1]);
     assert!(!got.more);
     let got = page(&path, Way::Older, List::Activity, all[0].id, 100).expect("a page");
     assert_eq!((got.entries.len(), got.more), (0, false));
-    let _ = fs::remove_file(path);
 }
 
 /// A reply with the calls `one` and `two`, then the result of `one`, that
@@ -330,7 +320,9 @@ fn two_calls(between: &str, one_out: &str) -> String {
 
 #[test]
 fn a_result_just_past_the_page() {
-    let path = file("past", &two_calls("", "one out"));
+    let suite = suite!();
+    let root = suite.scenario("past");
+    let path = root.file("transcript.jsonl", two_calls("", "one out"));
     let both = of(&forward(&path), List::Activity);
     // The page ends inside the reply that makes both calls, so the result
     // of the first is on a line after the page's last.
@@ -345,37 +337,40 @@ fn a_result_just_past_the_page() {
         Some("one out")
     );
     assert!(!got.more);
-    let _ = fs::remove_file(path);
 }
 
 #[test]
 fn a_result_far_past_the_page_is_left_out() {
+    let suite = suite!();
+    let root = suite.scenario("far");
     let filler = line(&json!({
         "type": "user",
         "timestamp": "2026-01-01T00:00:01Z",
         "message": {"content": [{"type": "text", "text": "x".repeat(usize::try_from(AHEAD).expect("a size"))}]},
     }));
-    let path = file("far", &two_calls(&filler, "one out"));
+    let path = root.file("transcript.jsonl", two_calls(&filler, "one out"));
     let both = of(&forward(&path), List::Activity);
     let got = page(&path, Way::Older, List::Activity, both[1].id, 100).expect("a page");
     assert_eq!(got.entries.len(), 1);
     assert_eq!(got.entries[0].result, None);
-    let _ = fs::remove_file(path);
 }
 
 #[test]
 fn a_result_in_a_line_longer_than_the_cap_is_left_out() {
+    let suite = suite!();
+    let root = suite.scenario("long");
     let long = "x".repeat(usize::try_from(LINE_MOST).expect("a size") + (1 << 20));
-    let path = file("long", &two_calls("", &long));
+    let path = root.file("transcript.jsonl", two_calls("", &long));
     let both = of(&forward(&path), List::Activity);
     let got = page(&path, Way::Older, List::Activity, both[1].id, 100).expect("a page");
     assert_eq!(got.entries.len(), 1);
     assert_eq!(got.entries[0].result, None);
-    let _ = fs::remove_file(path);
 }
 
 #[test]
 fn a_page_of_a_sparse_list_stops_at_the_cap_and_the_next_goes_on() {
+    let suite = suite!();
+    let root = suite.scenario("sparse");
     // Ten prompts, each followed by a call that gives no entry of the
     // conversation and a result of 1.5 MiB.
     let turns: Vec<String> = (0..10)
@@ -388,7 +383,7 @@ fn a_page_of_a_sparse_list_stops_at_the_cap_and_the_next_goes_on() {
             .concat()
         })
         .collect();
-    let path = file("sparse", &turns.concat());
+    let path = root.file("transcript.jsonl", turns.concat());
     let last = of(&forward(&path), List::Log)[9].id;
     let mut at = last;
     let mut found = Vec::new();
@@ -412,12 +407,13 @@ fn a_page_of_a_sparse_list_stops_at_the_cap_and_the_next_goes_on() {
     assert!(pages > 2);
     let expected: Vec<String> = (0..9).map(|turn| format!("prompt {turn}")).collect();
     assert_eq!(found, expected);
-    let _ = fs::remove_file(path);
 }
 
 #[test]
 fn pages_chain_back_to_the_first_line() {
-    let path = file("chain", &turns(1000).concat());
+    let suite = suite!();
+    let root = suite.scenario("chain");
+    let path = root.file("transcript.jsonl", turns(1000).concat());
     let window = of(&forward(&path), List::Activity);
     let mut at = window[0].id;
     let mut texts = Vec::new();
@@ -437,12 +433,13 @@ fn pages_chain_back_to_the_first_line() {
     assert_eq!(pages, 7);
     let expected: Vec<String> = (0..700).map(|turn| format!("echo {turn}")).collect();
     assert_eq!(texts, expected);
-    let _ = fs::remove_file(path);
 }
 
 #[test]
 fn a_newer_page_reloads_what_follows_an_entry() {
-    let path = file("newer", &turns(1000).concat());
+    let suite = suite!();
+    let root = suite.scenario("newer");
+    let path = root.file("transcript.jsonl", turns(1000).concat());
     let window = of(&forward(&path), List::Activity);
     let got = page(&path, Way::Newer, List::Activity, window[10].id, 50).expect("a page");
     assert_eq!(got.entries, window[11..61]);
@@ -453,13 +450,14 @@ fn a_newer_page_reloads_what_follows_an_entry() {
     let log = of(&forward(&path), List::Log);
     let got = page(&path, Way::Newer, List::Log, log[10].id, 50).expect("a page");
     assert_eq!(got.entries, log[11..61]);
-    let _ = fs::remove_file(path);
 }
 
 #[test]
 fn a_page_around_the_start_or_the_end_gives_the_hundred_nearest_that_edge() {
+    let suite = suite!();
+    let root = suite.scenario("around-ends");
     let text = turns(250).concat();
-    let path = file("around-ends", &text);
+    let path = root.file("transcript.jsonl", &text);
     let calls = of(&forward(&path), List::Activity);
     assert_eq!(calls.len(), 250);
     let start = around(&path, List::Activity, 0, 100).expect("a page");
@@ -474,66 +472,69 @@ fn a_page_around_the_start_or_the_end_gives_the_hundred_nearest_that_edge() {
     // A place past the end is the end.
     let past = around(&path, List::Activity, u64::MAX, 100).expect("a page");
     assert_eq!(past, end);
-    let _ = fs::remove_file(path);
 }
 
-#[test]
-fn a_page_around_the_middle_has_the_entries_either_side_of_the_place() {
-    let all = turns(250);
-    let text = all.concat();
-    let path = file("around-middle", &text);
+#[rstest]
+#[case::quarter(250_000)]
+#[case::half(500_000)]
+#[case::three_quarters(731_000)]
+fn a_page_around_the_middle_has_the_entries_either_side_of_the_place(#[case] share: usize) {
+    let suite = suite!();
+    let root = suite.scenario("around-middle");
+    let text = turns(250).concat();
+    let path = root.file("transcript.jsonl", &text);
     let calls = of(&forward(&path), List::Activity);
-    for share in [250_000, 500_000, 731_000] {
-        let byte = text.len() * share / 1_000_000;
-        let at = u64::try_from(byte).expect("a size");
-        let got = around(&path, List::Activity, at, 100).expect("a page");
-        assert_eq!(got.entries.len(), 100, "{share}");
-        assert!(got.older && got.newer, "{share}");
-        // The entries follow one another in the transcript.
-        let first = calls
-            .iter()
-            .position(|said| said.id == got.entries[0].id)
-            .expect("an entry of the transcript");
-        assert_eq!(got.entries, calls[first..first + 100], "{share}");
-        // The place is the first entry at or after the line the byte is
-        // in, and half the page is before it.
-        let line = text[..byte].rfind('\n').map_or(0, |at| at + 1);
-        let place = got.place.expect("a place");
-        assert!(
-            place.line >= u64::try_from(line).expect("a small number"),
-            "{share}"
-        );
-        let at = got.entries.iter().position(|said| said.id == place);
-        assert_eq!(at, Some(50), "{share}");
-        assert!(got.entries[49].id.line < u64::try_from(line).expect("a small number"));
-    }
-    let _ = fs::remove_file(path);
+    let byte = text.len() * share / 1_000_000;
+    let at = u64::try_from(byte).expect("a size");
+    let got = around(&path, List::Activity, at, 100).expect("a page");
+    assert_eq!(got.entries.len(), 100, "{share}");
+    assert!(got.older && got.newer, "{share}");
+    // The entries follow one another in the transcript.
+    let first = calls
+        .iter()
+        .position(|said| said.id == got.entries[0].id)
+        .expect("an entry of the transcript");
+    assert_eq!(got.entries, calls[first..first + 100], "{share}");
+    // The place is the first entry at or after the line the byte is
+    // in, and half the page is before it.
+    let line = text[..byte].rfind('\n').map_or(0, |at| at + 1);
+    let place = got.place.expect("a place");
+    assert!(
+        place.line >= u64::try_from(line).expect("a small number"),
+        "{share}"
+    );
+    let at = got.entries.iter().position(|said| said.id == place);
+    assert_eq!(at, Some(50), "{share}");
+    assert!(got.entries[49].id.line < u64::try_from(line).expect("a small number"));
 }
 
 #[test]
 fn a_page_around_a_byte_in_a_line_not_yet_whole_stops_before_it() {
+    let suite = suite!();
+    let root = suite.scenario("around-partial");
     let mut text = turns(250).concat();
-    let calls = of(&forward(&file("around-whole", &text)), List::Activity);
+    let whole = root.file("whole.jsonl", &text);
+    let calls = of(&forward(&whole), List::Activity);
     text.push_str(r#"{"type":"assistant","message":{"content":[{"type":"tool_"#);
-    let path = file("around-partial", &text);
+    let path = root.file("partial.jsonl", &text);
     let got = around(&path, List::Activity, u64::MAX, 100).expect("a page");
     assert_eq!(got.entries, calls[150..]);
     // A transcript of one line with no break has nothing to give.
-    let only = file("around-one", r#"{"type":"user""#);
+    let only = root.file("one.jsonl", r#"{"type":"user""#);
     let got = around(&only, List::Log, 500_000, 100).expect("a page");
     assert_eq!(got.entries, []);
     assert_eq!(got.place, None);
-    let _ = fs::remove_file(path);
-    let _ = fs::remove_file(only);
 }
 
 #[test]
 fn a_page_around_a_place_in_a_line_longer_than_the_cap_gives_entries_not_an_error() {
+    let suite = suite!();
+    let root = suite.scenario("around-long");
     let before = turns(100).concat();
     // A prompt 1 MiB over the most a line is read back, then more turns.
     let long = prompt(&"x".repeat(usize::try_from(LINE_MOST).expect("a size") + (1 << 20)));
     let text = [before.as_str(), long.as_str(), turns(100).concat().as_str()].concat();
-    let path = file("around-long", &text);
+    let path = root.file("transcript.jsonl", &text);
     let calls = of(&forward(&path), List::Activity);
     assert_eq!(calls.len(), 200);
     // A byte in the line's tail, more than the cap past where it starts.
@@ -543,14 +544,15 @@ fn a_page_around_a_place_in_a_line_longer_than_the_cap_gives_entries_not_an_erro
     assert_eq!(got.place, Some(calls[100].id));
     assert_eq!(got.entries, calls[50..150]);
     assert!(got.older && got.newer);
-    let _ = fs::remove_file(path);
 }
 
 #[test]
 fn a_page_around_a_place_in_a_last_line_longer_than_the_cap_gives_the_entries_before_it() {
+    let suite = suite!();
+    let root = suite.scenario("around-last-long");
     let long = prompt(&"x".repeat(usize::try_from(LINE_MOST).expect("a size") + (1 << 20)));
     let text = [turns(100).concat().as_str(), long.as_str()].concat();
-    let path = file("around-last-long", &text);
+    let path = root.file("transcript.jsonl", &text);
     let calls = of(&forward(&path), List::Activity);
     assert_eq!(calls.len(), 100);
     // A byte in the tail of the last line, more than the cap past its
@@ -559,16 +561,17 @@ fn a_page_around_a_place_in_a_last_line_longer_than_the_cap_gives_the_entries_be
     let got = around(&path, List::Activity, at, 100).expect("a page, not an error");
     assert_eq!(got.entries, calls);
     assert_eq!(got.place, Some(calls[99].id));
-    let _ = fs::remove_file(path);
 }
 
 #[test]
 fn a_page_around_a_place_in_a_last_line_over_the_cap_not_yet_whole_stops_before_it() {
+    let suite = suite!();
+    let root = suite.scenario("around-last-partial");
     let whole = turns(100).concat();
     let long = prompt(&"x".repeat(usize::try_from(LINE_MOST).expect("a size") + (1 << 20)));
     // The line has no line break yet.
     let text = [whole.as_str(), long.trim_end()].concat();
-    let path = file("around-last-partial", &text);
+    let path = root.file("transcript.jsonl", &text);
     // A prompt and a reply for each turn.
     let said = of(&forward(&path), List::Log);
     assert_eq!(said.len(), 200);
@@ -576,19 +579,22 @@ fn a_page_around_a_place_in_a_last_line_over_the_cap_not_yet_whole_stops_before_
     let got = around(&path, List::Log, at, 100).expect("a page, not an error");
     assert_eq!(got.entries, said[100..]);
     assert_eq!(got.place, Some(said[199].id));
-    let _ = fs::remove_file(path);
 }
 
 #[test]
 fn a_page_around_a_transcript_that_is_gone_is_an_error() {
-    let path = env::temp_dir().join("rawr-facts-around-gone.jsonl");
+    let suite = suite!();
+    let root = suite.scenario("around-gone");
+    let path = root.join("gone.jsonl");
     let error = around(&path, List::Log, 0, 100).expect_err("no page");
     assert_eq!(error.kind(), ErrorKind::NotFound);
 }
 
 #[test]
 fn a_page_of_a_transcript_that_is_gone_is_an_error() {
-    let path = env::temp_dir().join("rawr-facts-gone.jsonl");
+    let suite = suite!();
+    let root = suite.scenario("gone");
+    let path = root.join("gone.jsonl");
     let id = EntryId { line: 0, index: 0 };
     let error = page(&path, Way::Older, List::Log, id, 100).expect_err("no page");
     assert_eq!(error.kind(), ErrorKind::NotFound);
@@ -621,6 +627,8 @@ fn p95(times: &mut [Duration]) -> Duration {
     reason = "one run that writes the transcript, serves the pages and times them"
 )]
 fn page_round_trip_on_a_transcript_of_fifty_megabytes() {
+    let suite = suite!();
+    let root = suite.scenario("timing");
     // Turns of a prompt, a reply with a call, and its result, until the
     // transcript is 50 MB; the offsets of the lines the pages start at.
     let mut body = String::new();
@@ -638,7 +646,7 @@ fn page_round_trip_on_a_transcript_of_fifty_megabytes() {
         body.push_str(&output(&format!("c{turn}"), &out));
         starts.push((prompt_at, reply_at));
     }
-    let path = file("timing", &body);
+    let path = root.file("transcript.jsonl", &body);
     let turns = starts.len();
     drop(body);
     let (client, server) = UnixStream::pair().expect("a socket pair");
@@ -733,16 +741,17 @@ fn page_round_trip_on_a_transcript_of_fifty_megabytes() {
         "{turns} turns, {} MiB; 400 pages of 100 entries: median {median:?}, p95 {p95:?}, max {slowest:?}",
         size >> 20,
     );
-    let _ = fs::remove_file(path);
     assert!(p95 < Duration::from_millis(20), "p95 {p95:?}");
 }
 
 #[test]
 fn lines_written_later_add_to_a_partial_read() {
+    let suite = suite!();
+    let root = suite.scenario("grow");
     let all = transcript(400);
     let cut = all.len() / 2 + 3;
     // The cut falls inside a line, which waits until it is whole.
-    let path = file("grow", &all[..cut]);
+    let path = root.file("transcript.jsonl", &all[..cut]);
     let mut reading = Reading::default();
     reading.catch_up(&path).expect("catch up");
     reading.step_back(&path).expect("step back");
@@ -757,5 +766,4 @@ fn lines_written_later_add_to_a_partial_read() {
     }
     assert_eq!(reading.facts(), forward(&path));
     assert_eq!(reading.catch_up(&path), Some(false));
-    let _ = fs::remove_file(path);
 }

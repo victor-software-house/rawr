@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use rawr_core::session::{self, SessionId};
 use serde::Serialize;
 
@@ -135,7 +135,7 @@ pub fn shown(client: &mut Client, session_id: &str, block_id: &str, window_id: &
         .zoomed_block_id
         .as_deref()
         .is_some_and(|zoomed| zoomed != block_id);
-    anyhow::ensure!(
+    ensure!(
         active && !covered && !layer.minimized(),
         "the pane did not come into view, so rawr stayed where it is"
     );

@@ -2,21 +2,29 @@
 //! answers or when it speaks an older protocol, and reconnecting when it
 //! goes.
 
-use std::cmp::Ordering;
-use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::Shutdown;
-use std::os::unix::net::UnixStream;
-use std::path::Path;
-use std::process::{Command, Stdio};
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, Instant};
-use std::{env, thread};
+use std::{
+    cmp::Ordering,
+    env,
+    fs::{self, File},
+    io::{BufRead, BufReader, Read, Write},
+    net::Shutdown,
+    os::unix::net::UnixStream,
+    path::Path,
+    process::{Command, Stdio},
+    slice,
+    sync::{
+        Mutex, PoisonError,
+        mpsc::{self, Receiver, Sender},
+    },
+    thread,
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context, Result, bail};
-use rawr_core::protocol::{Carry, FromDaemon, Here, PROTOCOL, Role, ToDaemon, folder, socket};
-use rawr_core::session::Agent;
+use rawr_core::{
+    protocol::{Carry, FromDaemon, Here, PROTOCOL, Role, ToDaemon, folder, socket},
+    session::Agent,
+};
 
 /// How long a client waits for a daemon it started to say `ready`.
 const READY: Duration = Duration::from_secs(5);
@@ -100,12 +108,7 @@ fn keep(
     let mut wait = BACKOFF.0;
     loop {
         let why = match connect(path, view, role) {
-            Ok(Connection::Welcomed(Welcomed {
-                stream,
-                view: id,
-                carry,
-                focused,
-            })) => {
+            Ok(Connection::Welcomed(Welcomed(stream, id, carry, focused))) => {
                 wait = BACKOFF.0;
                 // A reconnect asks for the same view.
                 view = Some(id);
@@ -210,19 +213,15 @@ pub fn exec_in(block: &str, agent: &Agent, marker: &Path) -> Result<bool> {
 }
 
 fn exec_in_at(path: &Path, block: &str, agent: &Agent, marker: &Path) -> Result<bool> {
-    let Ok(stream) = UnixStream::connect(path) else {
-        return Ok(false);
-    };
     // The asker is no window: its hello names no pane, so the daemon never
     // picks it as the window of one.
-    let Hello::Welcome(Welcomed {
-        mut stream,
-        view: _,
-        carry: _,
-        focused: _,
-    }) = hello(stream, None, None, &Role::Full)?
-    else {
-        return Ok(false);
+    let mut stream = match UnixStream::connect(path)
+        .ok()
+        .map(|stream| hello(stream, None, None, &Role::Full))
+        .transpose()?
+    {
+        Some(Hello::Welcome(Welcomed(stream, _, _, _))) => stream,
+        Some(Hello::Refused(..)) | None => return Ok(false),
     };
     write(
         &mut stream,
@@ -264,13 +263,14 @@ fn connect(path: &Path, view: Option<u64>, role: &Role) -> Result<Connection> {
     lock.lock().context("wait for start.lock")?;
     // Another window may have started one while this one waited.
     if let Some(connection) = join(path, view, here.as_ref(), role)? {
-        return Ok(connection);
-    }
-    spawn()?;
-    let stream = UnixStream::connect(path).context("connect to the rawr daemon")?;
-    match hello(stream, view, here, role)? {
-        Hello::Welcome(welcomed) => Ok(Connection::Welcomed(welcomed)),
-        Hello::Refused(..) => bail!("the rawr daemon it started refused this window"),
+        Ok(connection)
+    } else {
+        spawn()?;
+        let stream = UnixStream::connect(path).context("connect to the rawr daemon")?;
+        match hello(stream, view, here, role)? {
+            Hello::Welcome(welcomed) => Ok(Connection::Welcomed(welcomed)),
+            Hello::Refused(..) => bail!("the rawr daemon it started refused this window"),
+        }
     }
 }
 
@@ -329,13 +329,9 @@ fn answer_refusal(mut stream: UnixStream, path: &Path, theirs: u32) -> Result<Re
     }
 }
 
-/// A connection the daemon welcomed, with the window's view.
-struct Welcomed {
-    stream: UnixStream,
-    view: u64,
-    carry: Option<Carry>,
-    focused: Option<bool>,
-}
+/// A connection the daemon welcomed, with the window's view, carried state,
+/// and initial focus status.
+struct Welcomed(UnixStream, u64, Option<Carry>, Option<bool>);
 
 enum Hello {
     Welcome(Welcomed),
@@ -364,13 +360,14 @@ fn hello(
     // Byte by byte: the daemon sends the panes right after the welcome, and
     // a buffered reader dropped here would take them with it.
     let mut line = Vec::new();
-    let mut byte = [0_u8];
-    while byte[0] != b'\n' {
-        let read = Read::read(&mut stream, &mut byte).context("read the welcome")?;
+    let mut byte = 0_u8;
+    while byte != b'\n' {
+        let read =
+            Read::read(&mut stream, slice::from_mut(&mut byte)).context("read the welcome")?;
         if read == 0 {
             bail!("the rawr daemon closed the connection");
         }
-        line.push(byte[0]);
+        line.push(byte);
     }
     stream
         .set_read_timeout(None)
@@ -380,12 +377,7 @@ fn hello(
             view,
             carry,
             focused,
-        } => Ok(Hello::Welcome(Welcomed {
-            stream,
-            view,
-            carry,
-            focused,
-        })),
+        } => Ok(Hello::Welcome(Welcomed(stream, view, carry, focused))),
         FromDaemon::Refused { protocol } => Ok(Hello::Refused(stream, protocol)),
         FromDaemon::Exec {
             agent: _,

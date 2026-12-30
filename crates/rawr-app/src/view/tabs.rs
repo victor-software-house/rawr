@@ -3,22 +3,27 @@
 
 use std::mem;
 
-use ratatui::Frame;
-use ratatui::layout::Rect;
-use ratatui::style::Style;
-use ratatui::text::{Line, Span};
-use rawr_core::facts::List;
-use rawr_core::session::Agent;
-use rawr_core::status::Status;
+use ratatui::{
+    Frame,
+    layout::Rect,
+    style::Style,
+    text::{Line, Span},
+};
+use rawr_core::{facts::List, session::Agent, status::Status};
 
-use super::entries::{Source, UNSEARCHED, said};
-use super::files::files;
-use super::format::{Rows, thousands, top_of, truncate, when, wrap};
-use super::{Completeness, Hits, put};
-use crate::history::{History, Reach};
-use crate::layouts::Layouts;
-use crate::state::{Anchor, App, Focus, Seek, Tab, Target};
-use crate::theme::{self, ChipTone};
+use super::{
+    Completeness, Hits,
+    entries::{Source, UNSEARCHED, said},
+    files::files,
+    format::{Rows, thousands, top_of, truncate, when, wrap},
+    put,
+};
+use crate::{
+    history::{History, Reach},
+    layouts::Layouts,
+    state::{Anchor, App, Focus, Seek, Tab, Target},
+    theme::{self, ChipTone},
+};
 
 /// How many entries a list has: in the whole transcript, or in the part read
 /// so far with a `+` while the rest is still being read.
@@ -42,11 +47,7 @@ pub(super) fn tabs(
     let mut x = area.x;
     for tab in Tab::ALL {
         let count = counts.map(|(counts, partial)| {
-            let completeness = if partial {
-                Completeness::Partial
-            } else {
-                Completeness::Complete
-            };
+            let completeness = if partial { Completeness::Partial } else { Completeness::Complete };
             match tab {
                 Tab::Overview => None,
                 Tab::Prompts => Some(counted(counts.log, completeness)),
@@ -65,7 +66,7 @@ pub(super) fn tabs(
             break;
         }
         let cell = Rect { x, width, ..area };
-        let current = tab == app.tab;
+        let current = tab == app.view.tab;
         let hovered = app.hover == Some(Target::Tab(tab));
         let style = theme::chip(if current {
             ChipTone::Active
@@ -139,7 +140,7 @@ pub(super) fn tab_lines(
     // whether a filter ended the loading of older ones.
     let mut reach = None;
     let mut unsearched = false;
-    match app.tab {
+    match app.view.tab {
         Tab::Overview => {
             let mut first = Vec::new();
             if let Some(model) = &facts.model {
@@ -217,11 +218,7 @@ pub(super) fn tab_lines(
             }
         }
         Tab::Prompts | Tab::Activity => {
-            let list = if app.tab == Tab::Prompts {
-                List::Log
-            } else {
-                List::Activity
-            };
+            let list = if app.view.tab == Tab::Prompts { List::Log } else { List::Activity };
             let source = Source {
                 list,
                 entries: facts.entries(list),
@@ -230,20 +227,10 @@ pub(super) fn tab_lines(
             };
             unsearched = source.unsearched;
             let entries = said(app, layouts, open, source, width, height);
-            reach = entries.reach;
             if entries.total > 0 {
-                return Body {
-                    lines: entries.lines,
-                    offset: 0,
-                    bar: entries.bar,
-                    top: entries.top,
-                    anchor: entries.anchor,
-                    reach: entries.reach,
-                    seek: entries.seek,
-                    prs_at: None,
-                    rows: entries.rows,
-                };
+                return entries.body;
             }
+            reach = entries.body.reach;
         }
         Tab::Files => files(&mut lines, &mut rows, app, facts, cwd, width),
     }

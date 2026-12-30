@@ -1,0 +1,5 @@
+---
+source: crates/rawr-app/src/view/tests/header.rs
+expression: "rows[3].trim_end()"
+---
+ ▌ ○  │ ○ Idle  alpha/one · Fix login

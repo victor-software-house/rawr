@@ -22,9 +22,9 @@ jobs:
       pull-requests: write # the Version PR without the App
       id-token: write # the called workflow's publish job requests it
       attestations: write # tarball build-provenance attestations requested by verctl
-    uses: victor-software-house/verctl/.github/workflows/release.yml@d075432b3a0de6dd282c2c6065cc518a2dbe9399 # v0.10.0-rc.14
+    uses: victor-software-house/verctl/.github/workflows/release.yml@83bc5f3f237b91ea5e458d3410c5a2b853e41729 # v0.10.0-rc.25
     with:
-      mise-version: 2026.11.16
+      mise-version: 2026.12.20
       mise-env: ci,release
       crates-io-trusted-publishing: true
     # The App token opens the Version PR so that its CI starts; a PR opened
@@ -32,8 +32,6 @@ jobs:
     secrets:
       app-client-id: ${{ secrets.CHANGESET_VERSION_APP_CLIENT_ID }}
       app-private-key: ${{ secrets.CHANGESET_VERSION_APP_PRIVATE_KEY }}
-      release-mirror-url: ${{ secrets.RELEASE_MIRROR_URL }}
-      release-mirror-ci-key: ${{ secrets.RELEASE_MIRROR_CI_KEY }}
 
   # Points the rawr formula in victor-software-house/homebrew-tap at the
   # version Cargo.toml holds, whenever the tap's formula names another one and

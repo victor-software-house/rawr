@@ -1,17 +1,24 @@
 //! Shared background workers for transcript facts, paging, and catalog search.
 
-use std::collections::HashSet;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::Receiver;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
-use std::{fs, io, thread};
+use std::{
+    collections::HashSet,
+    fs, io,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+        mpsc::Receiver,
+    },
+    thread,
+    time::{Duration, Instant, SystemTime},
+};
 
-use rawr_core::catalog::{self, Found};
-use rawr_core::facts::{self, EntryId, List, Way};
-use rawr_core::protocol::FromDaemon;
-use rawr_core::session;
+use rawr_core::{
+    catalog::{self, Found},
+    facts::{self, EntryId, List, Way},
+    protocol::FromDaemon,
+    session,
+};
 
 use super::state::{FactsJob, Hub, PageJob, SearchJob, hold};
 
@@ -25,21 +32,25 @@ const SEARCH_WORKERS: usize = 2;
 /// One page a window asked for.
 pub(super) enum Job {
     /// The entries just before or after an entry.
-    Page {
+    Page(PathBuf, Way, List, EntryId, usize),
+    /// The entries nearest a place in the transcript.
+    Around(PathBuf, List, u64, usize, u64),
+}
+
+impl Job {
+    pub(super) const fn page(
         path: PathBuf,
         way: Way,
         list: List,
         at: EntryId,
         count: usize,
-    },
-    /// The entries nearest a place in the transcript.
-    Around {
-        path: PathBuf,
-        list: List,
-        at: u64,
-        count: usize,
-        ask: u64,
-    },
+    ) -> Self {
+        Self::Page(path, way, list, at, count)
+    }
+
+    pub(super) const fn around(path: PathBuf, list: List, at: u64, count: usize, ask: u64) -> Self {
+        Self::Around(path, list, at, count, ask)
+    }
 }
 
 pub(super) fn spawn_shared_workers(
@@ -98,58 +109,36 @@ pub(super) fn spawn_shared_workers(
 
 pub(super) fn answer_page(job: Job) -> FromDaemon {
     match job {
-        Job::Page {
-            path,
-            way,
-            list,
-            at,
-            count,
-        } => match facts::page(&path, way, list, at, count) {
-            Ok(page) => FromDaemon::Page {
+        Job::Page(path, way, list, at, count) => {
+            let (entries, more, failed) = match facts::page(&path, way, list, at, count) {
+                Ok(page) => (page.entries, page.more, None),
+                Err(error) => (Vec::new(), true, Some(unreadable(&path, &error))),
+            };
+            FromDaemon::Page {
+                path,
                 list,
                 way,
                 at,
-                entries: page.entries,
-                more: page.more,
-                failed: None,
+                entries,
+                more,
+                failed,
+            }
+        }
+        Job::Around(path, list, at, count, ask) => {
+            let (entries, older, place, failed) = match facts::around(&path, list, at, count) {
+                Ok(page) => (page.entries, page.older, page.place, None),
+                Err(error) => (Vec::new(), true, None, Some(unreadable(&path, &error))),
+            };
+            FromDaemon::Around {
                 path,
-            },
-            Err(error) => FromDaemon::Page {
-                failed: Some(unreadable(&path, &error)),
-                list,
-                way,
-                at,
-                entries: Vec::new(),
-                more: true,
-                path,
-            },
-        },
-        Job::Around {
-            path,
-            list,
-            at,
-            count,
-            ask,
-        } => match facts::around(&path, list, at, count) {
-            Ok(page) => FromDaemon::Around {
                 list,
                 ask,
-                entries: page.entries,
-                older: page.older,
-                place: page.place,
-                failed: None,
-                path,
-            },
-            Err(error) => FromDaemon::Around {
-                failed: Some(unreadable(&path, &error)),
-                list,
-                ask,
-                entries: Vec::new(),
-                older: true,
-                place: None,
-                path,
-            },
-        },
+                entries,
+                older,
+                place,
+                failed,
+            }
+        }
     }
 }
 
@@ -207,33 +196,46 @@ pub(super) fn fresh(stored: Option<SystemTime>, now: Option<SystemTime>) -> bool
     stored == now
 }
 
+fn load_catalog_from(hub: &Hub, dir: &Path) -> Option<Arc<[Found]>> {
+    let modified = fs::metadata(dir.join("history.jsonl"))
+        .and_then(|meta| meta.modified())
+        .ok();
+    let mut held = hold(&hub.catalog);
+    let result = match held.as_ref() {
+        Some((stored, catalog)) if fresh(*stored, modified) => Some(Arc::clone(catalog)),
+        Some(_) | None => {
+            let found: Arc<[Found]> = Arc::from(catalog::load(dir, &HashSet::new()).ok()?);
+            *held = Some((modified, Arc::clone(&found)));
+            Some(found)
+        }
+    };
+    drop(held);
+    result
+}
+
 fn search(
     hub: &Hub,
+    client_id: u64,
+    generation: &AtomicU64,
+    request: (u64, String, Option<String>),
+) {
+    let Ok(dir) = session::claude_dir() else {
+        return;
+    };
+    search_in(hub, &dir, client_id, generation, request);
+}
+
+fn search_in(
+    hub: &Hub,
+    dir: &Path,
     client_id: u64,
     generation: &AtomicU64,
     (id, query, pane): (u64, String, Option<String>),
 ) {
     let stale = || generation.load(Ordering::Acquire) != id;
     let terms = catalog::terms(&query);
-    let Ok(dir) = session::claude_dir() else {
+    let Some(catalog) = load_catalog_from(hub, dir) else {
         return;
-    };
-    let modified = fs::metadata(dir.join("history.jsonl"))
-        .and_then(|meta| meta.modified())
-        .ok();
-    let catalog = {
-        let mut held = hold(&hub.catalog);
-        match held.as_ref() {
-            Some((stored, catalog)) if fresh(*stored, modified) => Arc::clone(catalog),
-            Some(_) | None => {
-                let Ok(found) = catalog::load(&dir, &HashSet::new()) else {
-                    return;
-                };
-                let found: Arc<[Found]> = Arc::from(found);
-                *held = Some((modified, Arc::clone(&found)));
-                found
-            }
-        }
     };
     if terms.is_empty() || stale() {
         let _ = hub.send_to(
@@ -245,8 +247,27 @@ fn search(
                 total: 0,
             },
         );
-        return;
+    } else {
+        stream_search(
+            hub,
+            (client_id, id),
+            &catalog,
+            &terms,
+            pane.as_deref(),
+            stale,
+        );
     }
+}
+
+fn stream_search(
+    hub: &Hub,
+    target: (u64, u64),
+    catalog: &[Found],
+    terms: &[String],
+    pane: Option<&str>,
+    stale: impl Fn() -> bool + Copy,
+) {
+    let (client_id, id) = target;
     let first: Vec<_> = pane
         .and_then(|block| {
             hold(&hub.state)
@@ -262,7 +283,7 @@ fn search(
                 })
         })
         .unwrap_or_default();
-    let hits = catalog::hits(&first, &catalog, &terms);
+    let hits = catalog::hits(&first, catalog, terms);
     let skip: HashSet<String> = hits
         .iter()
         .map(|hit| hit.agent.session_id.clone())
@@ -282,9 +303,9 @@ fn search(
     let mut read = 0;
     for chunk in catalog.chunks(4) {
         if stale() {
-            return;
+            break;
         }
-        let hits = catalog::deep(chunk, &terms, &skip, stale);
+        let hits = catalog::deep(chunk, terms, &skip, stale);
         read += chunk.len();
         if !hub.send_to(
             client_id,
@@ -295,7 +316,10 @@ fn search(
                 total,
             },
         ) {
-            return;
+            break;
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

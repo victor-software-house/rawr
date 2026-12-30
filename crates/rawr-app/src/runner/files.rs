@@ -1,10 +1,13 @@
 //! File-open policy (`files` config) and platform opener invocation.
 
-use std::ffi::OsStr;
-use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
-use std::process::{Command, Stdio};
-use std::{fs, thread};
+use std::{
+    ffi::OsStr,
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::Path,
+    process::{Command, Stdio},
+    thread,
+};
 
 use rawr_core::config::{Files, Opening};
 
@@ -30,16 +33,19 @@ pub(crate) enum Rule {
 /// and the setting that decided it. A file that rawr cannot read, or whose
 /// extension is not valid UTF-8, opens in its folder.
 pub(crate) fn opening(path: &Path, files: &Files) -> (Opening, Rule) {
-    let Ok(meta) = fs::metadata(path) else {
-        return (Opening::Reveal, Rule::Unreadable);
-    };
-    if files.reveal_runnable && (meta.is_dir() || meta.permissions().mode() & 0o111 != 0) {
-        return (Opening::Reveal, Rule::Runnable);
-    }
-    match path.extension().map(OsStr::to_str) {
-        None => (files.opening_for(None), Rule::NoExtension),
-        Some(Some(extension)) => (files.opening_for(Some(extension)), Rule::Extension),
-        Some(None) => (Opening::Reveal, Rule::Unreadable),
+    match fs::metadata(path) {
+        Err(_) => (Opening::Reveal, Rule::Unreadable),
+        Ok(meta)
+            if files.reveal_runnable
+                && (meta.is_dir() || meta.permissions().mode() & 0o111 != 0) =>
+        {
+            (Opening::Reveal, Rule::Runnable)
+        }
+        Ok(_) => match path.extension().map(OsStr::to_str) {
+            None => (files.opening_for(None), Rule::NoExtension),
+            Some(Some(extension)) => (files.opening_for(Some(extension)), Rule::Extension),
+            Some(None) => (Opening::Reveal, Rule::Unreadable),
+        },
     }
 }
 

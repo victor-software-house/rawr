@@ -1,23 +1,27 @@
 //! Shared formatting, hyperlinks, badges, wrapping, and scrollbar helpers.
 
-use std::num::NonZeroU16;
-use std::ops::Range;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{
+    num::NonZeroU16,
+    ops::Range,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
-use ratatui::Frame;
-use ratatui::buffer::{Buffer, CellDiffOption};
-use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
-use rawr_core::facts::Pr;
-use rawr_core::protocol::Pane;
-use rawr_core::status::Status;
+use ratatui::{
+    Frame,
+    buffer::{Buffer, CellDiffOption},
+    layout::Rect,
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
+    widgets::Paragraph,
+};
+use rawr_core::{facts::Pr, protocol::Pane, status::Status};
 
 use super::Hits;
-use crate::scrollbar::{self, Geometry, Track};
-use crate::state::{App, Button, Focus, Scroll, Target};
-use crate::theme;
+use crate::{
+    scrollbar::{self, Geometry, Track},
+    state::{App, Button, Focus, Scroll, Target},
+    theme,
+};
 
 /// Which line of a tab, and which of its columns when not all of them,
 /// stands for what a click there reaches.
@@ -43,12 +47,16 @@ pub(super) fn wrap(text: &str, width: usize, most: usize) -> Vec<String> {
             .char_indices()
             .nth(width)
             .map_or(rest.len(), |(at, _)| at);
-        let cut = rest[..end]
-            .rfind(' ')
+        let cut = rest
+            .get(..end)
+            .and_then(|head| head.rfind(' '))
             .filter(|at| *at > end / 2)
             .unwrap_or(end);
-        out.push(rest[..cut].to_owned());
-        rest = rest[cut..].trim_start();
+        let Some((head, tail)) = rest.split_at_checked(cut) else {
+            break;
+        };
+        out.push(head.to_owned());
+        rest = tail.trim_start();
     }
     out
 }
@@ -144,11 +152,7 @@ pub(super) fn when(stamp: &str) -> String {
         return stamp.to_owned();
     };
     // Days from 1970-01-01 to the date, by the civil-calendar formula.
-    let (y, m) = if month <= 2 {
-        (year - 1, month + 9)
-    } else {
-        (year, month - 3)
-    };
+    let (y, m) = if month <= 2 { (year - 1, month + 9) } else { (year, month - 3) };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
     let doy = (153 * m + 2) / 5 + day - 1;
@@ -160,11 +164,7 @@ pub(super) fn when(stamp: &str) -> String {
         .map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(0));
     let ago = u64::try_from(now - then).unwrap_or(0);
     let age = short_age(Some(Duration::from_secs(ago)));
-    if age == "now" {
-        age
-    } else {
-        format!("{age} ago")
-    }
+    if age == "now" { age } else { format!("{age} ago") }
 }
 
 /// `123456` as `123k`.
@@ -271,20 +271,17 @@ pub(super) fn unique_name(pane: &Pane) -> String {
 /// `snippet` with its start dropped so `term` sits a third of the way into
 /// a line `room` characters wide.
 pub(super) fn centre_on(snippet: &str, term: Option<&str>, room: usize) -> String {
-    let Some(term) = term else {
-        return snippet.to_owned();
-    };
-    let lower = snippet.to_lowercase();
-    let Some(byte) = lower.find(term) else {
-        return snippet.to_owned();
-    };
-    let at = lower[..byte].chars().count();
-    let drop = at.saturating_sub(room / 3);
-    if drop == 0 {
-        return snippet.to_owned();
-    }
-    let rest: String = snippet.chars().skip(drop + 1).collect();
-    format!("…{rest}")
+    term.and_then(|term| {
+        let lower = snippet.to_lowercase();
+        let byte = lower.find(term)?;
+        let at = lower.get(..byte)?.chars().count();
+        let drop = at.saturating_sub(room / 3);
+        (drop > 0).then(|| {
+            let rest: String = snippet.chars().skip(drop + 1).collect();
+            format!("…{rest}")
+        })
+    })
+    .unwrap_or_else(|| snippet.to_owned())
 }
 
 /// The first line to show of a list `total` lines tall in `height` rows:

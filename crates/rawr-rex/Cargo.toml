@@ -24,5 +24,10 @@ serde.workspace = true
 serde_json.workspace = true
 tungstenite.workspace = true
 
+[dev-dependencies]
+ctl-fixture.workspace = true
+indoc.workspace = true
+rstest.workspace = true
+
 [lints]
 workspace = true

@@ -11,35 +11,27 @@ mod mouse;
 mod panes;
 mod scroll;
 
-use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 pub use model::Action;
-#[cfg(test)]
-use model::{AWAY, FOLD, GRACE, HeaderFold, Jump};
 pub(crate) use model::{
-    Anchor, Button, Drag, Drawer, FULL, Grip, Link, Move, RAIL, Scroll, Seek, Target, Under,
-    interpolate_u16, passes, slot,
+    Anchor, Button, ByFocus, Drag, Drawer, FULL, Grip, Link, Move, RAIL, Scroll, Seek, Target,
+    Under, interpolate_u16, passes,
 };
 use model::{Fold, Glide, HEADER_ROWS, Peek, Reaching};
-#[cfg(test)]
-use ratatui::crossterm::event::{
-    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
-};
-use rawr_core::catalog::Hit;
-use rawr_core::facts::EntryId;
-#[cfg(test)]
-use rawr_core::facts::List;
 pub use rawr_core::protocol::{Arrangement, Carry, Focus, Pane, Shown, Tab};
-use rawr_core::session::Agent;
 pub(crate) use rawr_core::session::{in_temp, is_scratch};
-#[cfg(test)]
-use rawr_core::status::Status;
+use rawr_core::{catalog::Hit, facts::EntryId, session::Agent};
 
-use crate::history::Lead;
-use crate::layouts::Layouts;
-use crate::scrollbar::{Fade, Track};
+use crate::{
+    history::Lead,
+    layouts::Layouts,
+    scrollbar::{Fade, Track},
+};
 
 #[derive(Debug)]
 #[expect(
@@ -49,28 +41,24 @@ use crate::scrollbar::{Fade, Track};
 pub(crate) struct App {
     pub(crate) panes: Vec<Pane>,
     pub(crate) pane: usize,
-    pub(crate) session: usize,
-    pub(crate) focus: Focus,
+    /// Carried view state: focus, arrangement, tab, selected session, search
+    /// query, column filters, scratch visibility, and desired column widths.
+    pub(crate) view: Carry,
     /// The column the search returns to.
     back: Focus,
     /// The column the columns are laid out around. Keys move it with focus;
     /// a click in a column already drawn in full moves focus alone, so the
     /// columns stay where they are.
     lead: Focus,
-    pub(crate) arrangement: Arrangement,
-    pub(crate) tab: Tab,
     /// The column focus last left, and when, for the move on screen.
     pub(crate) moved: Option<Move>,
     pub(crate) link: Link,
-    pub(crate) query: String,
     pub(crate) results: Vec<Hit>,
     /// Whether the transcripts are still being read for the current query.
     pub(crate) deep: bool,
     /// How many transcripts the deep search has read, of how many.
     pub(crate) read: (usize, usize),
     pub(crate) result: usize,
-    /// Each column's filter, typed after `/`.
-    pub(crate) filters: [String; 3],
     /// Whether the keys type into the focused column's filter.
     pub(crate) filtering: bool,
     pub(crate) help: bool,
@@ -85,8 +73,6 @@ pub(crate) struct App {
     pub(crate) hover: Option<Target>,
     /// The spinner's frame, moved on by the loop's tick while a pane works.
     pub(crate) frame: usize,
-    /// Whether a pane's untitled scratch sessions are listed.
-    pub(crate) show_scratch: bool,
     /// Whether the files tab lists the files in temporary folders.
     pub(crate) show_scratch_files: bool,
     /// Which of the session's files the files tab lists.
@@ -115,7 +101,7 @@ pub(crate) struct App {
     /// the search.
     stand_in: Option<String>,
     /// The panes, sessions, session and results, in that order.
-    scrolls: [Scroll; 4],
+    scrolls: ByFocus<Scroll>,
     /// Whether the session's header is folded, which the session list's place
     /// decides. It moves by [`App::now`], the clock the loop reads at each
     /// wake.
@@ -128,10 +114,7 @@ pub(crate) struct App {
     /// found.
     header_rows: u16,
     /// The lists whose scroll was set since [`App::take_cleared`].
-    cleared: [bool; 4],
-    /// The width each column takes when it has focus or is drawn out; the
-    /// session column takes the rest when it has focus.
-    pub(crate) wants: [u16; 3],
+    cleared: ByFocus<bool>,
     pub(crate) drawer: Option<Drawer>,
     /// When the pointer left the drawer.
     left: Option<Instant>,
@@ -143,9 +126,8 @@ pub(crate) struct App {
     pub(crate) dragging: Option<Drag>,
     /// When the app last read an event, or drew; the scrollbars fade by it.
     pub(crate) now: Instant,
-    /// When each list's scrollbar was last in use, in the order of
-    /// [`Focus::LISTS`].
-    fades: [Fade; 4],
+    /// When each list's scrollbar was last in use.
+    fades: ByFocus<Fade>,
     /// The scrollbars the last frame drew.
     tracks: Vec<Track>,
     /// The place past the held entries that the thumb is at, until the entries
@@ -153,9 +135,9 @@ pub(crate) struct App {
     reaching: Option<Reaching>,
     /// How many requests for the entries around a place were sent.
     asks: u64,
-    /// The row each list's thumb was drawn gliding to, in the order of
-    /// [`Focus::LISTS`], once a frame has drawn its bar.
-    thumbs: [Option<Glide>; 4],
+    /// The row each list's thumb was drawn gliding to, once a frame has drawn
+    /// its bar.
+    thumbs: ByFocus<Option<Glide>>,
     /// Whether input moved a list since the last frame, which the thumb
     /// follows at once instead of gliding.
     touched: bool,
@@ -169,22 +151,29 @@ impl App {
         Self {
             panes: Vec::new(),
             pane: 0,
-            session: 0,
-            // The panes fold to a rail that draws out under the pointer, so
-            // the sessions have the width.
-            focus: Focus::Session,
+            view: Carry {
+                select: None,
+                // The panes fold to a rail that draws out under the pointer, so
+                // the sessions have the width.
+                focus: Focus::Session,
+                arrangement: Arrangement::Rails,
+                tab: Tab::Overview,
+                session: 0,
+                query: String::new(),
+                filters: Default::default(),
+                show_scratch: false,
+                panes_top: 0,
+                wants: [48, 60, 72],
+                drawn_out: None,
+            },
             back: Focus::Session,
             lead: Focus::Session,
-            arrangement: Arrangement::Rails,
-            tab: Tab::Overview,
             moved: None,
             link: Link::Connecting,
-            query: String::new(),
             results: Vec::new(),
             deep: false,
             read: (0, 0),
             result: 0,
-            filters: Default::default(),
             filtering: false,
             help: false,
             notice: None,
@@ -192,7 +181,6 @@ impl App {
             here,
             hover: None,
             frame: 0,
-            show_scratch: false,
             open: HashMap::new(),
             layouts: Layouts::default(),
             prefetch: Lead::default(),
@@ -204,7 +192,7 @@ impl App {
             listed: Vec::new(),
             opened: Vec::new(),
             stand_in: None,
-            scrolls: [Scroll::default(); 4],
+            scrolls: ByFocus::default(),
             fold: Fold {
                 folded: false,
                 at: Instant::now()
@@ -215,19 +203,18 @@ impl App {
             peek: None,
             peek_left: None,
             header_rows: HEADER_ROWS,
-            cleared: [false; 4],
-            wants: [48, 60, 72],
+            cleared: ByFocus::default(),
             drawer: None,
             left: None,
             outside: None,
             cols: 0,
             dragging: None,
             now: Instant::now(),
-            fades: [Fade::default(); 4],
+            fades: ByFocus::default(),
             tracks: Vec::new(),
             reaching: None,
             asks: 0,
-            thumbs: [None; 4],
+            thumbs: ByFocus::default(),
             touched: false,
             retarget: None,
         }
@@ -258,11 +245,11 @@ impl App {
     }
 
     pub(crate) const fn scroll_of(&self, list: Focus) -> Scroll {
-        self.scrolls[slot(list)]
+        *self.scrolls.get(list)
     }
 
     fn scroll_mut(&mut self, list: Focus) -> &mut Scroll {
-        &mut self.scrolls[slot(list)]
+        self.scrolls.get_mut(list)
     }
 
     pub(crate) fn selected(&self) -> Option<&Pane> {
@@ -271,7 +258,41 @@ impl App {
 
     /// The filter of `column`.
     pub(crate) fn filter(&self, column: Focus) -> &str {
-        &self.filters[column.index()]
+        let [panes, sessions, session] = &self.view.filters;
+        match column {
+            Focus::Panes | Focus::Search => panes,
+            Focus::Sessions => sessions,
+            Focus::Session => session,
+        }
+    }
+
+    /// Mutable access to the filter of `column`.
+    pub(crate) fn filter_mut(&mut self, column: Focus) -> &mut String {
+        let [panes, sessions, session] = &mut self.view.filters;
+        match column {
+            Focus::Panes | Focus::Search => panes,
+            Focus::Sessions => sessions,
+            Focus::Session => session,
+        }
+    }
+
+    /// The desired width of `column`.
+    const fn want_width(&self, column: Focus) -> u16 {
+        let [panes, sessions, session] = self.view.wants;
+        match column {
+            Focus::Panes | Focus::Search => panes,
+            Focus::Sessions => sessions,
+            Focus::Session => session,
+        }
+    }
+
+    /// Sets the desired width of the screen column holding `column`.
+    fn set_column_want(&mut self, column: Focus, width: u16) {
+        let [panes, pane, _] = &mut self.view.wants;
+        match column {
+            Focus::Panes | Focus::Search => *panes = width,
+            Focus::Sessions | Focus::Session => *pane = width,
+        }
     }
 
     /// The width the columns share: the screen less its margins and the
@@ -282,9 +303,9 @@ impl App {
 
     /// The column on screen: the focused one, or the one the search covers.
     pub(crate) const fn at(&self) -> Focus {
-        match self.focus {
+        match self.view.focus {
             Focus::Search => self.back,
-            Focus::Panes | Focus::Sessions | Focus::Session => self.focus,
+            Focus::Panes | Focus::Sessions | Focus::Session => self.view.focus,
         }
     }
 
@@ -298,49 +319,36 @@ impl App {
     pub(crate) fn carry(&self) -> Carry {
         Carry {
             select: None,
-            focus: self.focus,
-            arrangement: self.arrangement,
-            tab: self.tab,
-            session: self.session,
-            query: self.query.clone(),
-            filters: self.filters.clone(),
-            show_scratch: self.show_scratch,
             panes_top: self.scroll_of(Focus::Panes).top,
-            wants: self.wants,
             drawn_out: self
                 .drawer
                 .filter(|drawer| drawer.open)
                 .map(|drawer| drawer.column),
+            ..self.view.clone()
         }
     }
 
     /// Opens as `carry` says. Returns whether a search must run again for
     /// the carried query.
-    pub(crate) fn restore(&mut self, carry: Carry) -> bool {
-        self.want = carry.select;
-        self.focus = carry.focus;
+    pub(crate) fn restore(&mut self, mut carry: Carry) -> bool {
+        self.want = carry.select.take();
         self.lead = match carry.focus {
             Focus::Search => self.back,
             Focus::Panes | Focus::Sessions | Focus::Session => carry.focus,
         };
-        self.arrangement = carry.arrangement;
-        self.tab = carry.tab;
-        self.session = carry.session;
-        self.query = carry.query;
-        self.filters = carry.filters;
-        self.show_scratch = carry.show_scratch;
         self.scroll_mut(Focus::Panes).top = carry.panes_top;
-        self.wants = carry.wants;
         // Out all the way, with no animation: the window it replaces showed
         // it so.
-        self.drawer = carry.drawn_out.map(|column| Drawer {
+        self.drawer = carry.drawn_out.take().map(|column| Drawer {
             column,
             at: Instant::now()
                 .checked_sub(Duration::from_secs(1))
                 .unwrap_or_else(Instant::now),
             open: true,
         });
-        self.focus == Focus::Search && !self.query.trim().is_empty()
+        carry.panes_top = 0;
+        self.view = carry;
+        self.view.focus == Focus::Search && !self.view.query.trim().is_empty()
     }
 }
 

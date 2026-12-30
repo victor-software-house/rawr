@@ -3,11 +3,8 @@
 use std::time::Duration;
 
 use clap::ArgGroup;
-use ctl_core::completion::CompletionCommand;
-use ctl_core::prelude::*;
-use ctl_core::shell_init::InitCommand;
-use rawr_core::config;
-use rawr_core::index::BlockId;
+use ctl_core::{completion::CompletionCommand, prelude::*, shell_init::InitCommand};
+use rawr_core::{config, index::BlockId};
 use rawr_daemon::{resume, suspend};
 
 /// Rex Agents: Wake and Resume.

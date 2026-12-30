@@ -12,16 +12,19 @@ mod records;
 mod stretch;
 mod tools;
 
-use std::borrow::Cow;
-use std::path::Path;
-use std::{fs, mem};
+use std::{
+    borrow::Cow,
+    fs::{self, File},
+    mem,
+    path::Path,
+};
 
 #[cfg(test)]
 use paging::{AHEAD, LINE_MOST};
 pub use paging::{around, page};
 #[cfg(test)]
 use records::{RESULT_CHARS, TEXT_CHARS, clean, results, said_as};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 pub use stretch::stored_tasks;
 use stretch::{Stretch, last_line_end, read_at, read_forward, read_lines, tasks};
 
@@ -33,7 +36,7 @@ pub const KEEP: usize = 300;
 const PART: u64 = 1 << 18;
 
 /// Parsed facts and recent entries extracted from a Claude Code transcript.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Facts {
     /// Model identifier reported by the transcript, if known.
     pub model: Option<String>,
@@ -81,7 +84,7 @@ pub struct Facts {
 }
 
 /// One of the two lists of entries a transcript gives.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum List {
     /// The conversation: what the user typed and Claude's replies.
@@ -152,7 +155,7 @@ impl Facts {
 }
 
 /// One task of a session's list.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Task {
     /// Task identifier.
     pub id: String,
@@ -165,7 +168,7 @@ pub struct Task {
 /// An entry of the conversation with when it was written: something the
 /// user typed or the session was sent, or a tool call. `text` is what
 /// Claude Code shows after the entry's mark, on one line.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Said {
     /// Where the entry sits in its transcript; the same entry has the same id
     /// however its line is read.
@@ -192,9 +195,7 @@ pub struct Said {
 /// Where an entry sits in its transcript: the byte offset of its line, and its
 /// place among the entries that line gives. It is unique within one
 /// transcript, so a view keeps its place by it as the entries around it change.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, Deserialize,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct EntryId {
     /// Byte offset of the JSONL line in the transcript file.
     pub line: u64,
@@ -204,7 +205,7 @@ pub struct EntryId {
 
 /// What a tool call gave back: its text, cut to `RESULT_CHARS`, and
 /// whether the tool reported an error.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Outcome {
     /// Truncated tool output text.
     pub text: String,
@@ -214,7 +215,7 @@ pub struct Outcome {
 }
 
 /// What an entry is, which sets the mark Claude Code draws before it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 // ast-grep-ignore: serde-buffered-input (daemon JSONL wire protocol)
 pub enum EntryRole {
@@ -292,7 +293,7 @@ impl Said {
 }
 
 /// A pull request a session opened.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pr {
     /// `owner/repo`.
     pub repo: String,
@@ -303,7 +304,7 @@ pub struct Pr {
 }
 
 /// Which way a page reads from the entry it starts at.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Way {
     /// The entries just before it.
@@ -384,7 +385,7 @@ impl Reading {
         if self.started && len == self.len {
             return Some(false);
         }
-        let mut file = fs::File::open(path).ok()?;
+        let mut file = File::open(path).ok()?;
         if self.started {
             let (newer, end) = read_forward(&mut file, self.end)?;
             self.stretch.then(newer);
@@ -401,7 +402,7 @@ impl Reading {
     /// Reads the part of the transcript just before what is read. Returns
     /// `None` when the file cannot be read.
     pub fn step_back(&mut self, path: &Path) -> Option<()> {
-        let mut file = fs::File::open(path).ok()?;
+        let mut file = File::open(path).ok()?;
         let mut size = PART;
         loop {
             let from = self.back.saturating_sub(size);

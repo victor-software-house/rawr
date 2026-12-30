@@ -1,8 +1,6 @@
 //! Rex-backed pruning of stale pane index files.
 
-use std::collections::HashSet;
-use std::path::Path;
-use std::time::SystemTime;
+use std::{collections::HashSet, path::Path, time::SystemTime};
 
 use anyhow::Result;
 use rawr_core::index::{self, BlockId, MTIME_SLACK};

@@ -1,14 +1,13 @@
 //! Terminal size, process inspection, and synthetic input events over Rex.
 
 use anyhow::Result;
-use serde::Deserialize;
-use serde::de::IgnoredAny;
+use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::{Value, json};
 
 use crate::client::Client;
 
 /// A terminal's size, from `com.superlogical.terminal.size`.
-#[derive(Debug, Clone, Copy, Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
 pub struct Size {
     /// Width in terminal columns.
     pub columns: u32,
@@ -133,7 +132,7 @@ struct BlobChunk {
 }
 
 impl Client {
-    /// Captures the terminal screen (or its trailing [`CAPTURE_CHUNK`] bytes
+    /// Captures the terminal screen (or its trailing `CAPTURE_CHUNK` bytes
     /// when scrollback is larger) as VT escape sequences with trailing spaces
     /// trimmed.
     ///
@@ -154,12 +153,9 @@ impl Client {
                 },
             }),
         )?;
-        let Some(blob_id) = first.id else {
+        let Some(blob_id) = first.id.filter(|_| first.eof != Some(true)) else {
             return Ok(first.content);
         };
-        if first.eof == Some(true) {
-            return Ok(first.content);
-        }
         let mut offset = first.total.map_or_else(
             || u64::try_from(first.content.len()).unwrap_or(0),
             |total| total.saturating_sub(CAPTURE_CHUNK),

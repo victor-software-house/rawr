@@ -1,19 +1,25 @@
 //! Shared daemon hub state, admitted client queues, and hand-off tracking.
 
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::io::Write;
-use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicU64;
-use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    io::Write,
+    os::unix::net::UnixStream,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::AtomicU64,
+        mpsc::{self, Sender},
+    },
+    time::{SystemTime, UNIX_EPOCH},
+};
 
-use anyhow::{Context, Result};
-use rawr_core::catalog::Found;
-use rawr_core::memory;
-use rawr_core::protocol::{Carry, FromDaemon, Here, Pane, Reach, Role, Visibility};
-use rawr_core::session::Agent;
+use anyhow::{Context, Error, Result};
+use rawr_core::{
+    catalog::Found,
+    memory,
+    protocol::{Carry, FromDaemon, Here, Pane, Reach, Role, Visibility},
+    session::Agent,
+};
 
 use super::workers::{Job, spawn_shared_workers};
 use crate::cache::{ClosedGate, FactsCache};
@@ -68,8 +74,8 @@ impl Hub {
     pub(super) fn evict_if_idle(&self, state: &State) {
         if !state.has_active_clients() {
             hold(&self.facts).clear();
-            let mut catalog = hold(&self.catalog);
-            if catalog.take().is_some() {
+            let dropped = hold(&self.catalog).take().is_some();
+            if dropped {
                 memory::reclaim();
             }
         }
@@ -102,6 +108,24 @@ pub(super) struct SearchJob {
     pub(super) pane: Option<String>,
 }
 
+impl SearchJob {
+    pub(super) const fn new(
+        client_id: u64,
+        id: u64,
+        latest: Arc<AtomicU64>,
+        query: String,
+        pane: Option<String>,
+    ) -> Self {
+        Self {
+            client_id,
+            id,
+            latest,
+            query,
+            pane,
+        }
+    }
+}
+
 pub(super) struct State {
     /// The open panes and then the closed ones, as full windows get them.
     pub(super) panes: Vec<Pane>,
@@ -112,7 +136,7 @@ pub(super) struct State {
     /// The sessions written lately whose pane was closed, newest first.
     pub(super) closed: Vec<Agent>,
     pub(super) link: (Reach, Option<String>),
-    pub(super) clients: HashMap<u64, Client>,
+    pub(super) clients: BTreeMap<u64, Client>,
     pub(super) next: u64,
     /// Hand-offs waiting for their new window to draw, by view.
     pub(super) handoffs: HashMap<u64, Handoff>,
@@ -152,15 +176,15 @@ impl Client {
 
     pub(super) fn push(&mut self, message: FromDaemon) -> bool {
         if self.overflowed {
-            return false;
-        }
-        if self.outbound.len() >= QUEUE {
+            false
+        } else if self.outbound.len() >= QUEUE {
             self.overflowed = true;
             self.outbound.clear();
-            return false;
+            false
+        } else {
+            self.outbound.push_back(message);
+            true
         }
-        self.outbound.push_back(message);
-        true
     }
 }
 
@@ -174,7 +198,7 @@ impl State {
             focused: HashSet::new(),
             closed: Vec::new(),
             link: (Reach::Stale, Some("reading Rex".to_owned())),
-            clients: HashMap::new(),
+            clients: BTreeMap::new(),
             next: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .ok()
@@ -217,25 +241,29 @@ impl State {
         path: &Path,
         message: FromDaemon,
     ) -> (bool, bool) {
-        let Some(client) = self.clients.get_mut(&id) else {
+        let Some(client) = self
+            .clients
+            .get_mut(&id)
+            .filter(|client| !client.overflowed)
+        else {
             return (false, false);
         };
-        if client.overflowed {
-            return (false, false);
+        let existing = client.outbound.iter().position(
+            |queued| matches!(queued, FromDaemon::Facts { path: p, facts: _ } if p == path),
+        );
+        match existing {
+            Some(index) => {
+                if let Some(slot) = client.outbound.get_mut(index) {
+                    *slot = message;
+                }
+                (true, true)
+            }
+            None if client.outbound.len() >= QUEUE / 2 => (true, false),
+            None => {
+                client.outbound.push_back(message);
+                (true, true)
+            }
         }
-        if let Some(existing) = client
-            .outbound
-            .iter_mut()
-            .find(|queued| matches!(queued, FromDaemon::Facts { path: p, facts: _ } if p == path))
-        {
-            *existing = message;
-            return (true, true);
-        }
-        if client.outbound.len() >= QUEUE / 2 {
-            return (true, false);
-        }
-        client.outbound.push_back(message);
-        (true, true)
     }
 
     /// Tells the newest window that runs in the pane `block` to become
@@ -349,7 +377,7 @@ pub(super) fn expire(state: &mut State, view: u64, ticket: u64, id: u64) -> bool
     true
 }
 
-pub(super) fn notice(hub: &Hub, client_id: u64, error: &anyhow::Error) {
+pub(super) fn notice(hub: &Hub, client_id: u64, error: &Error) {
     let _ = hub.send_to(
         client_id,
         FromDaemon::Notice {
@@ -388,3 +416,6 @@ pub(super) fn start_hub() -> Result<(Arc<Hub>, UnixStream)> {
     spawn_shared_workers(&hub, facts_rx, pages_rx, searches_rx);
     Ok((hub, wake_rx))
 }
+
+#[cfg(test)]
+mod tests;

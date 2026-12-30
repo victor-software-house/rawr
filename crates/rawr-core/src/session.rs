@@ -4,30 +4,38 @@
 mod idle;
 mod titles;
 
-use std::cmp::Reverse;
-use std::collections::HashSet;
-use std::convert::Infallible;
-use std::hash::BuildHasher;
-use std::io::{self, ErrorKind};
-use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::str::FromStr;
-use std::time::{Duration, SystemTime};
-use std::{env, error, fmt, fs};
+use std::{
+    cmp::Reverse,
+    collections::HashSet,
+    convert::Infallible,
+    env,
+    error::Error,
+    fmt, fs,
+    hash::BuildHasher,
+    io::{self, ErrorKind},
+    os::unix::process::CommandExt,
+    path::{Path, PathBuf},
+    process::Command,
+    str::FromStr,
+    time::{Duration, SystemTime},
+};
 
 use anyhow::{Context, Result, bail};
 pub use idle::{conversation_idle, last_conversation_time};
-use rustix::io::Errno;
-use rustix::process::{Pid, getpgrp, test_kill_process};
-use rustix::termios::tcgetpgrp;
-use serde::Deserialize;
+use rustix::{
+    io::Errno,
+    process::{Pid, getpgrp, test_kill_process},
+    termios::tcgetpgrp,
+};
+use serde::{Deserialize, Serialize};
 #[cfg(test)]
 use titles::title_file_path;
 pub use titles::{Titles, sanitize, transcript_cwd, transcript_title};
 
-use crate::catalog;
-use crate::index::{self, BlockId, Entry};
+use crate::{
+    catalog,
+    index::{self, BlockId, Entry},
+};
 
 /// The title of a session that has none.
 pub const UNTITLED: &str = "-";
@@ -79,7 +87,7 @@ impl fmt::Display for ParseSessionIdError {
     }
 }
 
-impl error::Error for ParseSessionIdError {}
+impl Error for ParseSessionIdError {}
 
 /// Where a recorded session lives on disk and which pane last recorded it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,28 +133,31 @@ pub fn locate(state: &Path, claude: &Path, session: &SessionId) -> Result<Record
     let projects = claude.join("projects");
     let transcripts = catalog::transcripts(&projects)?;
     let newest = entries.into_iter().next().map(|(_, recorded)| recorded);
-    let Some(transcript) = transcripts.get(session.as_str()) else {
-        return newest.with_context(|| {
+    match transcripts.get(session.as_str()) {
+        None => newest.with_context(|| {
             format!(
                 "no pane index under {} and no transcript under {} records session {session}",
                 state.display(),
                 projects.display()
             )
-        });
-    };
-    let folder = transcript_cwd(&transcript.path).map(PathBuf::from);
-    match newest {
-        Some(newest) => Ok(Recorded {
-            cwd: folder.unwrap_or(newest.cwd),
-            transcript: transcript.path.clone(),
-            block: newest.block,
         }),
-        None => Ok(Recorded {
-            cwd: folder
-                .with_context(|| format!("{} names no folder", transcript.path.display()))?,
-            transcript: transcript.path.clone(),
-            block: None,
-        }),
+        Some(transcript) => {
+            let folder = transcript_cwd(&transcript.path).map(PathBuf::from);
+            match newest {
+                Some(newest) => Ok(Recorded {
+                    cwd: folder.unwrap_or(newest.cwd),
+                    transcript: transcript.path.clone(),
+                    block: newest.block,
+                }),
+                None => Ok(Recorded {
+                    cwd: folder.with_context(|| {
+                        format!("{} names no folder", transcript.path.display())
+                    })?,
+                    transcript: transcript.path.clone(),
+                    block: None,
+                }),
+            }
+        }
     }
 }
 
@@ -178,7 +189,7 @@ pub fn in_temp(path: &str) -> bool {
 }
 
 /// A session the picker can offer.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Agent {
     /// Claude session UUID.
     pub session_id: String,

@@ -1,0 +1,5 @@
+---
+source: crates/rawr-app/src/view/tests/chrome.rs
+expression: tab_bar(&rows)
+---
+      │  Overview   Conversation 0+   Activity 300+   Files 0                                     reading older lines…

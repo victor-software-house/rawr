@@ -4,12 +4,10 @@
 
 mod terminal;
 
-use std::thread;
-use std::time::Duration;
+use std::{thread, time::Duration};
 
 use anyhow::{Context, Result};
-use serde::Deserialize;
-use serde::de::IgnoredAny;
+use serde::{Deserialize, de::IgnoredAny};
 use serde_json::json;
 pub use terminal::{Input, Key, Process, Processes, Size};
 

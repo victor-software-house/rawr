@@ -1,18 +1,25 @@
 //! Rails and single-column window arrangements, column headers, folded rails,
 //! and breadcrumb chrome.
 
-use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Modifier, Style};
-use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
+use ratatui::{
+    Frame,
+    layout::{Constraint, Layout, Rect},
+    style::{Modifier, Style},
+    text::{Line, Span},
+    widgets::Paragraph,
+};
 
-use super::format::truncate;
-use super::panes::{session_glyph, summary};
-use super::{Hits, SLACK, SLIDE, SessionPresence, Shown, below, put, row_at, rule, shift, view};
-use crate::layouts::Layouts;
-use crate::state::{App, Drag, FULL, Focus, Grip, RAIL, Tab, Target, interpolate_u16};
-use crate::theme::{self, ChipTone, RowTone};
+use super::{
+    Hits, SLACK, SLIDE, SessionPresence, Shown, below,
+    format::truncate,
+    panes::{session_glyph, summary},
+    put, row_at, rule, shift, view,
+};
+use crate::{
+    layouts::Layouts,
+    state::{App, Drag, FULL, Focus, Grip, RAIL, Tab, Target, interpolate_u16},
+    theme::{self, ChipTone, RowTone},
+};
 
 /// Each column's width when `focus` has settled, of `total` columns.
 pub(super) fn rails(
@@ -74,7 +81,7 @@ pub(super) fn rails(
         let keep = keep_area(app, area, folded, column);
         hits.keep = Some(Rect {
             y: 0,
-            height: hits.height,
+            height: hits.area.height,
             ..keep
         });
         hits.drawer_rail = Some(folded);
@@ -166,11 +173,7 @@ fn header(frame: &mut Frame<'_>, app: &App, column: Focus, area: Rect, hits: &mu
     rule(
         frame,
         row_at(area, area.y + 1),
-        if focused {
-            Style::new().fg(theme::ACCENT)
-        } else {
-            theme::line()
-        },
+        if focused { Style::new().fg(theme::ACCENT) } else { theme::line() },
     );
     hits.add(top, Target::Column(column));
 }
@@ -249,15 +252,11 @@ fn rail_view(
             .into_iter()
             .filter_map(|index| {
                 let (agent, live) = app.selected()?.sessions.get(index)?;
-                let presence = if *live {
-                    SessionPresence::Live
-                } else {
-                    SessionPresence::Stopped
-                };
+                let presence = if *live { SessionPresence::Live } else { SessionPresence::Stopped };
                 let (glyph, style) = session_glyph(app, agent, presence);
                 Some((
                     Target::Session(index),
-                    index == app.session,
+                    index == app.view.session,
                     Span::styled(glyph, style),
                 ))
             })
@@ -266,14 +265,14 @@ fn rail_view(
             let rows: Vec<(Target, bool, Span<'static>)> = Tab::ALL
                 .iter()
                 .map(|tab| {
-                    let style = if *tab == app.tab {
+                    let style = if *tab == app.view.tab {
                         Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD)
                     } else {
                         theme::dim()
                     };
                     (
                         Target::Tab(*tab),
-                        *tab == app.tab,
+                        *tab == app.view.tab,
                         Span::styled(tab.name().get(..1).unwrap_or_default().to_owned(), style),
                     )
                 })
@@ -352,11 +351,7 @@ pub(super) fn single(
     if let Some(was) = app.moved.map(|moved| moved.was)
         && was.column() != at.column()
     {
-        let sign: f32 = if at.column() > was.column() {
-            1.0
-        } else {
-            -1.0
-        };
+        let sign: f32 = if at.column() > was.column() { 1.0 } else { -1.0 };
         #[expect(
             clippy::as_conversions,
             clippy::cast_possible_truncation,

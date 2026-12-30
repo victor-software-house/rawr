@@ -1,6 +1,4 @@
-use std::os::unix::net::UnixListener;
-use std::path::PathBuf;
-use std::process;
+use std::{os::unix::net::UnixListener, path::PathBuf, process};
 
 use rawr_core::protocol::Reach;
 
@@ -109,7 +107,7 @@ fn the_asker_names_no_pane_and_waits_past_the_panes_for_the_answer() {
             agent: asked,
             marker: left,
         },
-    ] = &seen[..]
+    ] = seen.as_slice()
     else {
         panic!("the daemon read a hello with no pane, then the request: {seen:?}");
     };
@@ -150,7 +148,7 @@ fn a_daemon_of_a_newer_protocol_has_no_window_of_this_one() {
     assert!(!sent);
     assert!(
         matches!(
-            &seen[..],
+            seen.as_slice(),
             [ToDaemon::Hello {
                 protocol: _,
                 view: _,
@@ -181,7 +179,7 @@ fn a_client_of_a_newer_protocol_asks_an_older_daemon_to_stop() {
     assert_eq!(refusal, Refusal::Stopped);
     assert!(
         matches!(
-            &seen[..],
+            seen.as_slice(),
             [
                 ToDaemon::Hello {
                     protocol: PROTOCOL,
@@ -212,7 +210,7 @@ fn a_window_that_finds_a_newer_daemon_there_is_outdated_and_starts_none() {
     assert!(matches!(joined, Some(Connection::Outdated)));
     assert!(
         matches!(
-            &seen[..],
+            seen.as_slice(),
             [ToDaemon::Hello {
                 protocol: _,
                 view: _,
@@ -257,14 +255,14 @@ fn a_client_of_an_older_protocol_leaves_a_newer_daemon_running_and_its_window_ge
         .unwrap_or_else(PoisonError::into_inner);
     assert!(
         matches!(
-            &delivered[..],
+            delivered.as_slice(),
             [Incoming::Notice(text), Incoming::Lost(_)] if text == OUTDATED
         ),
         "{delivered:?}"
     );
     assert!(
         matches!(
-            &seen[..],
+            seen.as_slice(),
             [ToDaemon::Hello {
                 protocol: _,
                 view: _,

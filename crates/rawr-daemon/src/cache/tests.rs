@@ -1,7 +1,9 @@
-use std::path::Path;
-use std::sync::Arc;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::{
+    path::Path,
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
 
 use rawr_core::facts::Reading;
 
@@ -17,8 +19,8 @@ fn facts_cache_evicts_least_recently_used_entry_past_cap() {
         );
     }
     assert_eq!(cache.len(), FACTS_CAP);
-    assert!(!cache.contains(Path::new("/work/transcript-0.jsonl")));
-    assert!(cache.contains(Path::new(&format!("/work/transcript-{FACTS_CAP}.jsonl"))));
+    assert!(!cache.contains_key(Path::new("/work/transcript-0.jsonl")));
+    assert!(cache.contains_key(Path::new(&format!("/work/transcript-{FACTS_CAP}.jsonl"))));
     cache.clear();
     assert_eq!(cache.len(), 0);
 }

@@ -1,23 +1,30 @@
 //! Selected pane header, folding animation, peek overlay, and tabbed session
 //! body.
 
-use ratatui::Frame;
-use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
-use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
-use rawr_core::protocol::Pane;
-use rawr_core::session::Agent;
+use ratatui::{
+    Frame,
+    layout::Rect,
+    style::{Modifier, Style},
+    text::{Line, Span},
+    widgets::Paragraph,
+};
+use rawr_core::{protocol::Pane, session::Agent};
 
-use super::format::{action, draw_bar, pill, pr_links, truncate, unique_name};
-use super::panes::{empty_text, moved_to};
-use super::sessions::session_list;
-use super::tabs::{tab_lines, tabs};
-use super::{HitLayer, Hits, SLACK, Shown, mix, pad, paste, put, row_at, rule, scratch};
-use crate::history::History;
-use crate::layouts::Layouts;
-use crate::state::{App, Button, Focus};
-use crate::theme;
+use super::{
+    HitLayer, Hits, SLACK, Shown,
+    format::{action, draw_bar, pill, pr_links, truncate, unique_name},
+    mix, pad,
+    panes::{empty_text, moved_to},
+    paste, put, row_at, rule, scratch,
+    sessions::session_list,
+    tabs::{tab_lines, tabs},
+};
+use crate::{
+    history::History,
+    layouts::Layouts,
+    state::{App, Button, Focus},
+    theme,
+};
 
 /// The selected pane and the session it shows: where the pane is and what
 /// its Claude says, its sessions when it has more than one, then the
@@ -33,7 +40,7 @@ pub(super) fn pane_view(
     hits: &mut Hits,
 ) {
     // The pane, unless the session shown is a search hit.
-    let pane = app.selected().filter(|_| app.focus != Focus::Search);
+    let pane = app.selected().filter(|_| app.view.focus != Focus::Search);
     let fold = shown.map_or(0.0, |_| app.folded());
     let tabs_at = match shown {
         Some(shown) if fold > 0.0 => folding(frame, app, area, pane, (shown, fold), hits),
@@ -116,22 +123,19 @@ fn head(
             y += session_list(frame, app, room, pane, hits) + 1;
         }
     }
-    let Some((agent, _)) = shown else {
-        let text = if app.panes.is_empty() {
-            empty_text(app)
-        } else {
-            "No session selected"
-        };
-        put(
-            frame,
-            row_at(inner, y),
-            Line::styled(text.to_owned(), theme::dim()),
-        );
-        return None;
+    let (agent, _) = match shown {
+        Some(shown) if bottom.saturating_sub(y) >= 8 => shown,
+        Some(_) => return None,
+        None => {
+            let text = if app.panes.is_empty() { empty_text(app) } else { "No session selected" };
+            put(
+                frame,
+                row_at(inner, y),
+                Line::styled(text.to_owned(), theme::dim()),
+            );
+            return None;
+        }
     };
-    if bottom.saturating_sub(y) < 8 {
-        return None;
-    }
     put(
         frame,
         row_at(inner, y),
@@ -224,31 +228,31 @@ fn folding(
 ) -> Option<u16> {
     let inner = pad(area, 1, 0);
     if inner.height < 4 {
-        return None;
-    }
-    if fold >= 1.0 {
+        None
+    } else if fold >= 1.0 {
         stub(frame, app, area, pane, shown.0, hits);
-        return Some(inner.y + 1);
-    }
-    // Between, the whole header is drawn and cut at the rows the fold has
-    // reached, so its rows slide with its bottom border.
-    let mut rows = None;
-    hits.within(HitLayer::Inline, |hits| {
-        let mut tabs_at = None;
-        let cells = scratch(area.right(), area.bottom(), |screen| {
-            tabs_at = head(screen, app, area, pane, Some(shown), hits);
+        Some(inner.y + 1)
+    } else {
+        // Between, the whole header is drawn and cut at the rows the fold has
+        // reached, so its rows slide with its bottom border.
+        let mut rows = None;
+        hits.within(HitLayer::Inline, |hits| {
+            let mut tabs_at = None;
+            let cells = scratch(area.right(), area.bottom(), |screen| {
+                tabs_at = head(screen, app, area, pane, Some(shown), hits);
+            });
+            let height = tabs_at.map_or(0, |at| mix(at - inner.y, 1, fold).min(inner.height));
+            rows = tabs_at.map(|_| height);
+            let visible = Rect {
+                y: inner.y,
+                height,
+                ..area
+            };
+            paste(frame.buffer_mut(), &cells, visible);
+            visible
         });
-        let height = tabs_at.map_or(0, |at| mix(at - inner.y, 1, fold).min(inner.height));
-        rows = tabs_at.map(|_| height);
-        let visible = Rect {
-            y: inner.y,
-            height,
-            ..area
-        };
-        paste(frame.buffer_mut(), &cells, visible);
-        visible
-    });
-    rows.map(|rows| inner.y + rows)
+        rows.map(|rows| inner.y + rows)
+    }
 }
 
 /// The whole header and the tabs, drawn `out` of the way down over the top of

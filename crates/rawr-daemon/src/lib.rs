@@ -14,8 +14,7 @@
 //! ```
 //! use std::path::Path;
 //!
-//! use rawr_daemon::suspend::Target;
-//! use rawr_daemon::suspend::teardown::startup_command_line;
+//! use rawr_daemon::suspend::{Target, teardown::startup_command_line};
 //!
 //! let target: Target = "block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f08".parse()?;
 //! assert!(matches!(target, Target::Block(_)));

@@ -1,10 +1,8 @@
-use std::env;
-use std::path::Path;
-
-use ctl_core::prelude::*;
+use ctl_core::prelude::{ColorMode, RenderOptions};
+use ctl_fixture::{fixtures, suite};
 use rawr_core::status::sessions::{Recorded, recorded};
 
-use crate::present::sessions_table as table;
+use crate::present::sessions_document;
 
 fn entry(session: &str, block: &str, folder: &str) -> Recorded {
     Recorded {
@@ -36,22 +34,22 @@ fn fixture() -> Vec<Recorded> {
 
 #[test]
 fn every_session_of_every_pane_is_listed_newest_first_from_the_files_alone() {
-    let state = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/state");
-    assert_eq!(recorded(&state).unwrap(), fixture());
+    let state = fixtures!("state");
+    assert_eq!(recorded(state.path()).unwrap(), fixture());
 }
 
 #[test]
 fn a_missing_state_folder_lists_nothing() {
-    let state = env::temp_dir().join("rawr-sessions-no-such-folder");
+    let suite = suite!();
+    let state = suite.root().join("no-such-folder");
     assert_eq!(recorded(&state).unwrap(), []);
 }
 
 #[test]
 fn the_transcript_is_a_hyperlink_where_colour_is_forced() {
     let sessions = fixture();
-    let text = Document::new()
-        .table(table(&sessions))
-        .render(RenderOptions::new(ColorMode::Always).width(300));
+    let text =
+        sessions_document(&sessions).render(RenderOptions::new(ColorMode::Always).width(300));
     let transcript = &sessions[2].transcript;
     let link = format!("file://{transcript}");
     assert!(
@@ -75,9 +73,7 @@ fn the_sessions_print_as_a_table_and_as_json() {
         json[2]["transcript"],
         "/work/claude/projects/-work-notes/2b5e8c31-6daf-4042-9c73-4f8bae1d6022.jsonl"
     );
-    let text = Document::new()
-        .table(table(&sessions))
-        .render(RenderOptions::new(ColorMode::Never).width(300));
+    let text = sessions_document(&sessions).render(RenderOptions::new(ColorMode::Never).width(300));
     for session in &sessions {
         assert!(
             text.contains(&session.session),

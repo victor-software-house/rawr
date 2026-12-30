@@ -1,192 +1,143 @@
 //! End-to-end `rawr` subprocess contract tests and `insta` snapshots.
 
-use std::path::PathBuf;
-use std::{env, fs, process};
+use ctl_fixture::{fixtures, run_json_under_forced_color, suite};
+use insta::{Settings, assert_snapshot};
+use rstest::rstest;
 
-use crate::common::{normalize_testdata, rawr, run, testdata};
+use crate::common::{normalize_testdata, rawr, run, stage_state};
 
-/// Recorded session in `testdata/claude/projects/-work-shop/`.
+/// Recorded session in `tests/fixtures/claude/projects/-work-shop/`.
 const SHOP_SESSION: &str = "5e2a7c10-93b4-4d68-a1f5-7c0e4b9d3a21";
+const BLOCK: &str = "block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f01";
+const SESSION: &str = "session:0190a000-0000-7000-8000-00000000000a";
 
-/// Creates a temporary `$XDG_STATE_HOME` whose `rawr/` directory mirrors
-/// `testdata/state/`.
-fn state_home(name: &str) -> PathBuf {
-    let home = env::temp_dir().join(format!("rawr-it-{name}-{}", process::id()));
-    let _ = fs::remove_dir_all(&home);
-    let rawr_dir = home.join("rawr");
-    fs::create_dir_all(&rawr_dir).expect("create state dir");
-    for entry in fs::read_dir(testdata("state")).expect("list testdata/state") {
-        let entry = entry.expect("dir entry");
-        fs::copy(entry.path(), rawr_dir.join(entry.file_name())).expect("copy state fixture");
-    }
-    home
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExpectExit {
+    Success,
+    Failure,
 }
 
-#[test]
-fn json_commands_emit_no_ansi_under_forced_color() {
-    let state = state_home("no-ansi");
-    let claude = testdata("claude");
-
-    let cases: [(&str, &[&str], bool); 4] = [
-        (
-            "status-sessions",
-            &["status", "--sessions", "--format", "json"],
-            true,
-        ),
-        ("search", &["search", "checkout", "--format", "json"], true),
-        ("show", &["show", SHOP_SESSION, "--format", "json"], true),
-        (
-            "parse-error",
-            &["--unknown-flag", "--format", "json"],
-            false,
-        ),
-    ];
-
-    for (label, args, expect_success) in cases {
-        let mut cmd = rawr();
-        cmd.args(args)
-            .env("XDG_STATE_HOME", &state)
-            .env("CLAUDE_CONFIG_DIR", &claude)
-            .env("CLICOLOR_FORCE", "1")
-            .env("FORCE_COLOR", "3")
-            .env("COLORTERM", "truecolor");
-        let (output, stdout, stderr) = run(&mut cmd);
-        assert_eq!(
-            output.status.success(),
-            expect_success,
-            "{label}: stdout={stdout:?} stderr={stderr:?}"
-        );
-        assert!(
-            !stdout.as_bytes().contains(&0x1b),
-            "{label}: stdout leaked ESC byte: {stdout:?}"
-        );
-        assert!(
-            !stderr.as_bytes().contains(&0x1b),
-            "{label}: stderr leaked ESC byte: {stderr:?}"
-        );
-    }
-
-    let _ = fs::remove_dir_all(&state);
+#[rstest]
+#[case::status_sessions(&["status", "--sessions", "--format", "json"], ExpectExit::Success)]
+#[case::search(&["search", "checkout", "--format", "json"], ExpectExit::Success)]
+#[case::show(&["show", SHOP_SESSION, "--format", "json"], ExpectExit::Success)]
+#[case::parse_error(&["--unknown-flag", "--format", "json"], ExpectExit::Failure)]
+fn json_commands_emit_no_ansi_under_forced_color(
+    #[case] args: &[&str],
+    #[case] expected: ExpectExit,
+) {
+    let suite = suite!();
+    let state = stage_state(&suite);
+    let claude = fixtures!("claude");
+    let mut cmd = rawr();
+    cmd.args(args)
+        .env("XDG_STATE_HOME", state.path())
+        .env("CLAUDE_CONFIG_DIR", claude.path());
+    let output = run_json_under_forced_color(&mut cmd);
+    let stdout = String::from_utf8(output.stdout).expect("stdout is UTF-8");
+    let stderr = String::from_utf8(output.stderr).expect("stderr is UTF-8");
+    let actual = if output.status.success() { ExpectExit::Success } else { ExpectExit::Failure };
+    assert_eq!(actual, expected, "stdout={stdout:?} stderr={stderr:?}");
 }
 
-#[test]
-fn startup_exits_silently_outside_rex_panes() {
-    let state = state_home("startup-guard");
-    let block = "block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f01";
-    let session = "session:0190a000-0000-7000-8000-00000000000a";
-
-    let cases: [(&str, &[(&str, &str)]); 5] = [
-        (
-            "missing-term-program",
-            &[("REX_BLOCK", block), ("REX_SESSION", session)],
-        ),
-        (
-            "iterm",
-            &[
-                ("TERM_PROGRAM", "iTerm.app"),
-                ("REX_BLOCK", block),
-                ("REX_SESSION", session),
-            ],
-        ),
-        (
-            "jetbrains-jediterm",
-            &[
-                ("TERM_PROGRAM", "rex"),
-                ("TERMINAL_EMULATOR", "JetBrains-JediTerm"),
-                ("REX_BLOCK", block),
-                ("REX_SESSION", session),
-            ],
-        ),
-        (
-            "vscode",
-            &[
-                ("TERM_PROGRAM", "rex"),
-                ("VSCODE_PID", "4242"),
-                ("REX_BLOCK", block),
-                ("REX_SESSION", session),
-            ],
-        ),
-        (
-            "cursor-agent",
-            &[
-                ("TERM_PROGRAM", "rex"),
-                ("CURSOR_AGENT", "1"),
-                ("REX_BLOCK", block),
-                ("REX_SESSION", session),
-            ],
-        ),
-    ];
-
-    for (label, envs) in cases {
-        let mut cmd = rawr();
-        cmd.arg("--startup").env("XDG_STATE_HOME", &state);
-        for (key, value) in envs {
-            cmd.env(key, value);
-        }
-        let (output, stdout, stderr) = run(&mut cmd);
-        assert!(
-            output.status.success(),
-            "{label}: expected exit 0, got {:?}",
-            output.status
-        );
-        assert!(stdout.is_empty(), "{label}: unexpected stdout: {stdout:?}");
-        assert!(stderr.is_empty(), "{label}: unexpected stderr: {stderr:?}");
+#[rstest]
+#[case::missing_term_program(&[("REX_BLOCK", BLOCK), ("REX_SESSION", SESSION)])]
+#[case::iterm(&[
+    ("TERM_PROGRAM", "iTerm.app"),
+    ("REX_BLOCK", BLOCK),
+    ("REX_SESSION", SESSION),
+])]
+#[case::jetbrains_jediterm(&[
+    ("TERM_PROGRAM", "rex"),
+    ("TERMINAL_EMULATOR", "JetBrains-JediTerm"),
+    ("REX_BLOCK", BLOCK),
+    ("REX_SESSION", SESSION),
+])]
+#[case::vscode(&[
+    ("TERM_PROGRAM", "rex"),
+    ("VSCODE_PID", "4242"),
+    ("REX_BLOCK", BLOCK),
+    ("REX_SESSION", SESSION),
+])]
+#[case::cursor_agent(&[
+    ("TERM_PROGRAM", "rex"),
+    ("CURSOR_AGENT", "1"),
+    ("REX_BLOCK", BLOCK),
+    ("REX_SESSION", SESSION),
+])]
+fn startup_exits_silently_outside_rex_panes(#[case] envs: &[(&str, &str)]) {
+    let suite = suite!();
+    let state = stage_state(&suite);
+    let mut cmd = rawr();
+    cmd.arg("--startup").env("XDG_STATE_HOME", state.path());
+    for &(key, value) in envs {
+        cmd.env(key, value);
     }
-
-    let _ = fs::remove_dir_all(&state);
+    let (output, stdout, stderr) = run(&mut cmd);
+    assert!(
+        output.status.success(),
+        "expected exit 0, got {:?}",
+        output.status
+    );
+    assert!(stdout.is_empty(), "unexpected stdout: {stdout:?}");
+    assert!(stderr.is_empty(), "unexpected stderr: {stderr:?}");
 }
 
-#[test]
-fn init_scripts_match_snapshots() {
-    for shell in ["bash", "zsh", "fish"] {
-        let mut cmd = rawr();
-        cmd.args(["init", shell]);
-        let (output, stdout, stderr) = run(&mut cmd);
-        assert!(output.status.success(), "{shell}: stderr={stderr:?}");
-        assert!(stderr.is_empty(), "{shell}: unexpected stderr={stderr:?}");
-        insta::assert_snapshot!(format!("init_{shell}"), stdout);
-    }
+#[rstest]
+#[case::bash("bash")]
+#[case::zsh("zsh")]
+#[case::fish("fish")]
+fn init_scripts_match_snapshots(#[case] shell: &str) {
+    let mut cmd = rawr();
+    cmd.args(["init", shell]);
+    let (output, stdout, stderr) = run(&mut cmd);
+    assert!(output.status.success(), "{shell}: stderr={stderr:?}");
+    assert!(stderr.is_empty(), "{shell}: unexpected stderr={stderr:?}");
+    let mut settings = Settings::clone_current();
+    settings.set_prepend_module_to_snapshot(false);
+    let _guard = settings.bind_to_scope();
+    assert_snapshot!(format!("it__cli__init_{shell}"), stdout);
 }
 
 #[test]
 fn status_sessions_json_matches_snapshot() {
-    let state = state_home("status-sessions-snap");
+    let suite = suite!();
+    let state = stage_state(&suite);
     let mut cmd = rawr();
     cmd.args(["status", "--sessions", "--format", "json"])
-        .env("XDG_STATE_HOME", &state);
+        .env("XDG_STATE_HOME", state.path());
     let (output, stdout, stderr) = run(&mut cmd);
     assert!(output.status.success(), "stderr={stderr:?}");
     assert!(stderr.is_empty(), "unexpected stderr={stderr:?}");
-    insta::assert_snapshot!("status_sessions_json", stdout);
-    let _ = fs::remove_dir_all(&state);
+    assert_snapshot!("status_sessions_json", stdout);
 }
 
 #[test]
 fn search_json_matches_snapshot() {
-    let state = state_home("search-snap");
-    let claude = testdata("claude");
+    let suite = suite!();
+    let state = stage_state(&suite);
+    let claude = fixtures!("claude");
     let mut cmd = rawr();
     cmd.args(["search", "checkout", "--format", "json"])
-        .env("XDG_STATE_HOME", &state)
-        .env("CLAUDE_CONFIG_DIR", &claude);
+        .env("XDG_STATE_HOME", state.path())
+        .env("CLAUDE_CONFIG_DIR", claude.path());
     let (output, stdout, stderr) = run(&mut cmd);
     assert!(output.status.success(), "stderr={stderr:?}");
     assert!(stderr.is_empty(), "unexpected stderr={stderr:?}");
-    insta::assert_snapshot!("search_json", normalize_testdata(&stdout));
-    let _ = fs::remove_dir_all(&state);
+    assert_snapshot!("search_json", normalize_testdata(&stdout));
 }
 
 #[test]
 fn show_json_matches_snapshot() {
-    let state = state_home("show-snap");
-    let claude = testdata("claude");
+    let suite = suite!();
+    let state = stage_state(&suite);
+    let claude = fixtures!("claude");
     let mut cmd = rawr();
     cmd.args(["show", SHOP_SESSION, "--format", "json"])
-        .env("XDG_STATE_HOME", &state)
-        .env("CLAUDE_CONFIG_DIR", &claude);
+        .env("XDG_STATE_HOME", state.path())
+        .env("CLAUDE_CONFIG_DIR", claude.path());
     let (output, stdout, stderr) = run(&mut cmd);
     assert!(output.status.success(), "stderr={stderr:?}");
     assert!(stderr.is_empty(), "unexpected stderr={stderr:?}");
-    insta::assert_snapshot!("show_json", normalize_testdata(&stdout));
-    let _ = fs::remove_dir_all(&state);
+    assert_snapshot!("show_json", normalize_testdata(&stdout));
 }

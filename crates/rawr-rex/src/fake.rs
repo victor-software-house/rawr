@@ -8,26 +8,28 @@
 //! A script is newline-delimited JSON steps: a message the client must send
 //! next, a message the server sends, or a close.
 
-use std::collections::VecDeque;
-use std::io::ErrorKind;
-use std::os::unix::net::UnixListener;
-use std::path::PathBuf;
-use std::thread::{self, JoinHandle};
-use std::time::Duration;
-use std::{env, fs, process};
+use std::{
+    collections::VecDeque,
+    env, fs,
+    io::ErrorKind,
+    os::unix::net::UnixListener,
+    path::PathBuf,
+    process,
+    thread::{self, JoinHandle},
+    time::Duration,
+};
 
 use anyhow::{Result, anyhow, bail, ensure};
 use serde::Deserialize;
 use serde_json::Value;
-use tungstenite::Message;
-use tungstenite::handshake::server::{ErrorResponse, Request, Response};
-use tungstenite::http::header::SEC_WEBSOCKET_PROTOCOL;
-use tungstenite::http::{HeaderValue, StatusCode};
-use tungstenite::protocol::CloseFrame;
-use tungstenite::protocol::frame::coding::CloseCode;
+use tungstenite::{
+    Error as WsError, Message,
+    handshake::server::{ErrorResponse, Request, Response},
+    http::{HeaderValue, StatusCode, header::SEC_WEBSOCKET_PROTOCOL},
+    protocol::{CloseFrame, frame::coding::CloseCode},
+};
 
-use super::Endpoint;
-use crate::assets;
+use crate::{Endpoint, assets};
 
 /// Standard Rex revision-13 control WebSocket handshake script shared across
 /// integration tests.
@@ -88,6 +90,15 @@ impl FakeServer {
         }
     }
 
+    /// Returns an [`Endpoint`] pointing at an unbound socket path for testing
+    /// unreachable-server fail-closed behavior.
+    #[must_use]
+    pub fn closed_endpoint(name: &str) -> Endpoint {
+        Endpoint::at(
+            env::temp_dir().join(format!("rawr-rex-{name}-{}-missing.sock", process::id())),
+        )
+    }
+
     /// Waits for the script to end, and fails if the client broke it. Drop the
     /// client first: the server waits for it to hang up.
     ///
@@ -104,10 +115,6 @@ impl FakeServer {
 
 /// Accepts only `GET /api/control` that offers `rex.control.v1`, and answers
 /// with that subprotocol.
-#[expect(
-    clippy::result_large_err,
-    reason = "tungstenite's Callback fixes the error type"
-)]
 fn accept_control(request: &Request, mut response: Response) -> Result<Response, ErrorResponse> {
     let offered = request
         .headers()
@@ -129,14 +136,12 @@ fn accept_control(request: &Request, mut response: Response) -> Result<Response,
 }
 
 /// Whether a failed write says the peer is gone.
-fn hung_up(error: &tungstenite::Error) -> bool {
-    matches!(
-        error,
-        tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed
-    ) || matches!(
-        error,
-        tungstenite::Error::Io(io) if matches!(io.kind(), ErrorKind::BrokenPipe | ErrorKind::ConnectionReset)
-    )
+fn hung_up(error: &WsError) -> bool {
+    matches!(error, WsError::ConnectionClosed | WsError::AlreadyClosed)
+        || matches!(
+            error,
+            WsError::Io(io) if matches!(io.kind(), ErrorKind::BrokenPipe | ErrorKind::ConnectionReset)
+        )
 }
 
 /// Ends the exchange after the client hung up. That is fine while only sends

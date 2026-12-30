@@ -3,8 +3,10 @@
 use std::mem;
 
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
-use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::{Line, Span};
+use ratatui::{
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
+};
 use textwrap::core::display_width;
 
 use super::{cached, code, dim, wrap};
@@ -91,11 +93,7 @@ impl Markdown {
             .into_iter()
             .enumerate()
         {
-            let lead = if index == 0 {
-                first.clone()
-            } else {
-                rest.clone()
-            };
+            let lead = if index == 0 { first.clone() } else { rest.clone() };
             line.spans.insert(
                 0,
                 Span::styled(lead, if quoted { dim() } else { Style::new() }),

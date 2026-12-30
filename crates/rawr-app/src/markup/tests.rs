@@ -2,9 +2,12 @@ use std::fmt::Write as _;
 
 use indoc::indoc;
 use insta::assert_snapshot;
-use ratatui::buffer::Buffer;
-use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::Line;
+use ratatui::{
+    buffer::Buffer,
+    style::{Color, Modifier, Style},
+    text::Line,
+};
+use rstest::rstest;
 
 use super::{DRAWN, GRAMMAR_HIGHLIGHTERS, NATIVE_HIGHLIGHTERS, clear_cache, code, markdown};
 
@@ -179,27 +182,27 @@ fn clear_cache_drops_entries_and_releases_capacity() {
     });
 }
 
-#[test]
-fn code_highlights_native_and_long_tail_languages_with_monokai_colours() {
-    for (lang, snippet) in [
-        ("rust", "let count = 42;"),
-        ("rs", "fn main() {}"),
-        ("bash", r#"echo "hello" | wc -l"#),
-        ("ts", "const value: number = 7;"),
-        ("clojure", "(defn add [a b] (+ a b))"),
-    ] {
-        let lines = code(snippet, lang);
-        assert_eq!(lines.len(), 1, "{lang}");
-        let colored = lines[0]
-            .spans
-            .iter()
-            .any(|span| matches!(span.style.fg, Some(Color::Rgb(..))));
-        assert!(
-            colored,
-            "{lang} should emit RGB foreground spans: {:?}",
-            lines[0]
-        );
-    }
+#[rstest]
+#[case::rust("rust", "let count = 42;")]
+#[case::rs_alias("rs", "fn main() {}")]
+#[case::bash("bash", r#"echo "hello" | wc -l"#)]
+#[case::typescript("ts", "const value: number = 7;")]
+#[case::clojure("clojure", "(defn add [a b] (+ a b))")]
+fn code_highlights_native_and_long_tail_languages_with_monokai_colours(
+    #[case] lang: &str,
+    #[case] snippet: &str,
+) {
+    let lines = code(snippet, lang);
+    assert_eq!(lines.len(), 1, "{lang}");
+    let colored = lines[0]
+        .spans
+        .iter()
+        .any(|span| matches!(span.style.fg, Some(Color::Rgb(..))));
+    assert!(
+        colored,
+        "{lang} should emit RGB foreground spans: {:?}",
+        lines[0]
+    );
 }
 
 #[test]
@@ -234,28 +237,32 @@ fn code_does_not_leak_line_comment_scope_and_handles_utf8() {
     );
 }
 
-#[test]
-fn code_leaves_unknown_or_empty_language_plain() {
+#[rstest]
+#[case::empty("")]
+#[case::unknown("not-a-real-language-xyz")]
+fn code_leaves_unknown_or_empty_language_plain(#[case] lang: &str) {
     let sample = indoc! {"
         first line
         second line
     "};
-    for lang in ["", "not-a-real-language-xyz"] {
-        let lines = code(sample, lang);
-        assert_eq!(lines.len(), 2, "{lang}");
-        assert_eq!(lines[0].to_string(), "first line");
-        assert_eq!(lines[1].to_string(), "second line");
-        assert!(
-            lines
-                .iter()
-                .flat_map(|line| &line.spans)
-                .all(|span| span.style.fg.is_none()),
-            "plain fallback must not set foreground colours"
-        );
-    }
+    let lines = code(sample, lang);
+    assert_eq!(lines.len(), 2, "{lang}");
+    assert_eq!(lines[0].to_string(), "first line");
+    assert_eq!(lines[1].to_string(), "second line");
+    assert!(
+        lines
+            .iter()
+            .flat_map(|line| &line.spans)
+            .all(|span| span.style.fg.is_none()),
+        "plain fallback must not set foreground colours"
+    );
 }
 
 #[test]
+#[expect(
+    clippy::literal_string_with_formatting_args,
+    reason = "bash fixture intentionally contains ${1:-ready}"
+)]
 fn code_polyglot_ansi_snapshots() {
     let rust_src = indoc! {r##"
         /// Sum positive items.

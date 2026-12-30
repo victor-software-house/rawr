@@ -1,14 +1,14 @@
 //! Tool-call extraction and Claude Code activity row formatting.
 
-use std::borrow::Cow;
-use std::env;
-use std::fmt::Write as _;
+use std::{borrow::Cow, env, fmt::Write as _};
 
-use serde_json::value::RawValue;
+use serde_json::{Map, Value, value::RawValue};
 
-use super::records::{Input, Part, clean};
-use super::stretch::{Place, Stretch, TaskOp, keep, touch};
-use super::{EntryRole, Said, Task};
+use super::{
+    EntryRole, Said, Task,
+    records::{Input, Part, clean},
+    stretch::{Place, Stretch, TaskOp, keep, touch},
+};
 use crate::shell;
 
 /// A tool's shown name, the text in its brackets, and what it opens to.
@@ -36,8 +36,8 @@ pub(super) fn call(
         )),
         "TaskUpdate" => stretch.ops.push(TaskOp::Update {
             id: match &input.task_id {
-                Some(serde_json::Value::String(id)) => id.clone(),
-                Some(serde_json::Value::Number(id)) => id.to_string(),
+                Some(Value::String(id)) => id.clone(),
+                Some(Value::Number(id)) => id.to_string(),
                 _ => String::new(),
             },
             status: input.status.as_deref().map(str::to_owned),
@@ -172,7 +172,7 @@ fn tool_line(
         ),
         "SendMessage" => {
             let message = match &input.message {
-                Some(serde_json::Value::String(text)) => text.clone(),
+                Some(Value::String(text)) => text.clone(),
                 Some(other) => other.to_string(),
                 None => String::new(),
             };
@@ -199,32 +199,29 @@ fn tool_line(
 /// A tool's input as Claude Code writes it for a tool with no row of its
 /// own: `key: value` pairs, the values as JSON.
 fn fields(raw: Option<&RawValue>) -> String {
-    raw.and_then(|raw| {
-        serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(raw.get()).ok()
-    })
-    .map_or_default(|map| {
-        map.iter()
-            .map(|(key, value)| format!("{key}: {value}"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    })
+    raw.and_then(|raw| serde_json::from_str::<Map<String, Value>>(raw.get()).ok())
+        .map_or_default(|map| {
+            map.iter()
+                .map(|(key, value)| format!("{key}: {value}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
 }
 
 /// `path` as Claude Code shows it: inside the session's folder relative to
 /// it, under the home folder from `~`, otherwise whole.
 fn shown_path(path: &str, cwd: Option<&str>) -> String {
-    if let Some(inside) = cwd
-        .and_then(|cwd| path.strip_prefix(cwd))
+    cwd.and_then(|cwd| path.strip_prefix(cwd))
         .and_then(|rest| rest.strip_prefix('/'))
         .filter(|rest| !rest.is_empty())
-    {
-        return inside.to_owned();
-    }
-    if let Some(home) = env::var_os("HOME").and_then(|home| home.into_string().ok())
-        && let Some(rest) = path.strip_prefix(&home)
-        && (rest.is_empty() || rest.starts_with('/'))
-    {
-        return format!("~{rest}");
-    }
-    path.to_owned()
+        .map(str::to_owned)
+        .or_else(|| {
+            let home = env::var_os("HOME")?.into_string().ok()?;
+            let rest = path.strip_prefix(&home)?;
+            (rest.is_empty() || rest.starts_with('/')).then(|| format!("~{rest}"))
+        })
+        .unwrap_or_else(|| path.to_owned())
 }
+
+#[cfg(test)]
+mod tests;

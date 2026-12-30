@@ -9,10 +9,12 @@
 
 mod held;
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::mem;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    mem,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 
 use held::Held;
 use rawr_core::facts::{EntryId, Facts, KEEP, List, Said, Way};
@@ -89,7 +91,7 @@ pub(crate) struct Reach {
     pub(crate) keep: (EntryId, EntryId),
 }
 
-/// A page the window asks the daemon for.
+/// A page of [`PAGE`] entries the window asks the daemon for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Ask {
     pub(crate) way: Way,
@@ -97,7 +99,6 @@ pub(crate) struct Ask {
     /// The entry the page reads from: it holds the entries just before or just
     /// after this one.
     pub(crate) at: EntryId,
-    pub(crate) count: usize,
 }
 
 /// For each gap in the held entries, the newest entry held below it and how
@@ -115,11 +116,45 @@ pub(crate) struct Shape<'held> {
 /// Keeps the held entries of the transcript `shown` alone: every other history
 /// shrinks to the facts' newest entries, so the entries held stay bounded
 /// across the sessions a window has shown.
-pub(crate) fn keep_only(histories: &mut HashMap<PathBuf, History>, shown: &Path) {
+pub(crate) fn keep_only(histories: &mut BTreeMap<PathBuf, History>, shown: &Path) {
     for (path, history) in histories {
         if path != shown {
             history.shrink();
         }
+    }
+}
+
+/// One value per transcript list (`Log`, `Activity`).
+#[derive(Debug, Default)]
+struct ByList<T> {
+    log: T,
+    activity: T,
+}
+
+impl<T> ByList<T> {
+    const fn get(&self, list: List) -> &T {
+        match list {
+            List::Log => &self.log,
+            List::Activity => &self.activity,
+        }
+    }
+
+    fn get_mut(&mut self, list: List) -> &mut T {
+        match list {
+            List::Log => &mut self.log,
+            List::Activity => &mut self.activity,
+        }
+    }
+
+    fn map<U>(&self, mut f: impl FnMut(&T) -> U) -> ByList<U> {
+        ByList {
+            log: f(&self.log),
+            activity: f(&self.activity),
+        }
+    }
+
+    fn as_muts(&mut self) -> [&mut T; 2] {
+        [&mut self.log, &mut self.activity]
     }
 }
 
@@ -129,7 +164,7 @@ pub(crate) struct History {
     /// The facts as the daemon sent them last, except that `log` and
     /// `activity` are the held entries.
     pub(crate) facts: Facts,
-    lists: [Held; 2],
+    lists: ByList<Held>,
     /// The counts of the last read of the whole transcript, until a rewrite.
     counts: Option<Counts>,
 }
@@ -142,31 +177,39 @@ pub(crate) struct Counts {
     pub(crate) files: usize,
 }
 
+impl Counts {
+    fn from_facts(facts: &Facts) -> Self {
+        Self {
+            log: facts.log_total,
+            activity: facts.activity_total,
+            files: facts.touched(),
+        }
+    }
+}
+
 impl History {
     /// Takes the daemon's facts in. Returns the entries whose layout is stale.
     pub(crate) fn merge(&mut self, mut read: Facts) -> Vec<EntryId> {
         let mut stale = Vec::new();
-        let epochs = List::BOTH.map(|list| self.lists[list.index()].epoch);
+        let epochs = self.lists.map(|held| held.epoch);
         for list in List::BOTH {
             let (older, total) = (read.older(list), read.whole.then(|| read.total(list)));
             let incoming = mem::take(read.entries_mut(list));
             let kept = mem::take(self.facts.entries_mut(list));
             *read.entries_mut(list) =
-                self.lists[list.index()].take(kept, incoming, (older, total), &mut stale);
+                self.lists
+                    .get_mut(list)
+                    .take(kept, incoming, (older, total), &mut stale);
         }
         // A rewrite makes the counts of the last whole read stale.
         if List::BOTH
             .iter()
-            .any(|list| self.lists[list.index()].epoch != epochs[list.index()])
+            .any(|list| self.lists.get(*list).epoch != *epochs.get(*list))
         {
             self.counts = None;
         }
         if read.whole {
-            self.counts = Some(Counts {
-                log: read.log_total,
-                activity: read.activity_total,
-                files: read.touched(),
-            });
+            self.counts = Some(Counts::from_facts(&read));
         }
         self.facts = read;
         stale
@@ -176,23 +219,17 @@ impl History {
     /// far. While a read of the newest part follows a whole read, the labels
     /// keep the whole read's counts, or the new read's where it counts more.
     pub(crate) fn counts(&self) -> (Counts, bool) {
+        let current = Counts::from_facts(&self.facts);
         match self.counts {
             Some(whole) if !self.facts.whole => (
                 Counts {
-                    log: whole.log.max(self.facts.log_total),
-                    activity: whole.activity.max(self.facts.activity_total),
-                    files: whole.files.max(self.facts.touched()),
+                    log: whole.log.max(current.log),
+                    activity: whole.activity.max(current.activity),
+                    files: whole.files.max(current.files),
                 },
                 false,
             ),
-            Some(_) | None => (
-                Counts {
-                    log: self.facts.log_total,
-                    activity: self.facts.activity_total,
-                    files: self.facts.touched(),
-                },
-                !self.facts.whole,
-            ),
+            Some(_) | None => (current, !self.facts.whole),
         }
     }
 
@@ -200,7 +237,7 @@ impl History {
     /// flight, such as one asked for before a rewrite, is ignored. Returns the
     /// entries whose layout is stale: those it changed and those it dropped.
     pub(crate) fn land(&mut self, ask: Ask, entries: Vec<Said>, tail: PageTail) -> Vec<EntryId> {
-        let held = &mut self.lists[ask.list.index()];
+        let held = self.lists.get_mut(ask.list);
         if !held.asked(ask) {
             return Vec::new();
         }
@@ -211,52 +248,53 @@ impl History {
     /// A frame left the view at `reach`, with `lead` lines to hold past it.
     /// Returns the page to ask for, unless one is in flight already.
     pub(crate) fn settle(&mut self, reach: Reach, lead: usize) -> Option<Ask> {
-        let held = &mut self.lists[reach.list.index()];
+        let held = self.lists.get_mut(reach.list);
         held.view = Some(reach);
         if held.stalled == Some((reach.first, reach.last)) {
             return None;
         }
         held.stalled = None;
         if held.flight.is_some() {
-            return None;
-        }
-        let mine = self.facts.entries(reach.list);
-        // The gap below the run the view is in, and the run's oldest entry.
-        let below = held.gaps.range(..reach.last).next_back().map(|(id, _)| *id);
-        let oldest = below.map_or_else(
-            || mine.first(),
-            |newest| mine.get(mine.partition_point(|said| said.id <= newest)),
-        )?;
-        // A filter at the bound loads no more: a page that landed would only
-        // push another out, and the entries older than the bound go unsearched.
-        let room = !reach.filtered || mine.len() < HELD;
-        let ask = if reach.below <= lead && room && (below.is_some() || held.older) {
-            Ask {
-                way: Way::Older,
-                list: reach.list,
-                at: oldest.id,
-                count: PAGE,
-            }
-        } else if reach.above <= lead
-            && let Some((newest, _)) = held.gaps.range(reach.first..).next()
-        {
-            Ask {
-                way: Way::Newer,
-                list: reach.list,
-                at: *newest,
-                count: PAGE,
-            }
+            None
         } else {
-            return None;
-        };
-        held.flight = Some(ask);
-        Some(ask)
+            let mine = self.facts.entries(reach.list);
+            // The gap below the run the view is in, and the run's oldest
+            // entry.
+            let below = held.gaps.range(..reach.last).next_back().map(|(id, _)| *id);
+            let oldest = below.map_or_else(
+                || mine.first(),
+                |newest| mine.get(mine.partition_point(|said| said.id <= newest)),
+            )?;
+            // A filter at the bound loads no more: a page that landed would
+            // only push another out, and the entries older than the bound
+            // go unsearched.
+            let room = !reach.filtered || mine.len() < HELD;
+            let ask = if reach.below <= lead && room && (below.is_some() || held.older) {
+                Some(Ask {
+                    way: Way::Older,
+                    list: reach.list,
+                    at: oldest.id,
+                })
+            } else if reach.above <= lead
+                && let Some((newest, _)) = held.gaps.range(reach.first..).next()
+            {
+                Some(Ask {
+                    way: Way::Newer,
+                    list: reach.list,
+                    at: *newest,
+                })
+            } else {
+                None
+            };
+            held.flight = ask;
+            ask
+        }
     }
 
     /// The page `ask` could not be read. The list stays open, and the page is
     /// asked for again when the view moves.
     pub(crate) fn fail(&mut self, ask: Ask) {
-        let held = &mut self.lists[ask.list.index()];
+        let held = self.lists.get_mut(ask.list);
         if held.asked(ask) {
             held.flight = None;
             held.stalled = held.view.map(|reach| (reach.first, reach.last));
@@ -270,19 +308,15 @@ impl History {
         for list in List::BOTH {
             let mine = self.facts.entries_mut(list);
             mine.drain(..mine.len().saturating_sub(KEEP));
-            let epoch = self.lists[list.index()].epoch + 1;
-            let tail = if self.facts.older(list) {
-                PageTail::More
-            } else {
-                PageTail::End
-            };
-            self.lists[list.index()] = Held::reset(tail, epoch);
+            let epoch = self.lists.get(list).epoch + 1;
+            let tail = if self.facts.older(list) { PageTail::More } else { PageTail::End };
+            *self.lists.get_mut(list) = Held::reset(tail, epoch);
         }
     }
 
     /// The daemon connection was lost, and with it the pages in flight.
     pub(crate) fn lost(&mut self) {
-        for held in &mut self.lists {
+        for held in self.lists.as_muts() {
             held.flight = None;
             held.epoch += 1;
         }
@@ -291,7 +325,7 @@ impl History {
     /// Which generation of `list` the numbering of its entries is in, which
     /// changes when a rewrite or a lost connection ends a page's meaning.
     pub(crate) fn epoch(&self, list: List) -> u64 {
-        self.lists[list.index()].epoch
+        self.lists.get(list).epoch
     }
 
     /// The page of the entries around a place has come: `entries`, oldest
@@ -306,7 +340,7 @@ impl History {
         older: PageTail,
     ) -> (Vec<EntryId>, usize) {
         let total = self.facts.total(list);
-        self.lists[list.index()].land_around(
+        self.lists.get_mut(list).land_around(
             self.facts.entries_mut(list),
             (list, total),
             entries,
@@ -317,12 +351,12 @@ impl History {
     /// Whether `list` has older entries than the held ones, which a filter does
     /// not search because the window holds as many as it may.
     pub(crate) fn unsearched(&self, list: List) -> bool {
-        self.lists[list.index()].older && self.facts.entries(list).len() >= HELD
+        self.lists.get(list).older && self.facts.entries(list).len() >= HELD
     }
 
     /// What the view needs to know of the entries of `list` not held.
     pub(crate) fn shape(&self, list: List) -> Shape<'_> {
-        let held = &self.lists[list.index()];
+        let held = self.lists.get(list);
         let missing: usize = held.gaps.values().sum();
         let have = self.facts.entries(list).len();
         // The daemon says older entries exist, so the count of them is not 0

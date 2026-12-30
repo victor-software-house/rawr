@@ -17,38 +17,28 @@ mod sessions;
 mod tabs;
 
 use std::mem;
-#[cfg(test)]
-use std::ops::Range;
 
 use chrome::{rails, single};
-#[cfg(test)]
-use entries::{Placed, Source, said, seek_byte, seek_line, within};
 use overlay::{help, search_box, search_overlay};
 use pane::pane_view;
 use panes::panes_list;
-use ratatui::backend::TestBackend;
-use ratatui::buffer::{Buffer, Cell};
-use ratatui::layout::{Constraint, Layout, Position, Rect};
-use ratatui::style::Style;
-use ratatui::text::Line;
-use ratatui::widgets::Paragraph;
-use ratatui::{Frame, Terminal};
-#[cfg(test)]
-use rawr_core::facts::{EntryId, EntryRole, Facts, List, Outcome, Said};
-#[cfg(test)]
-use rawr_core::protocol::Pane;
+use ratatui::{
+    Frame, Terminal,
+    backend::TestBackend,
+    buffer::{Buffer, Cell},
+    layout::{Constraint, Layout, Position, Rect},
+    style::Style,
+    text::Line,
+    widgets::Paragraph,
+};
 use rawr_core::session::Agent;
-#[cfg(test)]
-use rawr_core::status::Status;
 
-#[cfg(test)]
-use crate::history::{Gaps, Shape};
-use crate::history::{History, Reach};
-use crate::layouts::Layouts;
-use crate::scrollbar::Track;
-use crate::state::{Anchor, App, Arrangement, Focus, Seek, Target, Under, interpolate_u16};
-#[cfg(test)]
-use crate::state::{Button, Tab};
+use crate::{
+    history::{History, Reach},
+    layouts::Layouts,
+    scrollbar::Track,
+    state::{Anchor, App, Arrangement, Focus, Seek, Target, Under, interpolate_u16},
+};
 
 /// How many columns past a drawer's border the pointer may go before the
 /// drawer shuts.
@@ -77,9 +67,8 @@ pub(crate) struct Hits {
     keep: Option<Rect>,
     /// The rail the drawer comes out of.
     drawer_rail: Option<Rect>,
-    /// The screen's size.
-    pub(crate) width: u16,
-    pub(crate) height: u16,
+    /// The screen's area.
+    pub(crate) area: Rect,
     /// Where the terminal's cursor goes: after the text in the search box.
     pub(crate) cursor: Option<Position>,
     /// Where this frame scrolled each list to, for the next to start from.
@@ -169,7 +158,7 @@ impl Hits {
             on_rail: self.drawer_rail.is_some_and(|area| area.contains(at)),
             fold: self.folded.is_some_and(|area| area.contains(at)),
             peek: self.peek.is_some_and(|area| area.contains(at)),
-            size: (self.width, self.height),
+            size: (self.area.width, self.area.height),
         }
     }
 
@@ -230,8 +219,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App, shown: Shown<'_>) -> Hi
 
 fn draw_with(frame: &mut Frame<'_>, app: &App, layouts: &mut Layouts, shown: Shown<'_>) -> Hits {
     let mut hits = Hits {
-        width: frame.area().width,
-        height: frame.area().height,
+        area: frame.area(),
         ..Hits::default()
     };
     let [body, search] =
@@ -243,12 +231,12 @@ fn draw_with(frame: &mut Frame<'_>, app: &App, layouts: &mut Layouts, shown: Sho
     if app.is_stand_in() {
         view(frame, app, layouts, Focus::Session, body, shown, &mut hits);
     } else {
-        match app.arrangement {
+        match app.view.arrangement {
             Arrangement::Rails => rails(frame, app, layouts, body, shown, &mut hits),
             Arrangement::Single => single(frame, app, layouts, body, shown, &mut hits),
         }
     }
-    if app.focus == Focus::Search {
+    if app.view.focus == Focus::Search {
         search_overlay(frame, app, body, &mut hits);
     }
     search_box(frame, app, search, &mut hits);
@@ -261,11 +249,7 @@ fn draw_with(frame: &mut Frame<'_>, app: &App, layouts: &mut Layouts, shown: Sho
         hits.cursor = None;
         help(
             frame,
-            if app.is_stand_in() {
-                HelpMode::StandIn
-            } else {
-                HelpMode::Full
-            },
+            if app.is_stand_in() { HelpMode::StandIn } else { HelpMode::Full },
         );
     }
     if let Some(cursor) = hits.cursor {

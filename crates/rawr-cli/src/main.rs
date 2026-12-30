@@ -17,20 +17,27 @@ mod startup;
 use std::env;
 
 use anyhow::{Context, Result};
+use clap::CommandFactory;
 use cli::{Cli, Command, GoArgs, ResumeArgs, SearchArgs, ShowArgs, SuspendArgs, Target};
-use ctl_core::prelude::*;
-use ctl_core::{format, shell};
+use ctl_core::{
+    format,
+    prelude::{App, ColorMode, ExitCode, View},
+    shell,
+};
 use outcome::Outcome;
-use rawr_app as app;
-use rawr_core::config::Config;
-#[cfg(test)]
-use rawr_core::session::Agent;
-use rawr_core::setup::{self, Mode};
-use rawr_core::{index, session, status as core_status};
-use rawr_daemon::{self as daemon, resume, suspend};
+use rawr_app::Mode as AppMode;
+use rawr_core::{
+    config::Config,
+    index, session,
+    setup::{self, Mode},
+    status::sessions,
+};
+use rawr_daemon::{
+    self as daemon,
+    resume::{self, Asked, Focus, all as resume_all_panes},
+    suspend::{self, BusyPolicy, DraftPolicy, Mode as SuspendMode},
+};
 use rawr_rex::{Client, Endpoint, go, status};
-#[cfg(test)]
-use startup::{StartupEnv, in_rex_pane, stand_in_title};
 use startup::{init_script, open_app, record, resume_stand_in, startup};
 
 fn main() -> ExitCode {
@@ -53,7 +60,7 @@ fn main() -> ExitCode {
         })
         .run(|cli| match cli.command {
             None if cli.startup => startup(),
-            None => open_app(cli.view, &app::Mode::Full),
+            None => open_app(cli.view, &AppMode::Full),
             Some(Command::Record) => record().map(|()| Outcome::Recorded),
             Some(Command::Daemon) => daemon::serve().map(|()| Outcome::Recorded),
             Some(Command::Status(args)) if args.sessions => list_sessions(),
@@ -77,27 +84,21 @@ fn main() -> ExitCode {
 /// Resumes the session `args` names, or opens this pane's stand-in when it
 /// names none.
 fn resume_session(args: ResumeArgs) -> Result<Outcome> {
-    if args.all {
-        return resume_all();
+    match (args.all, args.session) {
+        (true, _) => resume_all(),
+        (false, None) => resume_stand_in(),
+        (false, Some(session)) if args.exec => match resume::exec(&session)? {},
+        (false, Some(session)) => {
+            let asked = match (args.placement.pane, args.placement.tab) {
+                (_, true) => Asked::Tab,
+                (Some(block), false) => Asked::Pane(block),
+                (None, false) => Asked::Recorded,
+            };
+            let focus = if args.placement.show { Focus::Show } else { Focus::Keep };
+            let near = env::var("REX_SESSION").ok();
+            resume::run(&session, &asked, focus, near.as_deref()).map(Outcome::Resumed)
+        }
     }
-    let Some(session) = args.session else {
-        return resume_stand_in();
-    };
-    if args.exec {
-        match resume::exec(&session)? {}
-    }
-    let asked = match (args.placement.pane, args.placement.tab) {
-        (_, true) => resume::Asked::Tab,
-        (Some(block), false) => resume::Asked::Pane(block),
-        (None, false) => resume::Asked::Recorded,
-    };
-    let focus = if args.placement.show {
-        resume::Focus::Show
-    } else {
-        resume::Focus::Keep
-    };
-    let near = env::var("REX_SESSION").ok();
-    resume::run(&session, &asked, focus, near.as_deref()).map(Outcome::Resumed)
 }
 
 /// Resumes the newest session of every pane that has one, each in its own
@@ -105,15 +106,15 @@ fn resume_session(args: ResumeArgs) -> Result<Outcome> {
 fn resume_all() -> Result<Outcome> {
     let mut client = Client::connect(&Endpoint::from_environment()?)?;
     let near = env::var("REX_SESSION").ok();
-    let panes = resume::all::run(
+    let panes = resume_all_panes::run(
         &mut client,
         &index::state_dir()?,
         &session::live_sessions()?,
         |session, block| {
             resume::run(
                 session,
-                &resume::Asked::PaneOnly(block.clone()),
-                resume::Focus::Keep,
+                &Asked::PaneOnly(block.clone()),
+                Focus::Keep,
                 near.as_deref(),
             )
         },
@@ -125,21 +126,9 @@ fn resume_all() -> Result<Outcome> {
 fn suspend_panes(args: &SuspendArgs) -> Result<Outcome> {
     let grace = Config::load()?.suspend.grace;
     let options = suspend::Options {
-        busy: if args.wait {
-            suspend::BusyPolicy::Wait
-        } else {
-            suspend::BusyPolicy::Refuse
-        },
-        draft: if args.force {
-            suspend::DraftPolicy::Force
-        } else {
-            suspend::DraftPolicy::Skip
-        },
-        mode: if args.dry_run {
-            suspend::Mode::DryRun
-        } else {
-            suspend::Mode::Apply
-        },
+        busy: if args.wait { BusyPolicy::Wait } else { BusyPolicy::Refuse },
+        draft: if args.force { DraftPolicy::Force } else { DraftPolicy::Skip },
+        mode: if args.dry_run { SuspendMode::DryRun } else { SuspendMode::Apply },
         grace,
     };
     if let Some(threshold) = args.idle {
@@ -186,7 +175,7 @@ fn show_session(args: &ShowArgs) -> Result<Outcome> {
 
 /// Lists every session the panes recorded, from the state folder alone.
 fn list_sessions() -> Result<Outcome> {
-    let sessions = core_status::sessions::recorded(&index::state_dir()?)?;
+    let sessions = sessions::recorded(&index::state_dir()?)?;
     Ok(Outcome::Sessions { sessions })
 }
 
@@ -212,7 +201,6 @@ fn setup_claude(mode: Mode) -> Result<Outcome> {
 /// Writes `rawr.lua` for this binary beside Rex's `init.lua` and requires
 /// it there, or reports that both are current.
 fn setup_rex(mode: Mode) -> Result<Outcome> {
-    use clap::CommandFactory;
     let exe = env::current_exe().context("find the rawr binary")?;
     let exe = exe
         .to_str()

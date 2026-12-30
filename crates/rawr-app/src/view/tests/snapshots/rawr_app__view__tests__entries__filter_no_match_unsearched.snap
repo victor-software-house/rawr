@@ -1,0 +1,44 @@
+---
+source: crates/rawr-app/src/view/tests/entries.rs
+expression: rig.screen()
+---
+
+  1   │ 2 Pane  / nothing
+ ─────│────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ▌ ○  │ alpha/one · tab 1
+      │ ○ Idle
+      │
+      │ Fix login
+      │ /work/shop · block-a-
+      │ ○ resumable
+      │
+      │  g Go to pane      r Resume
+      │
+      │  Overview   Conversation 0   Activity 5000   Files 0
+      │────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+      │ Nothing matches “nothing”
+      │ Older entries are not searched; ctrl+f searches the whole session.
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+╭ filter this tab ─────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│/ nothing                                                                                                             │
+╰────────────────────────────────────────────────────────────────────────────────────────────── ? keys · ctrl+l layout ╯

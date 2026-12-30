@@ -6,21 +6,25 @@
 //! An event can only replace a record or remove a pane, so one that the
 //! listing already holds changes nothing.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::mpsc::Sender;
-use std::time::{Duration, Instant, SystemTime};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fs,
+    path::{Path, PathBuf},
+    sync::mpsc::Sender,
+    time::{Duration, Instant, SystemTime},
+};
 
 use anyhow::Result;
-use rawr_core::catalog;
-use rawr_core::index::{self, BlockId, PaneIndex};
-use rawr_core::protocol::Pane;
-use rawr_core::session::{self, Agent, Titles};
-use rawr_core::status::Status;
-use rawr_rex::events::Event;
+use rawr_core::{
+    catalog,
+    index::{self, BlockId, PaneIndex},
+    protocol::Pane,
+    session::{self, Agent, Titles},
+    status::Status,
+};
 use rawr_rex::{
-    Block, Client, Endpoint, Session, StatusRecord, View, session_is_gone, status as rex_status,
+    Block, Client, Endpoint, Session, StatusRecord, View, events::Event, session_is_gone,
+    status as rex_status,
 };
 
 /// Maximum time `LiveCache` reuses `live_sessions()` while the sessions
@@ -87,7 +91,7 @@ impl LiveCache {
 /// Caches parsed `PaneIndex` files by file modification time and byte length.
 #[derive(Default)]
 struct IndexCache {
-    entries: HashMap<String, (Option<(SystemTime, u64)>, PaneIndex)>,
+    entries: BTreeMap<String, (Option<(SystemTime, u64)>, PaneIndex)>,
 }
 
 impl IndexCache {
@@ -456,37 +460,40 @@ fn pane_name(session: &Session, block: &Block) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, process};
+    use ctl_fixture::suite;
 
     use super::*;
 
     #[test]
     fn live_cache_reuses_within_ttl_and_refreshes_past_ttl() {
-        let dir = env::temp_dir().join(format!("rawr-feed-live-{}", process::id()));
-        fs::create_dir_all(&dir).expect("create temp sessions dir");
+        let suite = suite!();
+        let dir = suite.scenario("live");
         let mut cache = LiveCache::default();
         let t0 = Instant::now();
         let mut calls = 0_usize;
-        let first = cache.current(Some(&dir), t0, || {
+        let first = cache.current(Some(dir.path()), t0, || {
             calls += 1;
             HashSet::from(["s1".to_owned()])
         });
-        assert!(first.contains("s1"));
+        assert_eq!(first, &HashSet::from(["s1".to_owned()]));
         assert_eq!(calls, 1);
 
-        let second = cache.current(Some(&dir), t0 + Duration::from_secs(1), || {
+        let second = cache.current(Some(dir.path()), t0 + Duration::from_secs(1), || {
             calls += 1;
             HashSet::from(["s2".to_owned()])
         });
-        assert!(second.contains("s1"));
+        assert_eq!(second, &HashSet::from(["s1".to_owned()]));
         assert_eq!(calls, 1);
 
-        let third = cache.current(Some(&dir), t0 + LIVE_TTL + Duration::from_secs(1), || {
-            calls += 1;
-            HashSet::from(["s2".to_owned()])
-        });
-        assert!(third.contains("s2"));
+        let third = cache.current(
+            Some(dir.path()),
+            t0 + LIVE_TTL + Duration::from_secs(1),
+            || {
+                calls += 1;
+                HashSet::from(["s2".to_owned()])
+            },
+        );
+        assert_eq!(third, &HashSet::from(["s2".to_owned()]));
         assert_eq!(calls, 2);
-        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -1,0 +1,10 @@
+{
+  "theme": "dark",
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "echo hi" }] }
+    ],
+    "Stop": []
+  },
+  "model": "opus"
+}

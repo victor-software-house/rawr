@@ -1,16 +1,14 @@
 //! Opt-in periodic daemon auto-suspend for unfocused idle Claude Code panes.
 
-use std::collections::HashSet;
-use std::hash::BuildHasher;
-use std::io::{self, Write as _};
-use std::thread;
-use std::time::{Duration, SystemTime};
+use std::{
+    collections::HashSet,
+    hash::BuildHasher,
+    io::{self, Write as _},
+    thread,
+    time::{Duration, SystemTime},
+};
 
-use rawr_core::config::Suspend as SuspendConfig;
-use rawr_core::index::BlockId;
-use rawr_core::protocol::Pane;
-use rawr_core::session;
-use rawr_core::status::Status;
+use rawr_core::{index::BlockId, protocol::Pane, session, status::Status};
 
 use super::state::{Hub, hold};
 use crate::suspend::{self, BusyPolicy, DraftPolicy, Mode, Options, Target};
@@ -42,18 +40,13 @@ pub(crate) fn eligible_panes<'a, S: BuildHasher>(
         .collect()
 }
 
-/// Runs the background auto-suspend loop when `config.after` is `Some`.
-/// Returns immediately when `config.after` is `None`, so no automatic
-/// suspensions ever run by default.
-pub(super) fn run_auto_suspend(hub: &Hub, config: &SuspendConfig) {
-    let Some(threshold) = config.after else {
-        return;
-    };
+/// Runs the background auto-suspend loop for panes idle past `threshold`.
+pub(super) fn run_auto_suspend(hub: &Hub, threshold: Duration, grace: Duration) -> ! {
     let options = Options {
         busy: BusyPolicy::Refuse,
         draft: DraftPolicy::Skip,
         mode: Mode::Apply,
-        grace: config.grace,
+        grace,
     };
     loop {
         thread::sleep(AUTO_SUSPEND_EVERY);

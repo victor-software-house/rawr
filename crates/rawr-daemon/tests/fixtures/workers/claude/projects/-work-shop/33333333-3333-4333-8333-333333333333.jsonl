@@ -1,0 +1,2 @@
+{"type":"user","timestamp":"2026-11-13T11:00:00.000Z","cwd":"/work/shop","message":{"role":"user","content":"Update invoice footer"}}
+{"type":"assistant","timestamp":"2026-11-13T11:00:05.000Z","cwd":"/work/shop","message":{"role":"assistant","content":[{"type":"text","text":"Footer updated."}]}}

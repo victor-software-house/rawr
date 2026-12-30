@@ -2,17 +2,20 @@
 //! Claude Code's user settings, once, and only when asked. `setup rex`:
 //! write `rawr.lua` beside Rex's `init.lua`, and require it there once.
 
-use std::fs::{self, OpenOptions, Permissions};
-use std::io::{ErrorKind, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::path::{Path, PathBuf};
-use std::{env, process};
+use std::{
+    env,
+    fs::{self, OpenOptions, Permissions},
+    io::{ErrorKind, Write},
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    path::{Path, PathBuf},
+    process,
+};
 
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-use crate::config;
+use crate::config::config_home;
 
 /// The command the hook runs. Any hook command that contains it counts as
 /// the hook, so a guarded form such as `command -v rawr && rawr record` is
@@ -65,19 +68,20 @@ pub fn claude(path: &Path, mode: Mode) -> Result<Change> {
         bail!("{} does not hold a JSON object", path.display());
     };
     let starts = session_start(root).with_context(|| format!("read {}", path.display()))?;
-    if starts.iter().any(runs_record) {
-        return Ok(Change::Unchanged);
+    match (starts.iter().any(runs_record), mode) {
+        (true, Mode::Write | Mode::DryRun) => Ok(Change::Unchanged),
+        (false, Mode::DryRun) => Ok(Change::WouldAdd),
+        (false, Mode::Write) => {
+            starts.push(json!({
+                "hooks": [{ "type": "command", "command": RECORD, "timeout": 10 }]
+            }));
+            let mut text =
+                serde_json::to_string_pretty(&settings).context("encode the settings")?;
+            text.push('\n');
+            write(path, &text)?;
+            Ok(Change::Added)
+        }
     }
-    if mode == Mode::DryRun {
-        return Ok(Change::WouldAdd);
-    }
-    starts.push(json!({
-        "hooks": [{ "type": "command", "command": RECORD, "timeout": 10 }]
-    }));
-    let mut text = serde_json::to_string_pretty(&settings).context("encode the settings")?;
-    text.push('\n');
-    write(path, &text)?;
-    Ok(Change::Added)
 }
 
 /// The line `setup rex` adds to `init.lua`.
@@ -93,7 +97,7 @@ pub fn rex_init() -> Result<PathBuf> {
     if let Some(path) = env::var_os("REX_CONFIG").filter(|path| !path.is_empty()) {
         return Ok(PathBuf::from(path));
     }
-    Ok(config::config_home()?.join("rex/init.lua"))
+    Ok(config_home()?.join("rex/init.lua"))
 }
 
 /// The module `setup rex` writes, beside `init`, where Lua's `require`
@@ -116,25 +120,25 @@ pub fn rex(init: &Path, lua: &str, mode: Mode) -> Result<Change> {
     let config = read_optional(init)?.unwrap_or_default();
     let fresh = current.as_deref() == Some(lua);
     let required = config.lines().any(requires_rawr);
-    if fresh && required {
-        return Ok(Change::Unchanged);
-    }
-    if mode == Mode::DryRun {
-        return Ok(Change::WouldAdd);
-    }
-    if !fresh {
-        write(&module, lua)?;
-    }
-    if !required {
-        let mut text = config;
-        if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
+    match (fresh && required, mode) {
+        (true, Mode::Write | Mode::DryRun) => Ok(Change::Unchanged),
+        (false, Mode::DryRun) => Ok(Change::WouldAdd),
+        (false, Mode::Write) => {
+            if !fresh {
+                write(&module, lua)?;
+            }
+            if !required {
+                let mut text = config;
+                if !text.is_empty() && !text.ends_with('\n') {
+                    text.push('\n');
+                }
+                text.push_str(REQUIRE);
+                text.push('\n');
+                write(init, &text)?;
+            }
+            Ok(Change::Added)
         }
-        text.push_str(REQUIRE);
-        text.push('\n');
-        write(init, &text)?;
     }
-    Ok(Change::Added)
 }
 
 /// The text of `path`, or `None` when it does not exist.

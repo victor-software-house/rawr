@@ -42,8 +42,14 @@ const FADING: [Color; 4] = [
 
 /// A scrollbar's thumb at fade `step`, counted from 1.
 pub(crate) fn fading(step: u8) -> Style {
-    let at = usize::from(step.saturating_sub(1)).min(FADING.len() - 1);
-    Style::new().fg(FADING[at])
+    let [first, second, third, last] = FADING;
+    let color = match step {
+        0 | 1 => first,
+        2 => second,
+        3 => third,
+        _ => last,
+    };
+    Style::new().fg(color)
 }
 
 /// A scrollbar's thumb under the pointer or held: a step brighter than rest.
@@ -107,7 +113,7 @@ pub(crate) fn glyph(status: Status, frame: usize) -> &'static str {
         Status::NeedsLogin => "!",
         Status::Failed => "✘",
         Status::Done => "✔",
-        Status::Working => SPINNER[frame % SPINNER.len()],
+        Status::Working => SPINNER.get(frame % SPINNER.len()).copied().unwrap_or("⠋"),
         Status::Idle => "○",
         Status::Stopped => "·",
     }

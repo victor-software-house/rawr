@@ -1,7 +1,9 @@
-use std::collections::HashMap;
-use std::ops::Range;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeMap,
+    ops::Range,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 
 use rawr_core::facts::{EntryId, EntryRole, Facts, List, Said, Way};
 
@@ -42,21 +44,17 @@ fn facts_of(all: &[Said], window: Range<usize>) -> Facts {
 /// What the daemon answers: the entries of `all` the ask names.
 fn answer(all: &[Said], ask: Ask) -> (Vec<Said>, PageTail) {
     let tail = |has_more| {
-        if has_more {
-            PageTail::More
-        } else {
-            PageTail::End
-        }
+        if has_more { PageTail::More } else { PageTail::End }
     };
     match ask.way {
         Way::Older => {
             let end = all.partition_point(|said| said.id < ask.at);
-            let from = end.saturating_sub(ask.count);
+            let from = end.saturating_sub(PAGE);
             (all[from..end].to_vec(), tail(from > 0))
         }
         Way::Newer => {
             let from = all.partition_point(|said| said.id <= ask.at);
-            let to = (from + ask.count).min(all.len());
+            let to = (from + PAGE).min(all.len());
             (all[from..to].to_vec(), tail(to < all.len()))
         }
     }
@@ -114,7 +112,6 @@ fn a_fast_scroll_asks_early() {
             way: Way::Older,
             list: List::Activity,
             at: all[2100].id,
-            count: PAGE,
         })
     );
 }
@@ -177,7 +174,7 @@ fn showing_another_session_cuts_the_held_entries_back_to_the_facts() {
     let mut b = History::default();
     b.merge(facts_of(&other, 100..400));
     let mut histories =
-        HashMap::from([(PathBuf::from("a.jsonl"), a), (PathBuf::from("b.jsonl"), b)]);
+        BTreeMap::from([(PathBuf::from("a.jsonl"), a), (PathBuf::from("b.jsonl"), b)]);
     // The window shows B: A holds the facts' newest 300 and nothing else.
     keep_only(&mut histories, Path::new("b.jsonl"));
     let a = &histories[Path::new("a.jsonl")];
@@ -309,7 +306,7 @@ fn dropped_entries_load_again_when_the_view_comes_back() {
         let (entries, more) = answer(&all, ask);
         history.land(ask, entries, more);
     }
-    let gap = |history: &History| history.lists[List::Activity.index()].gaps.clone();
+    let gap = |history: &History| history.lists.get(List::Activity).gaps.clone();
     assert_eq!(gap(&history).len(), 1);
     // The view climbs to the newest entry below the gap.
     let mut pages = 0;
@@ -497,7 +494,6 @@ fn a_page_nobody_asked_for_is_ignored() {
         way: Way::Older,
         list: List::Activity,
         at: all[100].id,
-        count: PAGE,
     };
     assert_eq!(
         history.land(ask, all[..100].to_vec(), PageTail::More),

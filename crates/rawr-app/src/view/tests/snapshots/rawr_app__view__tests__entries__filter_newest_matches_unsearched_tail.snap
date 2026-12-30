@@ -1,0 +1,44 @@
+---
+source: crates/rawr-app/src/view/tests/entries.rs
+expression: rig.screen()
+---
+
+  1   │ 2 Pane  / file-49
+ ─────│────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ▌ ○  │ alpha/one · tab 1
+      │ ○ Idle
+      │
+      │ Fix login
+      │ /work/shop · block-a-
+      │ ○ resumable
+      │
+      │  g Go to pane      r Resume
+      │
+      │  Overview   Conversation 0   Activity 5000   Files 0
+      │────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+      │           Read(file-4921.rs)
+      │           Read(file-4920.rs)
+      │           Read(file-4919.rs)
+      │           Read(file-4918.rs)
+      │           Read(file-4917.rs)
+      │           Read(file-4916.rs)
+      │           Read(file-4915.rs)
+      │           Read(file-4914.rs)
+      │           Read(file-4913.rs)
+      │           Read(file-4912.rs)
+      │           Read(file-4911.rs)
+      │           Read(file-4910.rs)
+      │           Read(file-4909.rs)
+      │           Read(file-4908.rs)
+      │           Read(file-4907.rs)
+      │           Read(file-4906.rs)
+      │           Read(file-4905.rs)
+      │           Read(file-4904.rs)
+      │           Read(file-4903.rs)                                                                                 ┃
+      │           Read(file-4902.rs)                                                                                 ┃
+      │           Read(file-4901.rs)                                                                                 ┃
+      │           Read(file-4900.rs)                                                                                 ┃
+      │ Older entries are not searched; ctrl+f searches the whole session.                                           ┃
+╭ filter this tab ─────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│/ file-49                                                                                                             │
+╰────────────────────────────────────────────────────────────────────────────────────────────── ? keys · ctrl+l layout ╯

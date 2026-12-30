@@ -1,13 +1,14 @@
 //! Bounded transcript cache and condition-variable gate for closed-session
 //! scanning in `rawr daemon`.
 
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex, PoisonError};
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::{Condvar, Mutex, PoisonError},
+    time::Duration,
+};
 
-use rawr_core::facts::Reading;
-use rawr_core::memory;
+use rawr_core::{facts::Reading, memory};
 
 /// Maximum number of parsed transcript readings kept in memory concurrently.
 pub(super) const FACTS_CAP: usize = 16;
@@ -15,7 +16,7 @@ pub(super) const FACTS_CAP: usize = 16;
 /// Bounded least-recently-used cache of transcript readings.
 #[derive(Debug, Default)]
 pub(super) struct FactsCache {
-    entries: HashMap<PathBuf, (u64, Reading)>,
+    entries: BTreeMap<PathBuf, (u64, Reading)>,
     tick: u64,
 }
 
@@ -51,7 +52,6 @@ impl FactsCache {
     pub(super) fn clear(&mut self) {
         if !self.entries.is_empty() {
             self.entries.clear();
-            self.entries.shrink_to_fit();
             memory::reclaim();
         }
     }
@@ -62,35 +62,42 @@ impl FactsCache {
     }
 
     #[cfg(test)]
-    pub(super) fn contains(&self, path: &Path) -> bool {
+    pub(super) fn contains_key(&self, path: &Path) -> bool {
         self.entries.contains_key(path)
     }
 }
+
+#[derive(Debug, Default)]
+struct FullClientCount(usize);
 
 /// Pauses `watch_closed` whenever zero full windows are connected, waking
 /// immediately as soon as one joins or the last one leaves.
 #[derive(Debug, Default)]
 pub(super) struct ClosedGate {
-    full_clients: Mutex<usize>,
+    full_clients: Mutex<FullClientCount>,
     changed: Condvar,
 }
 
 impl ClosedGate {
     pub(super) fn enter_full(&self) {
-        let mut count = self
-            .full_clients
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        *count = count.saturating_add(1);
+        {
+            let mut count = self
+                .full_clients
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            count.0 = count.0.saturating_add(1);
+        }
         self.changed.notify_all();
     }
 
     pub(super) fn leave_full(&self) {
-        let mut count = self
-            .full_clients
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        *count = count.saturating_sub(1);
+        {
+            let mut count = self
+                .full_clients
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            count.0 = count.0.saturating_sub(1);
+        }
         self.changed.notify_all();
     }
 
@@ -100,27 +107,32 @@ impl ClosedGate {
             .full_clients
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        while *count == 0 {
+        while count.0 == 0 {
             count = self
                 .changed
                 .wait(count)
                 .unwrap_or_else(PoisonError::into_inner);
         }
+        drop(count);
     }
 
     /// Waits up to `interval` while at least one full client remains
     /// connected. Returns `true` if a full client is still connected after the
     /// wait, or `false` if the last one disconnected early.
     pub(super) fn wait_interval(&self, interval: Duration) -> bool {
-        let count = self
-            .full_clients
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
         let (count, _) = self
             .changed
-            .wait_timeout_while(count, interval, |active| *active > 0)
+            .wait_timeout_while(
+                self.full_clients
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner),
+                interval,
+                |active| active.0 > 0,
+            )
             .unwrap_or_else(PoisonError::into_inner);
-        *count > 0
+        let active = count.0 > 0;
+        drop(count);
+        active
     }
 }
 

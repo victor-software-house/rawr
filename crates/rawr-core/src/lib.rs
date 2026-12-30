@@ -16,9 +16,7 @@
 //! ```
 //! use std::time::Duration;
 //!
-//! use rawr_core::config::parse_positive_duration;
-//! use rawr_core::index::BlockId;
-//! use rawr_core::session::SessionId;
+//! use rawr_core::{config::parse_positive_duration, index::BlockId, session::SessionId};
 //!
 //! let block = BlockId::try_new("block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f08")?;
 //! assert_eq!(block.as_str(), "0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f08");

@@ -1,19 +1,21 @@
-use std::collections::HashSet;
-use std::os::unix::process::CommandExt;
-use std::path::Path;
-use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant, SystemTime};
-use std::{env, fs, io, process, thread};
+use std::{
+    collections::HashSet,
+    io::Error,
+    os::unix::process::CommandExt,
+    path::Path,
+    process::{self, Child, Command, Stdio},
+    thread,
+    time::{Duration, Instant, SystemTime},
+};
 
-use rawr_core::protocol::Pane;
-use rawr_core::session::Agent;
-use rawr_core::status::Status;
+use ctl_fixture::{fixtures, suite};
+use rawr_core::{protocol::Pane, session::Agent, status::Status};
 use rawr_rex::{Process, Processes};
 use rustix::process::{Pid, setsid, test_kill_process};
 
-use super::Target;
-use super::teardown::{
-    is_claude_foreground, startup_command_line, stop_process_group, underlying_shell,
+use super::{
+    Target,
+    teardown::{is_claude_foreground, startup_command_line, stop_process_group, underlying_shell},
 };
 use crate::server::suspend::eligible_panes;
 
@@ -40,7 +42,11 @@ fn target_parses_session_uuid_and_block_id() {
             .unwrap(),
         Target::Block(_)
     ));
-    let _ = "not-a-target".parse::<Target>().unwrap_err();
+    let error = "not-a-target".parse::<Target>().unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "`not-a-target` is neither a Claude session UUID nor a Rex block ID (such as block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f08)"
+    );
 }
 
 #[test]
@@ -177,7 +183,7 @@ fn spawn_isolated_group(script: &str) -> Child {
     // own process group so signalling it never touches the test runner.
     unsafe {
         cmd.pre_exec(|| {
-            setsid().map_err(io::Error::from)?;
+            setsid().map_err(Error::from)?;
             Ok(())
         });
     }
@@ -186,22 +192,18 @@ fn spawn_isolated_group(script: &str) -> Child {
 
 #[test]
 fn stop_process_group_terminates_children_and_escalates_on_ignored_sigterm() {
-    let dir = env::temp_dir().join(format!("rawr-suspend-pg-{}", process::id()));
-    fs::create_dir_all(&dir).unwrap();
+    let suite = suite!();
+    let dir = suite.scenario("pg");
     let child_pid_file = dir.join("helper.pid");
 
     // 1. Clean SIGTERM kills both the leader and its background child helper.
-    let script = format!("sleep 30 & echo $! > {}; wait", child_pid_file.display());
+    let script = format!("sleep 30 & echo $! > '{}'; wait", child_pid_file.display());
     let mut leader = spawn_isolated_group(&script);
     let deadline = Instant::now() + Duration::from_secs(3);
-    while !child_pid_file.exists() && Instant::now() < deadline {
+    while !dir.exists("helper.pid") && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(20));
     }
-    let helper_pid: i32 = fs::read_to_string(&child_pid_file)
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
+    let helper_pid: i32 = dir.read("helper.pid").trim().parse().unwrap();
     let leader_pid = leader.id();
     let parent_pid = process::id();
 
@@ -236,35 +238,13 @@ fn stop_process_group_terminates_children_and_escalates_on_ignored_sigterm() {
         error.to_string().contains("shares process group"),
         "{error}"
     );
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn daemon_eligible_panes_skips_focused_busy_and_recent_panes() {
-    let dir = env::temp_dir().join(format!("rawr-autosuspend-{}", process::id()));
-    fs::create_dir_all(&dir).unwrap();
-
-    let old_path = dir.join("old.jsonl");
-    fs::write(
-        &old_path,
-        format!(
-            "{}\n",
-            [
-                r#"{"type":"assistant","timestamp":"2026-12-01T10:00:00Z","message":{"content":"done"}}"#,
-                r#"{"type":"system","timestamp":"2026-12-02T11:55:00Z"}"#,
-            ]
-            .join("\n")
-        ),
-    )
-    .unwrap();
-
-    let fresh_path = dir.join("fresh.jsonl");
-    fs::write(
-        &fresh_path,
-        r#"{"type":"user","timestamp":"2026-12-02T11:30:00Z","message":{"content":"hi"}}"#,
-    )
-    .unwrap();
+    let fixtures = fixtures!("suspend");
+    let old_path = fixtures.file("old.jsonl");
+    let fresh_path = fixtures.file("fresh.jsonl");
 
     let make_pane = |block: &str, status: Status, path: &Path| Pane {
         session_id: "session:0190a000-0000-7000-8000-00000000000a".to_owned(),
@@ -289,17 +269,15 @@ fn daemon_eligible_panes_skips_focused_busy_and_recent_panes() {
     };
 
     let open = vec![
-        make_pane("block-eligible", Status::Idle, &old_path),
-        make_pane("block-focused", Status::Idle, &old_path),
-        make_pane("block-working", Status::Working, &old_path),
-        make_pane("block-blocked", Status::NeedsPermission, &old_path),
-        make_pane("block-fresh", Status::Done, &fresh_path),
+        make_pane("block-eligible", Status::Idle, old_path.path()),
+        make_pane("block-focused", Status::Idle, old_path.path()),
+        make_pane("block-working", Status::Working, old_path.path()),
+        make_pane("block-blocked", Status::NeedsPermission, old_path.path()),
+        make_pane("block-fresh", Status::Done, fresh_path.path()),
     ];
     let focused = HashSet::from(["block-focused".to_owned()]);
     let now = SystemTime::UNIX_EPOCH + Duration::from_hours(498_948); // 2026-12-02T12:00:00Z
     let eligible = eligible_panes(&open, &focused, Duration::from_hours(12), now);
     assert_eq!(eligible.len(), 1);
     assert_eq!(eligible[0].0.block_id, "block-eligible");
-
-    let _ = fs::remove_dir_all(&dir);
 }

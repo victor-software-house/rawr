@@ -5,9 +5,9 @@ use std::mem;
 use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use rawr_core::protocol::Focus;
 
-use super::App;
-use super::model::{
-    Action, Button, Drag, NARROWEST, PeekDirection, PointerPlace, Target, Under, WHEEL, slot,
+use super::{
+    App,
+    model::{Action, Button, Drag, NARROWEST, PeekDirection, PointerPlace, Target, Under, WHEEL},
 };
 
 impl App {
@@ -48,7 +48,7 @@ impl App {
                 });
                 // A folded column draws out while the pointer is on it, and
                 // goes back when the pointer leaves it.
-                if self.focus != Focus::Search {
+                if self.view.focus != Focus::Search {
                     self.follow_pointer(place, under);
                 }
                 Action::None
@@ -61,7 +61,7 @@ impl App {
                         } else {
                             grip.anchor.saturating_sub(mouse.column)
                         };
-                        self.wants[grip.column.column()] = wide.max(NARROWEST);
+                        self.set_column_want(grip.column, wide.max(NARROWEST));
                         // A drag follows the pointer, with nothing easing.
                         self.moved = None;
                     }
@@ -72,11 +72,7 @@ impl App {
                 Action::None
             }
             MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
-                let by: i16 = if mouse.kind == MouseEventKind::ScrollDown {
-                    1
-                } else {
-                    -1
-                };
+                let by: i16 = if mouse.kind == MouseEventKind::ScrollDown { 1 } else { -1 };
                 under.list.map_or(Action::None, |list| {
                     Action::Wheel(list, i32::from(by.saturating_mul(WHEEL)))
                 })
@@ -110,7 +106,7 @@ impl App {
     /// from now, and a place that waits for its entries is asked.
     fn let_go(&mut self) {
         if let Some(Drag::Thumb(held)) = self.dragging {
-            self.fades[slot(held.list)].touch(self.now);
+            self.fades.get_mut(held.list).touch(self.now);
         }
         self.dragging = None;
     }
@@ -122,14 +118,14 @@ impl App {
         if let Some(Target::Bar(list)) = was
             && was != target
         {
-            self.fades[slot(list)].touch(self.now);
+            self.fades.get_mut(list).touch(self.now);
         }
     }
 
     fn click(&mut self, target: Target) -> Action {
         match target {
             Target::Pane(index) => {
-                let here = self.focus == Focus::Panes || self.out(Focus::Panes);
+                let here = self.view.focus == Focus::Panes || self.out(Focus::Panes);
                 if here && self.pane == index {
                     return self.go_to();
                 }
@@ -138,21 +134,21 @@ impl App {
                     self.focus_here(Focus::Panes);
                 }
                 self.pane = index;
-                self.session = self.first_session();
+                self.view.session = self.first_session();
                 self.reset_scroll(Focus::Sessions);
                 self.reset_scroll(Focus::Session);
                 Action::None
             }
             Target::Session(index) => {
-                let here = self.focus == Focus::Sessions || self.out(Focus::Sessions);
-                if here && self.session == index {
+                let here = self.view.focus == Focus::Sessions || self.out(Focus::Sessions);
+                if here && self.view.session == index {
                     self.focus_here(Focus::Session);
                     return Action::None;
                 }
                 if !self.out(Focus::Sessions) {
                     self.focus_here(Focus::Sessions);
                 }
-                self.session = index;
+                self.view.session = index;
                 self.reset_scroll(Focus::Session);
                 Action::None
             }
@@ -168,9 +164,9 @@ impl App {
                 if self.is_stand_in() {
                     return Action::None;
                 }
-                if self.focus != Focus::Search {
-                    self.back = self.focus;
-                    self.focus = Focus::Search;
+                if self.view.focus != Focus::Search {
+                    self.back = self.view.focus;
+                    self.view.focus = Focus::Search;
                 }
                 Action::Search
             }
@@ -180,14 +176,14 @@ impl App {
             }
             Target::Tab(tab) => {
                 self.focus_here(Focus::Session);
-                self.tab = tab;
+                self.view.tab = tab;
                 self.reset_scroll(Focus::Session);
                 Action::None
             }
             Target::Button(Button::GoTo) => self.go_to(),
             Target::Button(Button::Resume) => self.resume(),
             Target::Scratch => {
-                self.show_scratch = !self.show_scratch;
+                self.view.show_scratch = !self.view.show_scratch;
                 self.keep_visible();
                 Action::None
             }
@@ -237,7 +233,7 @@ impl App {
         // The release of a thumb held when focus went may never come: let go
         // of it as a release does, so a place waiting for its entries is asked.
         if let Some(Drag::Thumb(held)) = self.dragging {
-            self.fades[slot(held.list)].touch(self.now);
+            self.fades.get_mut(held.list).touch(self.now);
             self.dragging = None;
         }
     }

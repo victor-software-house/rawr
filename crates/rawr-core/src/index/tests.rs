@@ -1,4 +1,7 @@
-use std::process;
+use std::fs::File;
+
+use ctl_fixture::{fixtures, suite};
+use rstest::rstest;
 
 use super::*;
 
@@ -19,13 +22,6 @@ fn recorded(id: &str, transcript: &Path, recorded_at: u64) -> Entry {
         recorded_at,
         ..entry(id)
     }
-}
-
-/// An empty folder of its own for a test to put transcripts in.
-fn folder(name: &str) -> PathBuf {
-    let dir = env::temp_dir().join(format!("rawr-index-{name}-{}", process::id()));
-    fs::create_dir_all(&dir).unwrap();
-    dir
 }
 
 fn ids(pane: &PaneIndex) -> Vec<&str> {
@@ -55,12 +51,30 @@ fn block_id_takes_the_prefix_as_optional() {
     );
 }
 
+#[rstest]
+#[case::prefixed_traversal("block:../../etc")]
+#[case::traversal("../../etc")]
+#[case::empty_suffix("block:")]
+#[case::empty("")]
+fn block_id_refuses_paths(#[case] raw: &str) {
+    let error = BlockId::try_new(raw).expect_err("invalid block id is refused");
+    assert_eq!(error.to_string(), format!("not a Rex block id: {raw}"));
+}
+
 #[test]
-fn block_id_refuses_paths() {
-    let _ = BlockId::try_new("block:../../etc").expect_err("path traversal with prefix is refused");
-    let _ = BlockId::try_new("../../etc").expect_err("path traversal is refused");
-    let _ = BlockId::try_new("block:").expect_err("empty suffix is refused");
-    let _ = BlockId::try_new("").expect_err("empty block id is refused");
+fn hook_input_converts_into_an_entry() {
+    let raw = r#"{"session_id":"s1","transcript_path":"/work/s1.jsonl","cwd":"/work/shop","hook_event_name":"SessionStart"}"#;
+    let input: HookInput = serde_json::from_str(raw).unwrap();
+    assert_eq!(
+        input.into_entry(NOW),
+        Entry {
+            session_id: "s1".to_owned(),
+            cwd: PathBuf::from("/work/shop"),
+            transcript: PathBuf::from("/work/s1.jsonl"),
+            recorded_at: NOW,
+            transcript_seen: false,
+        }
+    );
 }
 
 #[test]
@@ -101,15 +115,9 @@ fn a_smaller_bound_drops_the_oldest() {
 
 #[test]
 fn a_file_written_before_the_new_fields_still_loads() {
-    let dir = folder("old-file");
+    let dir = fixtures!("index/legacy");
     let block = BlockId::try_new("block:0190f3a2-7c41").unwrap();
-    fs::write(
-        dir.join(block.file_name()),
-        r#"{"entries":[{"session_id":"s1","cwd":"/work/shop","transcript":"/work/s1.jsonl"}]}"#,
-    )
-    .unwrap();
-    let pane = PaneIndex::load(&dir, &block).unwrap();
-    fs::remove_dir_all(&dir).unwrap();
+    let pane = PaneIndex::load(dir.path(), &block).unwrap();
     assert_eq!(ids(&pane), ["s1"]);
     assert_eq!(pane.entries()[0].recorded_at, 0);
     assert!(!pane.entries()[0].transcript_seen);
@@ -117,9 +125,9 @@ fn a_file_written_before_the_new_fields_still_loads() {
 
 #[test]
 fn a_swept_transcript_is_dropped() {
-    let dir = folder("swept");
-    let path = dir.join("6f1c2a90-3b7e-4d21-9c55-0a8e4f7b1d33.jsonl");
-    fs::write(&path, "{}\n").unwrap();
+    let suite = suite!();
+    let root = suite.scenario("swept");
+    let path = root.file("6f1c2a90-3b7e-4d21-9c55-0a8e4f7b1d33.jsonl", "{}\n");
     let mut pane = PaneIndex::default();
     pane.add(
         recorded("6f1c2a90-3b7e-4d21-9c55-0a8e4f7b1d33", &path, NOW),
@@ -128,28 +136,28 @@ fn a_swept_transcript_is_dropped() {
     pane.prune_missing(NOW);
     assert!(pane.entries()[0].transcript_seen);
 
-    fs::remove_file(&path).unwrap();
+    root.remove("6f1c2a90-3b7e-4d21-9c55-0a8e4f7b1d33.jsonl");
     pane.prune_missing(NOW);
-    fs::remove_dir_all(&dir).unwrap();
     assert_eq!(pane.entries(), []);
 }
 
 #[test]
 fn a_session_just_started_stays() {
-    let dir = folder("just-started");
-    let path = dir.join("s1.jsonl");
+    let suite = suite!();
+    let root = suite.scenario("just-started");
+    let path = root.join("s1.jsonl");
     let mut pane = PaneIndex::default();
     pane.add(recorded("s1", &path, NOW - 60), 5);
     pane.prune_missing(NOW);
-    fs::remove_dir_all(&dir).unwrap();
     assert_eq!(ids(&pane), ["s1"]);
     assert!(!pane.entries()[0].transcript_seen);
 }
 
 #[test]
 fn a_session_never_used_goes_after_a_day() {
-    let dir = folder("never-used");
-    let path = dir.join("s1.jsonl");
+    let suite = suite!();
+    let root = suite.scenario("never-used");
+    let path = root.join("s1.jsonl");
     let mut pane = PaneIndex::default();
     pane.add(recorded("s1", &path, NOW - 24 * HOUR), 5);
     pane.prune_missing(NOW);
@@ -160,32 +168,69 @@ fn a_session_never_used_goes_after_a_day() {
 
     pane.add(recorded("s2", &path, NOW - 25 * HOUR), 5);
     pane.prune_missing(NOW);
-    fs::remove_dir_all(&dir).unwrap();
     assert_eq!(pane.entries(), []);
 }
 
 #[test]
 fn an_entry_without_a_record_time_and_without_a_transcript_is_old() {
-    let dir = folder("no-time");
-    let path = dir.join("s1.jsonl");
+    let suite = suite!();
+    let root = suite.scenario("no-time");
+    let path = root.join("s1.jsonl");
     let mut pane = PaneIndex::default();
     pane.add(recorded("s1", &path, 0), 5);
     pane.prune_missing(NOW);
-    fs::remove_dir_all(&dir).unwrap();
     assert_eq!(pane.entries(), []);
 }
 
 #[test]
 fn a_transcript_found_later_marks_the_entry_seen() {
-    let dir = folder("found-later");
-    let path = dir.join("s1.jsonl");
+    let suite = suite!();
+    let root = suite.scenario("found-later");
+    let path = root.join("s1.jsonl");
     let mut pane = PaneIndex::default();
     pane.add(recorded("s1", &path, NOW - 60), 5);
     pane.prune_missing(NOW);
     assert!(!pane.entries()[0].transcript_seen);
 
-    fs::write(&path, "{}\n").unwrap();
+    root.file("s1.jsonl", "{}\n");
     pane.prune_missing(NOW);
-    fs::remove_dir_all(&dir).unwrap();
     assert!(pane.entries()[0].transcript_seen);
+}
+
+fn set_modified(path: &Path, modified: SystemTime) {
+    File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+}
+
+#[test]
+fn prune_except_drops_stale_indexes_and_keeps_live_recent_and_non_index_files() {
+    let suite = suite!();
+    let root = suite.scenario("prune");
+    let listed = SystemTime::now();
+    let older = listed - Duration::from_secs(60);
+    let newer = listed + Duration::from_secs(60);
+
+    let live_block = BlockId::try_new("0190f3a2-7c41").unwrap();
+    let live_path = root.file("0190f3a2-7c41.json", "{}");
+    let stale_path = root.file("0190f3a2-dead.json", "{}");
+    let recent_path = root.file("0190f3a2-beef.json", "{}");
+    let notes_path = root.file("notes.txt", "ignore");
+    let bad_name_path = root.file("not-a-block.json", "{}");
+    for path in [&live_path, &stale_path, &notes_path, &bad_name_path] {
+        set_modified(path, older);
+    }
+    set_modified(&recent_path, newer);
+
+    let live = HashSet::from([live_block]);
+    prune_except(root.path(), &live, listed).unwrap();
+
+    assert!(root.exists("0190f3a2-7c41.json"));
+    assert!(!root.exists("0190f3a2-dead.json"));
+    assert!(root.exists("0190f3a2-beef.json"));
+    assert!(root.exists("notes.txt"));
+    assert!(root.exists("not-a-block.json"));
 }

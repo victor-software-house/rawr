@@ -1,38 +1,19 @@
 use std::os::unix::fs::symlink;
 
-use indoc::indoc;
+use ctl_fixture::{fixture, suite};
+use insta::assert_snapshot;
+use rstest::rstest;
 
 use super::*;
 
-fn fixture(name: &str, text: Option<&str>) -> PathBuf {
-    let dir = env::temp_dir().join(format!("rawr-setup-{name}-{}", process::id()));
-    fs::create_dir_all(&dir).unwrap();
-    let path = settings_path(&dir);
-    if let Some(text) = text {
-        fs::write(&path, text).unwrap();
-    }
-    path
-}
-
-const SETTINGS: &str = indoc! {r#"
-    {
-      "theme": "dark",
-      "hooks": {
-        "SessionStart": [
-          { "hooks": [{ "type": "command", "command": "echo hi" }] }
-        ],
-        "Stop": []
-      },
-      "model": "opus"
-    }
-"#};
-
 #[test]
 fn the_hook_is_added_once_and_the_rest_is_kept_in_order() {
-    let path = fixture("twice", Some(SETTINGS));
+    let suite = suite!();
+    let root = suite.scenario("twice");
+    let path = root.file("settings.json", fixture!("setup/settings.json").text());
     assert_eq!(claude(&path, Mode::Write).unwrap(), Change::Added);
     assert_eq!(claude(&path, Mode::Write).unwrap(), Change::Unchanged);
-    let text = fs::read_to_string(&path).unwrap();
+    let text = root.read("settings.json");
     assert_eq!(text.matches(RECORD).count(), 1);
     let theme = text.find(r#""theme""#).unwrap();
     let hooks = text.find(r#""hooks""#).unwrap();
@@ -44,34 +25,34 @@ fn the_hook_is_added_once_and_the_rest_is_kept_in_order() {
         2
     );
     assert_eq!(settings["hooks"]["Stop"], json!([]));
-    fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
 
 #[test]
 fn a_dry_run_changes_nothing() {
-    let path = fixture("dry", Some(SETTINGS));
+    let suite = suite!();
+    let root = suite.scenario("dry");
+    let expected = fixture!("setup/settings.json").text();
+    let path = root.file("settings.json", &expected);
     assert_eq!(claude(&path, Mode::DryRun).unwrap(), Change::WouldAdd);
-    assert_eq!(fs::read_to_string(&path).unwrap(), SETTINGS);
-    fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    assert_eq!(root.read("settings.json"), expected);
 }
 
 #[test]
 fn a_missing_file_is_created_and_a_guarded_hook_counts() {
-    let path = fixture("missing", None);
+    let suite = suite!();
+    let root = suite.scenario("missing");
+    let path = settings_path(root.path());
     assert_eq!(claude(&path, Mode::Write).unwrap(), Change::Added);
-    let guarded = indoc! {r#"
-        {"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"command -v rawr >/dev/null && exec rawr record"}]}]}}
-    "#};
-    fs::write(&path, guarded).unwrap();
+    root.file("settings.json", fixture!("setup/guarded.json").text());
     assert_eq!(claude(&path, Mode::Write).unwrap(), Change::Unchanged);
-    fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
 
 #[test]
 fn a_symlinked_file_stays_a_symlink() {
-    let path = fixture("link", None);
-    let real = path.with_file_name("real.json");
-    fs::write(&real, SETTINGS).unwrap();
+    let suite = suite!();
+    let root = suite.scenario("link");
+    let path = settings_path(root.path());
+    let real = root.file("real.json", fixture!("setup/settings.json").text());
     symlink(&real, &path).unwrap();
     assert_eq!(claude(&path, Mode::Write).unwrap(), Change::Added);
     assert!(
@@ -80,14 +61,14 @@ fn a_symlinked_file_stays_a_symlink() {
             .file_type()
             .is_symlink()
     );
-    assert!(fs::read_to_string(&real).unwrap().contains(RECORD));
-    fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    assert!(root.read("real.json").contains(RECORD));
 }
 
 #[test]
 fn a_dangling_symlink_stays_a_symlink() {
-    let path = fixture("dangling", None);
-    let real = path.with_file_name("not-yet.json");
+    let suite = suite!();
+    let root = suite.scenario("dangling");
+    let path = settings_path(root.path());
     symlink("not-yet.json", &path).unwrap();
     assert_eq!(claude(&path, Mode::Write).unwrap(), Change::Added);
     assert!(
@@ -96,39 +77,40 @@ fn a_dangling_symlink_stays_a_symlink() {
             .file_type()
             .is_symlink()
     );
-    assert!(fs::read_to_string(&real).unwrap().contains(RECORD));
-    fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    assert!(root.read("not-yet.json").contains(RECORD));
 }
 
 #[test]
 fn a_private_file_stays_private_and_leaves_no_copy() {
-    let path = fixture("mode", Some(SETTINGS));
+    let suite = suite!();
+    let root = suite.scenario("mode");
+    let path = root.file("settings.json", fixture!("setup/settings.json").text());
     fs::set_permissions(&path, Permissions::from_mode(0o600)).unwrap();
     assert_eq!(claude(&path, Mode::Write).unwrap(), Change::Added);
     let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);
-    let names: Vec<_> = fs::read_dir(path.parent().unwrap())
+    let names: Vec<_> = fs::read_dir(root.path())
         .unwrap()
         .map(|entry| entry.unwrap().file_name())
         .collect();
     assert_eq!(names, ["settings.json"]);
-    fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
 
 #[test]
 fn a_hooks_value_claude_code_does_not_use_is_refused() {
-    let path = fixture("shape", Some(r#"{"hooks": []}"#));
-    let _ = claude(&path, Mode::Write).expect_err("non-object hooks value is refused");
-    assert_eq!(fs::read_to_string(&path).unwrap(), r#"{"hooks": []}"#);
-    fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    let suite = suite!();
+    let root = suite.scenario("shape");
+    let path = root.file("settings.json", r#"{"hooks": []}"#);
+    let error = claude(&path, Mode::Write).expect_err("non-object hooks value is refused");
+    assert_snapshot!(error.root_cause().to_string(), @"`hooks` is not an object");
+    assert_eq!(root.read("settings.json"), r#"{"hooks": []}"#);
 }
 
 #[test]
 fn setup_rex_writes_the_module_and_requires_it_once() {
-    let dir = env::temp_dir().join(format!("rawr-setup-rex-{}", process::id()));
-    fs::create_dir_all(&dir).unwrap();
-    let init = dir.join("init.lua");
-    fs::write(&init, r#"rex.set("theme", "dark")"#).unwrap();
+    let suite = suite!();
+    let root = suite.scenario("rex");
+    let init = root.file("init.lua", r#"rex.set("theme", "dark")"#);
     assert_eq!(
         rex(&init, "-- one\n", Mode::DryRun).unwrap(),
         Change::WouldAdd
@@ -136,13 +118,10 @@ fn setup_rex_writes_the_module_and_requires_it_once() {
     assert!(!rex_module(&init).exists());
 
     assert_eq!(rex(&init, "-- one\n", Mode::Write).unwrap(), Change::Added);
-    assert_eq!(fs::read_to_string(rex_module(&init)).unwrap(), "-- one\n");
+    assert_eq!(root.read("rawr.lua"), "-- one\n");
     assert_eq!(
-        fs::read_to_string(&init).unwrap(),
-        indoc! {r#"
-            rex.set("theme", "dark")
-            require("rawr")
-        "#}
+        root.read("init.lua"),
+        fixture!("setup/expected-init.lua").text()
     );
     assert_eq!(
         rex(&init, "-- one\n", Mode::Write).unwrap(),
@@ -150,33 +129,31 @@ fn setup_rex_writes_the_module_and_requires_it_once() {
     );
 
     assert_eq!(rex(&init, "-- two\n", Mode::Write).unwrap(), Change::Added);
-    assert_eq!(fs::read_to_string(rex_module(&init)).unwrap(), "-- two\n");
-    assert_eq!(
-        fs::read_to_string(&init).unwrap().matches("rawr").count(),
-        1
-    );
-    fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(root.read("rawr.lua"), "-- two\n");
+    assert_eq!(root.read("init.lua").matches("rawr").count(), 1);
 }
 
 #[test]
-fn setup_rex_creates_a_missing_init_and_counts_any_require_form() {
-    let dir = env::temp_dir().join(format!("rawr-setup-rex-new-{}", process::id()));
-    let init = dir.join("rex/init.lua");
+fn setup_rex_creates_a_missing_init() {
+    let suite = suite!();
+    let root = suite.scenario("rex-new");
+    let init = root.join("rex/init.lua");
     assert_eq!(rex(&init, "-- one\n", Mode::Write).unwrap(), Change::Added);
-    assert_eq!(fs::read_to_string(&init).unwrap(), "require(\"rawr\")\n");
-    for line in [
-        "require 'rawr'",
-        r#"local r = require "rawr""#,
-        r#"  require( "rawr" )"#,
-    ] {
-        assert!(requires_rawr(line), "{line}");
-    }
-    for line in [
-        r#"-- require("rawr")"#,
-        r#"require("rawrx")"#,
-        r#"print("rawr")"#,
-    ] {
-        assert!(!requires_rawr(line), "{line}");
-    }
-    fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(root.read("rex/init.lua"), format!("{REQUIRE}\n"));
+}
+
+#[rstest]
+#[case::single_quotes_no_parens("require 'rawr'")]
+#[case::assigned_double_quotes(r#"local r = require "rawr""#)]
+#[case::spaced_parens(r#"  require( "rawr" )"#)]
+fn requires_rawr_matches_lua_require_forms(#[case] line: &str) {
+    assert!(requires_rawr(line), "{line}");
+}
+
+#[rstest]
+#[case::commented(r#"-- require("rawr")"#)]
+#[case::different_module(r#"require("rawrx")"#)]
+#[case::print_call(r#"print("rawr")"#)]
+fn requires_rawr_ignores_non_require_lines(#[case] line: &str) {
+    assert!(!requires_rawr(line), "{line}");
 }

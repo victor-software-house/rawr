@@ -1,11 +1,8 @@
 //! Panes and sessions the tests of the app's state and view build on.
 
-use std::path::PathBuf;
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 
-use rawr_core::protocol::Pane;
-use rawr_core::session::Agent;
-use rawr_core::status::Status;
+use rawr_core::{protocol::Pane, session::Agent, status::Status};
 
 /// A session titled `title`, started in an invented folder.
 pub(crate) fn agent(session_id: &str, title: &str) -> Agent {

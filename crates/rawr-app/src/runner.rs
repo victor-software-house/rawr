@@ -3,29 +3,38 @@
 
 pub(crate) mod files;
 
-use std::collections::HashMap;
-use std::hint;
-use std::path::PathBuf;
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeMap,
+    hint,
+    path::PathBuf,
+    sync::mpsc::{self, RecvTimeoutError, TryRecvError},
+    time::{Duration, Instant},
+};
 
 use anyhow::Result;
 use files::open_file;
 use ratatui::crossterm::event::Event;
-use rawr_core::config::Files;
-use rawr_core::protocol::{FromDaemon, Pane, Reach, ToDaemon, Visibility};
-use rawr_core::session::Agent;
-use rawr_core::status::Status;
-use rawr_core::{catalog, memory};
-use rawr_daemon::link::{Incoming, Link as DaemonLink};
-use rawr_daemon::resume;
+use rawr_core::{
+    catalog,
+    config::Files,
+    memory,
+    protocol::{FromDaemon, Pane, Reach, ToDaemon, Visibility},
+    session::Agent,
+    status::Status,
+};
+use rawr_daemon::{
+    link::{Incoming, Link as DaemonLink},
+    resume,
+};
 
-use crate::history::{Ask, History, PAGE, PageTail};
-use crate::layouts::Layouts;
-use crate::markup;
-use crate::pacing::{MIN_SLEEP, SPIN_LEAD, Wait};
-use crate::state::{self, Action, App, Link};
-use crate::terminal::report::{Report, State};
+use crate::{
+    history::{Ask, History, PageTail},
+    layouts::Layouts,
+    markup,
+    pacing::{MIN_SLEEP, SPIN_LEAD, Wait},
+    state::{Action, App, Focus, Link},
+    terminal::report::{Report, State},
+};
 
 /// How often the spinner turns while a pane works.
 pub(crate) const SPIN: Duration = Duration::from_millis(100);
@@ -49,7 +58,7 @@ pub(crate) struct SessionState {
     pub(crate) replacing: bool,
     pub(crate) panes_in: bool,
     pub(crate) generation: u64,
-    pub(crate) histories: HashMap<PathBuf, History>,
+    pub(crate) histories: BTreeMap<PathBuf, History>,
     pub(crate) asked: Option<PathBuf>,
     pub(crate) shown_path: Option<PathBuf>,
 }
@@ -103,7 +112,7 @@ pub(crate) fn handle_daemon(
             // `focused == Some(true)`. Keep `stand_in_idle_at`
             // armed until `FocusGained` or user interaction proves
             // the pane is actually active on screen.
-            if app.focus == state::Focus::Search && !app.query.trim().is_empty() {
+            if app.view.focus == Focus::Search && !app.view.query.trim().is_empty() {
                 Action::Search
             } else {
                 Action::None
@@ -168,12 +177,7 @@ pub(crate) fn handle_daemon(
                     failed,
                 } => {
                     if let Some(history) = session.histories.get_mut(&path) {
-                        let ask = Ask {
-                            way,
-                            list,
-                            at,
-                            count: PAGE,
-                        };
+                        let ask = Ask { way, list, at };
                         if let Some(reason) = failed {
                             history.fail(ask);
                             app.notice = Some(reason);
@@ -294,7 +298,7 @@ pub(crate) fn apply_action(
                 (Action::OpenFile(_), Some(file)) => open_file(&file, files, app),
                 (_, Some(file)) => {
                     let folder = file.parent().map(|folder| folder.display().to_string());
-                    app.filters[state::Focus::Session.index()] =
+                    *app.filter_mut(Focus::Session) =
                         folder.map_or_default(|folder| format!("{folder}/"));
                 }
                 (_, None) => {}
@@ -320,13 +324,13 @@ pub(crate) fn apply_action(
         }),
         Action::Search => {
             session.generation += 1;
-            if catalog::terms(&app.query).is_empty() {
+            if catalog::terms(&app.view.query).is_empty() {
                 app.set_results(Vec::new());
                 app.deep = false;
             }
             daemon.send(ToDaemon::Search {
                 id: session.generation,
-                query: app.query.clone(),
+                query: app.view.query.clone(),
                 pane: app.selected().map(|pane| pane.block_id.clone()),
             });
         }
@@ -336,13 +340,12 @@ pub(crate) fn apply_action(
 /// Drops cached transcript histories, laid-out lines, and rendered markdown,
 /// then asks the allocator to release freed pages while the window hibernates.
 pub(crate) fn hibernate_caches(
-    histories: &mut HashMap<PathBuf, History>,
+    histories: &mut BTreeMap<PathBuf, History>,
     layouts: &mut Layouts,
     asked: &mut Option<PathBuf>,
     shown_path: &mut Option<PathBuf>,
 ) {
     histories.clear();
-    histories.shrink_to_fit();
     layouts.clear();
     markup::clear_cache();
     *asked = None;
@@ -380,8 +383,8 @@ pub(crate) fn wait_until(receive: &mpsc::Receiver<Msg>, wait: Wait) -> Result<Op
     if !wait.spin || sleep >= MIN_SLEEP {
         match receive.recv_timeout(sleep) {
             Ok(msg) => return Ok(Some(msg)),
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
                 anyhow::bail!("the app's inputs closed")
             }
         }
@@ -389,8 +392,8 @@ pub(crate) fn wait_until(receive: &mpsc::Receiver<Msg>, wait: Wait) -> Result<Op
     while wait.spin && Instant::now() < wait.at {
         match receive.try_recv() {
             Ok(msg) => return Ok(Some(msg)),
-            Err(mpsc::TryRecvError::Empty) => hint::spin_loop(),
-            Err(mpsc::TryRecvError::Disconnected) => anyhow::bail!("the app's inputs closed"),
+            Err(TryRecvError::Empty) => hint::spin_loop(),
+            Err(TryRecvError::Disconnected) => anyhow::bail!("the app's inputs closed"),
         }
     }
     Ok(None)

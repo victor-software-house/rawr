@@ -2,15 +2,17 @@
 
 use std::mem;
 
-use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::{Line, Span};
+use ratatui::{
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
+};
 use rawr_core::facts::{EntryRole, Outcome, Said};
 
-use super::Hover;
-use super::entries::AGE;
-use super::format::when;
-use crate::layouts::{Folding, Laid};
-use crate::{markup, theme};
+use super::{Hover, entries::AGE, format::when};
+use crate::{
+    layouts::{Folding, Laid},
+    markup, theme,
+};
 
 /// How many lines of a tool's result an open call shows.
 const RESULT_LINES: usize = 12;
@@ -64,10 +66,6 @@ pub(super) fn entry_row(
 }
 
 /// An entry laid out for `width` columns, open or folded.
-#[expect(
-    clippy::too_many_lines,
-    reason = "lays out one entry of a prompts or activity tab in one pass"
-)]
 pub(super) fn lay_out(item: &Said, folding: Folding, width: usize) -> Laid {
     let open = folding == Folding::Open;
     let (mut lead, close, style) = marks(&item.role);
@@ -118,34 +116,9 @@ pub(super) fn lay_out(item: &Said, folding: Folding, width: usize) -> Laid {
         .result
         .as_ref()
         .map_or_default(|outcome| result_lines(outcome, width.saturating_sub(indent + 3)));
-    let left = if open {
-        0
-    } else {
-        // Folded, blank lines between paragraphs take no row, and a
-        // one-line entry runs its lines together.
-        body.retain(|line| line.width() > 0);
-        let left = body.len().saturating_sub(most) + more.len() + result.len();
-        if most == 1 && body.len() > 1 {
-            let mut joined: Vec<Span<'static>> = Vec::new();
-            for (index, line) in body.drain(..).enumerate() {
-                if index > 0 {
-                    joined.push(Span::raw(" "));
-                }
-                joined.extend(line.spans);
-            }
-            body.push(Line::from(joined));
-        }
-        body.truncate(most);
-        more.clear();
-        result.clear();
-        left
-    };
+    let left = if open { 0 } else { fold_body(&mut body, &mut more, &mut result, most) };
     // What a folded entry leaves out shows at its end, never cut off.
-    let tail = if left > 0 {
-        format!("  +{left}")
-    } else {
-        String::new()
-    };
+    let tail = if left > 0 { format!("  +{left}") } else { String::new() };
     let folds = left > 0 || open;
     let mut lines = Vec::new();
     let mut tail_row = None;
@@ -183,6 +156,34 @@ pub(super) fn lay_out(item: &Said, folding: Folding, width: usize) -> Laid {
         folds,
         tail: tail_row,
     }
+}
+
+/// Collapses a folded entry's body to at most `most` lines and drops its
+/// expanded detail, returning how many lines were hidden.
+fn fold_body(
+    body: &mut Vec<Line<'static>>,
+    more: &mut Vec<Line<'static>>,
+    result: &mut Vec<Line<'static>>,
+    most: usize,
+) -> usize {
+    // Folded, blank lines between paragraphs take no row, and a one-line
+    // entry runs its lines together.
+    body.retain(|line| line.width() > 0);
+    let left = body.len().saturating_sub(most) + more.len() + result.len();
+    if most == 1 && body.len() > 1 {
+        let mut joined: Vec<Span<'static>> = Vec::new();
+        for (index, line) in body.drain(..).enumerate() {
+            if index > 0 {
+                joined.push(Span::raw(" "));
+            }
+            joined.extend(line.spans);
+        }
+        body.push(Line::from(joined));
+    }
+    body.truncate(most);
+    more.clear();
+    result.clear();
+    left
 }
 
 /// A tool's result as an open call shows it: its first lines, dim, or

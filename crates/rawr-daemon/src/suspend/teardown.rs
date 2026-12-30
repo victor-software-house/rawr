@@ -1,14 +1,18 @@
 //! Safe foreground process-group teardown and stand-in launch for `rawr
 //! suspend`.
 
-use std::path::Path;
-use std::time::{Duration, Instant};
-use std::{slice, thread};
+use std::{
+    path::Path,
+    slice, thread,
+    time::{Duration, Instant},
+};
 
-use anyhow::{Context, Result, anyhow, bail};
-use rawr_rex::{Client, Processes};
-use rustix::io::Errno;
-use rustix::process::{Pid, Signal, getpgid, kill_process_group};
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use rawr_rex::{Client, Process, Processes};
+use rustix::{
+    io::Errno,
+    process::{Pid, Signal, getpgid, kill_process_group},
+};
 
 use crate::resume::pane::{Typed, is_shell_name, own_shell, type_into};
 
@@ -24,33 +28,27 @@ const KILL_WAIT: Duration = Duration::from_secs(3);
 /// rather than a child editor, pager, or unrelated script.
 #[must_use]
 pub fn is_claude_foreground(processes: &Processes) -> bool {
-    let Some(foreground) = processes.foreground.as_ref() else {
-        return false;
-    };
-    if foreground.name == "claude" {
-        return true;
-    }
-    if matches!(foreground.name.as_str(), "node" | "bun" | "deno")
-        && foreground.script.as_deref().is_some_and(|script| {
-            Path::new(script).components().any(|component| {
-                matches!(
-                    component.as_os_str().to_str(),
-                    Some("claude" | "claude-code" | "@anthropic-ai")
-                )
+    processes.foreground.as_ref().is_some_and(|foreground| {
+        foreground.name == "claude"
+            || (matches!(foreground.name.as_str(), "node" | "bun" | "deno")
+                && foreground.script.as_deref().is_some_and(|script| {
+                    Path::new(script).components().any(|component| {
+                        matches!(
+                            component.as_os_str().to_str(),
+                            Some("claude" | "claude-code" | "@anthropic-ai")
+                        )
+                    })
+                }))
+            || foreground.path.as_deref().is_some_and(|path| {
+                Path::new(path)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name == "claude")
             })
-        })
-    {
-        return true;
-    }
-    foreground.path.as_deref().is_some_and(|path| {
-        Path::new(path)
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name == "claude")
     })
 }
 
-/// Returns the PID of the pane's own shell that [`own_shell`] will observe
+/// Returns the PID of the pane's own shell that `own_shell` will observe
 /// once the foreground process exits, or `None` when the pane is already at
 /// its shell prompt, has a nested shell between Claude and the pane's own
 /// shell, or has no underlying shell (meaning stopping Claude would close the
@@ -58,42 +56,36 @@ pub fn is_claude_foreground(processes: &Processes) -> bool {
 #[must_use]
 pub fn underlying_shell(processes: &Processes) -> Option<u32> {
     // Already sitting at the shell prompt; nothing to suspend.
-    if own_shell(processes).is_some() {
-        return None;
-    }
+    own_shell(processes).is_none().then_some(())?;
     let foreground = processes.foreground.as_ref()?;
     let child = processes.child.as_ref()?;
     let ancestors = processes.ancestors.as_deref().unwrap_or(&[]);
-    let is_plain_shell =
-        |proc: &rawr_rex::Process| is_shell_name(&proc.name) && proc.script.is_none();
+    let is_plain_shell = |proc: &Process| is_shell_name(&proc.name) && proc.script.is_none();
 
     let (shell, between) = if is_plain_shell(child) {
         let between = ancestors
             .strip_suffix(slice::from_ref(child))
             .unwrap_or(ancestors);
-        (child, between)
+        Some((child, between))
     } else if !is_shell_name(&child.name) {
         // Non-shell first process such as `login`: the pane's own shell is its
         // immediate child, which sits just before `child` at the end of
         // `ancestors`.
-        let [rest @ .., shell, root] = ancestors else {
-            return None;
-        };
-        if root.pid != child.pid || !is_plain_shell(shell) {
-            return None;
+        match ancestors {
+            [rest @ .., shell, root] if root.pid == child.pid && is_plain_shell(shell) => {
+                Some((shell, rest))
+            }
+            _ => None,
         }
-        (shell, rest)
     } else {
-        return None;
-    };
+        None
+    }?;
 
     // Refuse nested shells (such as `zsh -> bash -> claude`): when Claude
     // exits, `bash` would take the foreground and `own_shell` would never see
     // the pane's first shell return.
-    if between.iter().any(|proc| is_shell_name(&proc.name)) {
-        return None;
-    }
-    (shell.pid != foreground.pid).then_some(shell.pid)
+    (!between.iter().any(|proc| is_shell_name(&proc.name)) && shell.pid != foreground.pid)
+        .then_some(shell.pid)
 }
 
 /// Builds the command line `<exe> --startup` to launch the stand-in in place,
@@ -138,17 +130,15 @@ pub fn stop_process_group(
         );
     }
     send_group_signal(fg_pgid, Signal::TERM)?;
-    if wait_until_shell(&mut shell_returned, grace)? {
-        return Ok(());
+    if !wait_until_shell(&mut shell_returned, grace)? {
+        send_group_signal(fg_pgid, Signal::KILL)?;
+        ensure!(
+            wait_until_shell(&mut shell_returned, KILL_WAIT)?,
+            "parent shell did not return to foreground within {}s after SIGKILL",
+            KILL_WAIT.as_secs()
+        );
     }
-    send_group_signal(fg_pgid, Signal::KILL)?;
-    if wait_until_shell(&mut shell_returned, KILL_WAIT)? {
-        return Ok(());
-    }
-    bail!(
-        "parent shell did not return to foreground within {}s after SIGKILL",
-        KILL_WAIT.as_secs()
-    )
+    Ok(())
 }
 
 /// Types `<exe> --startup` into `block` once its own shell is in the
@@ -191,12 +181,10 @@ fn wait_until_shell(
 ) -> Result<bool> {
     let deadline = Instant::now() + timeout;
     loop {
-        if shell_returned()? {
-            return Ok(true);
+        match (shell_returned()?, Instant::now() >= deadline) {
+            (true, _) => return Ok(true),
+            (false, true) => return Ok(false),
+            (false, false) => thread::sleep(POLL),
         }
-        if Instant::now() >= deadline {
-            return Ok(false);
-        }
-        thread::sleep(POLL);
     }
 }

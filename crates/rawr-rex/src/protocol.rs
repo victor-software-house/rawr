@@ -3,7 +3,6 @@
 //! A type ignores the fields it does not name, as the protocol asks of a
 //! client: a newer server adds fields.
 
-use anyhow::{Context, Error};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -165,13 +164,16 @@ pub(super) struct SessionList {
 }
 
 /// A block in a session.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Block {
     /// Rex block identifier.
+    #[serde(rename = "block_id")]
     pub id: String,
     /// Block label, empty when unset.
+    #[serde(default)]
     pub label: String,
     /// The creator that made the block, such as `com.superlogical.terminal`.
+    #[serde(rename = "creator_name")]
     pub creator: Option<String>,
 }
 
@@ -184,35 +186,10 @@ impl Block {
     }
 }
 
-/// A block as `session.list_blocks` reports it.
-#[derive(Debug, Deserialize)]
-pub(super) struct BlockRow {
-    block_id: Option<String>,
-    #[serde(default)]
-    label: String,
-    creator_name: Option<String>,
-}
-
-impl TryFrom<BlockRow> for Block {
-    type Error = Error;
-
-    /// Fails on a block with no ID, so a partial listing never counts as a
-    /// whole one.
-    fn try_from(row: BlockRow) -> Result<Self, Self::Error> {
-        Ok(Self {
-            id: row
-                .block_id
-                .context("the Rex server listed a block with no id")?,
-            label: row.label,
-            creator: row.creator_name,
-        })
-    }
-}
-
 /// The result of `session.list_blocks`.
 #[derive(Debug, Deserialize)]
 pub(super) struct BlockList {
-    pub(super) blocks: Option<Vec<BlockRow>>,
+    pub(super) blocks: Option<Vec<Block>>,
 }
 
 /// What a program in a terminal says it is doing.

@@ -1,18 +1,23 @@
 //! Panes sidebar list, section headers, status summary, and pane rows.
 
-use ratatui::Frame;
-use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
-use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
-use rawr_core::protocol::Pane;
-use rawr_core::session::Agent;
-use rawr_core::status::Status;
+use ratatui::{
+    Frame,
+    layout::Rect,
+    style::{Modifier, Style},
+    text::{Line, Span},
+    widgets::Paragraph,
+};
+use rawr_core::{protocol::Pane, session::Agent, status::Status};
 
-use super::format::{draw_bar, short_age, top_of, truncate, unique_name};
-use super::{Hits, SessionPresence, put, row_at};
-use crate::state::{App, Focus, Link, Target};
-use crate::theme::{self, RowTone};
+use super::{
+    Hits, SessionPresence,
+    format::{draw_bar, short_age, top_of, truncate, unique_name},
+    put, row_at,
+};
+use crate::{
+    state::{App, Focus, Link, Target},
+    theme::{self, RowTone},
+};
 
 /// The columns at the right side of an opened pane's row that take a click
 /// on its close mark.
@@ -222,11 +227,7 @@ fn pane_row(frame: &mut Frame<'_>, app: &App, index: usize, cell: Rect) {
     let hovered = app.hover == Some(Target::Pane(index));
     let age = short_age(pane.sessions.first().and_then(|(agent, _)| agent.idle));
     let width = usize::from(cell.width);
-    let mark = if pane.opened {
-        usize::from(CLOSE_MARK) - 1
-    } else {
-        0
-    };
+    let mark = if pane.opened { usize::from(CLOSE_MARK) - 1 } else { 0 };
     let room = width.saturating_sub(4 + age.chars().count() + 2 + mark);
     let title = truncate(pane.title(), room);
     let gap = room.saturating_sub(title.chars().count());
@@ -267,11 +268,7 @@ fn pane_row(frame: &mut Frame<'_>, app: &App, index: usize, cell: Rect) {
         let closing = app.hover == Some(Target::Close(index));
         first.push(Span::styled(
             "× ",
-            if closing {
-                Style::new().fg(theme::ACCENT)
-            } else {
-                theme::dim()
-            },
+            if closing { Style::new().fg(theme::ACCENT) } else { theme::dim() },
         ));
     }
     let mut lines = vec![Line::from(first)];

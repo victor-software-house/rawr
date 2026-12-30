@@ -1,12 +1,16 @@
 //! Transcript line stretches, incremental merging, task replay, and chunk I/O.
 
-use std::fs;
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
-use std::path::Path;
+use std::{
+    fs::{self, File},
+    io::{BufRead, BufReader, Read, Seek, SeekFrom},
+    path::Path,
+};
 
-use super::records::{Part, Record, clean, entry, results};
-use super::tools::call;
-use super::{EntryId, EntryRole, Facts, KEEP, Outcome, PART, Pr, Said, Task};
+use super::{
+    EntryId, EntryRole, Facts, KEEP, Outcome, PART, Pr, Said, Task,
+    records::{Part, Record, clean, entry, results},
+    tools::call,
+};
 use crate::session;
 
 /// How many files the facts keep in each of their lists: more than the
@@ -15,17 +19,19 @@ const FILES: usize = 1000;
 
 /// The ids of the entries one transcript line gives, in order.
 pub(super) struct Place {
-    line: u64,
-    next: u16,
+    next: EntryId,
 }
 
 impl Place {
+    pub(super) const fn new(line: u64) -> Self {
+        Self {
+            next: EntryId { line, index: 0 },
+        }
+    }
+
     pub(super) fn take(&mut self) -> EntryId {
-        let id = EntryId {
-            line: self.line,
-            index: self.next,
-        };
-        self.next = self.next.saturating_add(1);
+        let id = self.next;
+        self.next.index = self.next.index.saturating_add(1);
         id
     }
 }
@@ -56,19 +62,19 @@ impl Stretch {
     /// Adds the run of lines that follows this one.
     pub(super) fn then(&mut self, later: Self) {
         let (facts, newer) = (&mut self.facts, later.facts);
-        facts.model = newer.model.or(facts.model.take());
-        facts.branch = newer.branch.or(facts.branch.take());
+        facts.model = newer.model.or_else(|| facts.model.take());
+        facts.branch = newer.branch.or_else(|| facts.branch.take());
         for pr in newer.prs {
             if !facts.prs.contains(&pr) {
                 facts.prs.push(pr);
             }
         }
         facts.started = facts.started.take().or(newer.started);
-        facts.last = newer.last.or(facts.last.take());
+        facts.last = newer.last.or_else(|| facts.last.take());
         facts.prompts += newer.prompts;
         facts.replies += newer.replies;
         facts.output_tokens += newer.output_tokens;
-        facts.last_prompt = newer.last_prompt.or(facts.last_prompt.take());
+        facts.last_prompt = newer.last_prompt.or_else(|| facts.last_prompt.take());
         facts.agents += newer.agents;
         for (path, count) in newer.files {
             touch(&mut facts.files, &path, count);
@@ -190,13 +196,11 @@ pub fn stored_tasks(transcript: &Path) -> Option<Vec<Task>> {
         let note: String = note.trim().chars().take(64).collect();
         let name: String = note
             .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-                    c
-                } else {
-                    '-'
-                }
-            })
+            .map(
+                |c| {
+                    if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '-' }
+                },
+            )
             .collect();
         if !name.is_empty() {
             folders.insert(0, root.join(name));
@@ -219,7 +223,7 @@ pub fn stored_tasks(transcript: &Path) -> Option<Vec<Task>> {
 }
 
 /// The bytes of `file` from `from` to `to`.
-pub(super) fn read_at(file: &mut fs::File, from: u64, to: u64) -> Option<Vec<u8>> {
+pub(super) fn read_at(file: &mut File, from: u64, to: u64) -> Option<Vec<u8>> {
     file.seek(SeekFrom::Start(from)).ok()?;
     let mut bytes = vec![0; usize::try_from(to - from).ok()?];
     file.read_exact(&mut bytes).ok()?;
@@ -228,24 +232,22 @@ pub(super) fn read_at(file: &mut fs::File, from: u64, to: u64) -> Option<Vec<u8>
 
 /// The offset after the last whole line of `file`, which is `len` long; a
 /// line still being written waits for the next look.
-pub(super) fn last_line_end(file: &mut fs::File, len: u64) -> Option<u64> {
+pub(super) fn last_line_end(file: &mut File, len: u64) -> Option<u64> {
     let mut size = PART;
     loop {
         let from = len.saturating_sub(size);
         let bytes = read_at(file, from, len)?;
-        if let Some(at) = bytes.iter().rposition(|byte| *byte == b'\n') {
-            return Some(from + u64::try_from(at).ok()? + 1);
+        match bytes.iter().rposition(|byte| *byte == b'\n') {
+            Some(at) => return Some(from + u64::try_from(at).ok()? + 1),
+            None if from == 0 => return Some(0),
+            None => size = size.saturating_mul(2),
         }
-        if from == 0 {
-            return Some(0);
-        }
-        size = size.saturating_mul(2);
     }
 }
 
 /// What the whole lines of `file` from `offset` on give, with the offset
 /// after the last of them.
-pub(super) fn read_forward(file: &mut fs::File, offset: u64) -> Option<(Stretch, u64)> {
+pub(super) fn read_forward(file: &mut File, offset: u64) -> Option<(Stretch, u64)> {
     file.seek(SeekFrom::Start(offset)).ok()?;
     let mut lines = BufReader::with_capacity(1 << 18, file);
     let mut line = Vec::new();
@@ -282,7 +284,7 @@ pub(super) fn read_lines(bytes: &[u8], base: u64) -> Stretch {
 
 /// Adds what `record`, the transcript line that starts at byte `line`, gives.
 pub(super) fn add(stretch: &mut Stretch, record: Record<'_>, line: u64) {
-    let mut place = Place { line, next: 0 };
+    let mut place = Place::new(line);
     if record.sidechain {
         return;
     }

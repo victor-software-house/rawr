@@ -1,17 +1,22 @@
 //! Files tab chips, changed/read file lists, and shortened folder paths.
 
-use std::env;
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::{
+    env,
+    hash::{DefaultHasher, Hash, Hasher},
+};
 
-use ratatui::style::{Modifier, Style};
-use ratatui::text::{Line, Span};
+use ratatui::{
+    style::{Modifier, Style},
+    text::{Line, Span},
+};
 use rawr_core::facts::Facts;
 
-use super::ScratchFiles;
-use super::format::Rows;
-use crate::markup;
-use crate::state::{self, App, Focus, Target};
-use crate::theme::{self, ChipTone};
+use super::{ScratchFiles, format::Rows};
+use crate::{
+    markup,
+    state::{self, App, Focus, Shown, Target},
+    theme::{self, ChipTone},
+};
 
 /// A file list's rows, each with its place in the full list.
 type Listed<'files> = Vec<(usize, &'files (String, usize))>;
@@ -45,11 +50,8 @@ pub(super) fn files(
         .collect();
     // Files in temporary folders, such as a session's scratch logs, stay
     // out unless asked for, as scratch sessions do.
-    let scratch_files = if app.show_scratch_files {
-        ScratchFiles::Show
-    } else {
-        ScratchFiles::Hide
-    };
+    let scratch_files =
+        if app.show_scratch_files { ScratchFiles::Show } else { ScratchFiles::Hide };
     let kept = |list| scratch_split(list, filter, scratch_files);
     let (changed_list, changed_scratch) = kept(facts.files.iter().enumerate().collect());
     let (read_list, read_scratch) = kept(read);
@@ -59,11 +61,11 @@ pub(super) fn files(
     let mut types: Vec<(String, usize)> = Vec::new();
     for (_, (path, _)) in changed_list
         .iter()
-        .filter(|_| app.files_shown != state::Shown::Read)
+        .filter(|_| app.files_shown != Shown::Read)
         .chain(
             read_list
                 .iter()
-                .filter(|_| app.files_shown != state::Shown::Changed),
+                .filter(|_| app.files_shown != Shown::Changed),
         )
     {
         let kind = file_extension(path);
@@ -77,18 +79,18 @@ pub(super) fn files(
     let mut chips: Vec<(String, Target, bool)> = vec![
         (
             format!(" All {} ", changed_list.len() + read_list.len()),
-            Target::FileScope(state::Shown::All),
-            app.files_shown == state::Shown::All,
+            Target::FileScope(Shown::All),
+            app.files_shown == Shown::All,
         ),
         (
             format!(" Changed {} ", changed_list.len()),
-            Target::FileScope(state::Shown::Changed),
-            app.files_shown == state::Shown::Changed,
+            Target::FileScope(Shown::Changed),
+            app.files_shown == Shown::Changed,
         ),
         (
             format!(" Read {} ", read_list.len()),
-            Target::FileScope(state::Shown::Read),
-            app.files_shown == state::Shown::Read,
+            Target::FileScope(Shown::Read),
+            app.files_shown == Shown::Read,
         ),
     ];
     for (kind, count) in types.iter().take(8) {
@@ -126,12 +128,8 @@ pub(super) fn files(
     lines.push(Line::from(spans));
     lines.push(Line::default());
     let lists = [
-        (None, changed_list, app.files_shown != state::Shown::Read),
-        (
-            Some("Read"),
-            read_list,
-            app.files_shown != state::Shown::Changed,
-        ),
+        (None, changed_list, app.files_shown != Shown::Read),
+        (Some("Read"), read_list, app.files_shown != Shown::Changed),
     ];
     for (title, mut list, shown) in lists {
         if !shown {
@@ -144,7 +142,7 @@ pub(super) fn files(
             continue;
         }
         if let Some(title) = title
-            && app.files_shown == state::Shown::All
+            && app.files_shown == Shown::All
         {
             if lines.len() > 2 {
                 lines.push(Line::default());
@@ -204,11 +202,7 @@ pub(super) fn files(
         rows.push((lines.len(), None, Target::ScratchFiles));
         lines.push(Line::styled(
             text,
-            if hovered {
-                Style::new().fg(theme::ACCENT)
-            } else {
-                theme::dim()
-            },
+            if hovered { Style::new().fg(theme::ACCENT) } else { theme::dim() },
         ));
     }
 }
@@ -257,24 +251,24 @@ fn type_key(kind: &str) -> u64 {
 /// `folder` in at most `room` columns: inside the session's folder from
 /// there, under the home folder from `~`; then its middle folders cut to
 /// their first letter, from the left, and last its start dropped.
-fn short_folder(folder: &str, cwd: &str, room: usize) -> String {
+pub(super) fn short_folder(folder: &str, cwd: &str, room: usize) -> String {
     let home = env::var("HOME").unwrap_or_default();
-    let shown = if folder == cwd {
-        ".".to_owned()
-    } else if let Some(inside) = folder
-        .strip_prefix(cwd)
-        .and_then(|rest| rest.strip_prefix('/'))
-        && !cwd.is_empty()
-    {
-        inside.to_owned()
-    } else if !home.is_empty()
-        && let Some(rest) = folder.strip_prefix(&home)
-        && (rest.is_empty() || rest.starts_with('/'))
-    {
-        format!("~{rest}")
-    } else {
-        folder.to_owned()
-    };
+    let shown = (folder == cwd)
+        .then(|| ".".to_owned())
+        .or_else(|| {
+            folder
+                .strip_prefix(cwd)
+                .filter(|_| !cwd.is_empty())
+                .and_then(|rest| rest.strip_prefix('/'))
+                .map(str::to_owned)
+        })
+        .or_else(|| {
+            folder
+                .strip_prefix(&home)
+                .filter(|rest| !home.is_empty() && (rest.is_empty() || rest.starts_with('/')))
+                .map(|rest| format!("~{rest}"))
+        })
+        .unwrap_or_else(|| folder.to_owned());
     let mut parts: Vec<String> = shown.split('/').map(str::to_owned).collect();
     let fits = |parts: &[String]| parts.join("/").chars().count() <= room;
     // The last folder says the most; the ones before it shrink first.

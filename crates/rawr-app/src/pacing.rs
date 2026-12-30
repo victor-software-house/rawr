@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use wheel::BEAT_REPORTS;
 use wheel::{BEAT_STEP, WheelBeat, WheelQueue};
 
-use crate::state::{self, Focus};
+use crate::state::{ByFocus, Focus};
 
 /// Frames a second while a list moves. 125 is the polling rate of a USB
 /// mouse, so a held wheel never outruns the clock.
@@ -34,12 +34,8 @@ const REST_FRAMES: u32 = 2;
 /// Reports less than this far apart came in one write, as a batch.
 const TOGETHER: Duration = Duration::from_millis(2);
 
-/// The lists a frame can move, each with its own queue of reports.
-const LISTS: usize = Focus::LISTS.len();
-
-/// The lines each list moves in one frame, in the order of
-/// [`Focus::LISTS`].
-pub(crate) type Moves = [i64; LISTS];
+/// The lines each list moves in one frame.
+pub(crate) type Moves = ByFocus<i64>;
 
 /// The fixed frame clock: ticks at an even period, whatever else wakes the
 /// loop.
@@ -97,11 +93,7 @@ impl Clock {
             return None;
         }
         let after = self.next + self.period;
-        Some(if after < now {
-            now + self.period
-        } else {
-            after
-        })
+        Some(if after < now { now + self.period } else { after })
     }
 
     /// Move to `after`, the tick `peek` gave.
@@ -174,7 +166,7 @@ pub(crate) struct Wait {
 pub(crate) struct Pacer {
     clock: Clock,
     beat: WheelBeat,
-    queues: [WheelQueue; LISTS],
+    queues: ByFocus<WheelQueue>,
     /// When the last frame drew.
     drew: Instant,
     /// When the last frame that moved a list drew.
@@ -198,7 +190,7 @@ impl Pacer {
         Self {
             clock: Clock::new(FPS, now),
             beat: WheelBeat::default(),
-            queues: Default::default(),
+            queues: ByFocus::default(),
             drew: now,
             moved: None,
             dirty: false,
@@ -208,7 +200,7 @@ impl Pacer {
 
     /// Whether any list has a report waiting for a frame.
     fn pending(&self) -> bool {
-        self.queues.iter().any(WheelQueue::pending)
+        self.queues.as_refs().into_iter().any(WheelQueue::pending)
     }
 
     /// A scroll was set another way, so the wheel reports read before it, for
@@ -217,7 +209,7 @@ impl Pacer {
     /// after it stay.
     pub(crate) fn reset(&mut self, lists: &[Focus], reports: &mut Vec<Report>) {
         for list in lists {
-            self.queues[state::slot(*list)].clear();
+            self.queues.get_mut(*list).clear();
         }
         reports.retain(|report| !lists.contains(&report.list));
     }
@@ -260,7 +252,9 @@ impl Pacer {
                 self.beat.restart();
             }
             self.beat.read(report.at);
-            self.queues[state::slot(report.list)].push(report.rows, report.at);
+            self.queues
+                .get_mut(report.list)
+                .push(report.rows, report.at);
             restarted |= resting;
         }
         // A batch that ends a rest is spread over frames counted from the
@@ -270,9 +264,21 @@ impl Pacer {
         // held wheel, and every report read before it waited, spinning, for
         // the latest read so far.
         if clock_resting {
-            if self.queues.iter().any(|queue| queue.joins_batch(TOGETHER)) {
+            if self
+                .queues
+                .as_refs()
+                .into_iter()
+                .any(|queue| queue.joins_batch(TOGETHER))
+            {
                 self.clock.rephase(self.drew);
-            } else if self.queues.iter().map(WheelQueue::queued).sum::<usize>() >= 2 {
+            } else if self
+                .queues
+                .as_refs()
+                .into_iter()
+                .map(WheelQueue::queued)
+                .sum::<usize>()
+                >= 2
+            {
                 self.clock.wake(now);
             }
         }
@@ -294,12 +300,12 @@ impl Pacer {
             return None;
         }
         let mut moves = Moves::default();
-        for (queue, rows) in self.queues.iter_mut().zip(&mut moves) {
+        for (queue, rows) in self.queues.as_muts().into_iter().zip(moves.as_muts()) {
             *rows = queue.step(CATCH_UP_FRAMES, TOGETHER, period, now);
         }
         self.drew = now;
         self.dirty = false;
-        let scrolled = moves.iter().any(|rows| *rows != 0);
+        let scrolled = moves.as_refs().into_iter().any(|rows| *rows != 0);
         if scrolled {
             self.moved = Some(now);
         }

@@ -113,7 +113,7 @@ fn base64(text: &str) -> String {
         let n = chunk
             .iter()
             .enumerate()
-            .fold(0u32, |n, (i, &b)| n | u32::from(b) << (16 - 8 * i));
+            .fold(0u32, |n, (i, &b)| n | (u32::from(b) << (16 - 8 * i)));
         let digits = chunk.len() + 1;
         for i in 0..4 {
             if i < digits {
@@ -121,8 +121,10 @@ fn base64(text: &str) -> String {
                     clippy::as_conversions,
                     reason = "the index is masked to six bits, so it fits a usize"
                 )]
-                let index = (n >> (18 - 6 * i) & 63) as usize;
-                out.push(char::from(ALPHABET[index]));
+                let index = ((n >> (18 - 6 * i)) & 63) as usize;
+                if let Some(&byte) = ALPHABET.get(index) {
+                    out.push(char::from(byte));
+                }
             } else {
                 out.push('=');
             }

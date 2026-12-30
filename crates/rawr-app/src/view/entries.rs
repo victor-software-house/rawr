@@ -1,18 +1,22 @@
 //! Prompts and activity entry placement, anchored scrolling, and seek mapping.
 
-use std::collections::HashSet;
-use std::ops::Range;
+use std::{collections::HashSet, ops::Range};
 
 use ratatui::text::Line;
 use rawr_core::facts::{EntryId, List, Said};
 
-use super::entry_layout::{entry_row, lay_out};
-use super::format::Rows;
-use super::{Filtering, Hover, TailLine};
-use crate::history::{Gaps, NEAR, Reach, Shape};
-use crate::layouts::{Folding, Layouts};
-use crate::state::{self, Anchor, App, Focus, Seek, Target};
-use crate::theme;
+use super::{
+    Filtering, Hover, TailLine,
+    entry_layout::{entry_row, lay_out},
+    format::Rows,
+    tabs::Body,
+};
+use crate::{
+    history::{Gaps, NEAR, Reach, Shape},
+    layouts::{Folding, Layouts},
+    state::{self, Anchor, App, Focus, Seek, Target},
+    theme,
+};
 
 /// The width of the age column and the fold marker before every entry.
 pub(super) const AGE: usize = 10;
@@ -22,24 +26,11 @@ pub(super) const AGE: usize = 10;
 pub(super) const UNSEARCHED: &str =
     "Older entries are not searched; ctrl+f searches the whole session.";
 
-/// What a tab of entries shows: the rows in view, with where the view stands.
+/// What a tab of entries shows: the rendered body and how many lines the held
+/// entries take in total.
 pub(super) struct Entries {
-    /// The rows in view, from the first line on screen.
-    pub(super) lines: Vec<Line<'static>>,
-    /// Which line of the list each row that takes a click is.
-    pub(super) rows: Rows,
-    /// How many lines the held entries have.
+    pub(super) body: Body,
     pub(super) total: usize,
-    /// The first line on screen.
-    pub(super) top: u16,
-    /// The entry that line belongs to, unless it is the first line.
-    pub(super) anchor: Option<Anchor>,
-    /// Where the view stands among the held entries, when it shows any.
-    pub(super) reach: Option<Reach>,
-    /// The scrollbar's position and length, which count the entries not held.
-    pub(super) bar: (usize, usize),
-    /// What was found at the place the scrollbar's thumb asked for, if it did.
-    pub(super) seek: Option<Seek>,
 }
 
 /// The entries a tab lists, and what is known of those not held.
@@ -144,12 +135,10 @@ fn visible_entry_rows(
     let mut lines = Vec::new();
     let mut rows = Rows::new();
     for entry in shown {
-        let item = &items[entry.index];
-        let folding = if entry.open {
-            Folding::Open
-        } else {
-            Folding::Folded
+        let Some(item) = items.get(entry.index) else {
+            continue;
         };
+        let folding = if entry.open { Folding::Open } else { Folding::Folded };
         let laid = layouts.get(entry.id, folding, || lay_out(item, folding, width));
         let hover = if app.hover == Some(Target::Entry(entry.id)) {
             Hover::Hovered
@@ -192,16 +181,8 @@ pub(super) fn said(
     let filter = app.filter(Focus::Session);
     let (placed, total) = place(app, layouts, open, (items, shape.gaps), width);
     let filtered = !filter.is_empty();
-    let filtering = if filtered {
-        Filtering::Filtered
-    } else {
-        Filtering::Unfiltered
-    };
-    let tail_line = if unsearched {
-        TailLine::Present
-    } else {
-        TailLine::Absent
-    };
+    let filtering = if filtered { Filtering::Filtered } else { Filtering::Unfiltered };
+    let tail_line = if unsearched { TailLine::Present } else { TailLine::Absent };
     let asked = app.scroll_of(Focus::Session).seek;
     let seek = asked.and_then(|at| seek_line(&placed, shape, filtering, (at, total)));
     let Stand { top, lo, hi, tail } = stand(app, &placed, height, tail_line, seek);
@@ -267,14 +248,18 @@ pub(super) fn said(
         None => seek_byte(&placed, shape, (at, total)).map(|byte| Seek::Past(list, byte)),
     });
     Entries {
-        lines,
-        rows,
+        body: Body {
+            lines,
+            offset: 0,
+            bar,
+            top: u16::try_from(top).unwrap_or(u16::MAX),
+            anchor,
+            reach,
+            seek,
+            prs_at: None,
+            rows,
+        },
         total,
-        top: u16::try_from(top).unwrap_or(u16::MAX),
-        anchor,
-        reach,
-        bar,
-        seek,
     }
 }
 

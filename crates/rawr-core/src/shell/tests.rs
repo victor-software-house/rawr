@@ -1,3 +1,7 @@
+use std::env;
+
+use indoc::indoc;
+
 use super::writes;
 
 fn written(command: &str) -> Vec<String> {
@@ -51,7 +55,7 @@ fn in_place_editors_write_their_files() {
 #[test]
 fn variables_the_command_sets_are_put_in() {
     assert_eq!(
-        written(indoc::indoc! {r#"
+        written(indoc! {r#"
             D=/tmp/box; cat > "$D/plan.md" <<'EOF'
             not > a/file
             EOF
@@ -60,4 +64,19 @@ fn variables_the_command_sets_are_put_in() {
     );
     assert_eq!(written("cat > $UNSET/x.md"), Vec::<String>::new());
     assert_eq!(written("cat > out-*.md"), Vec::<String>::new());
+}
+
+#[test]
+fn tilde_paths_resolve_under_home() {
+    if let Ok(home) = env::var("HOME")
+        && home.starts_with('/')
+        && home.len() > 1
+    {
+        let normalized = home.trim_end_matches('/');
+        assert_eq!(
+            written("echo hi > ~/notes.txt"),
+            [format!("{normalized}/notes.txt")]
+        );
+        assert_eq!(written("echo hi > ~"), [normalized.to_owned()]);
+    }
 }

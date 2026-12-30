@@ -3,10 +3,9 @@
 use std::borrow::Cow;
 
 use serde::Deserialize;
-use serde_json::value::RawValue;
+use serde_json::{Value, value::RawValue};
 
-use super::stretch::Stretch;
-use super::{EntryRole, Outcome};
+use super::{EntryRole, Outcome, stretch::Stretch};
 
 /// How many characters of a tool's result the facts keep.
 pub(super) const RESULT_CHARS: usize = 2000;
@@ -97,7 +96,7 @@ pub(super) struct Input<'line> {
     #[serde(borrow, default)]
     pub(super) subject: Option<Cow<'line, str>>,
     #[serde(rename = "taskId", default)]
-    pub(super) task_id: Option<serde_json::Value>,
+    pub(super) task_id: Option<Value>,
     #[serde(borrow, default)]
     pub(super) status: Option<Cow<'line, str>>,
     #[serde(borrow, default)]
@@ -129,7 +128,7 @@ pub(super) struct Input<'line> {
     #[serde(borrow, default)]
     pub(super) to: Option<Cow<'line, str>>,
     #[serde(default)]
-    pub(super) message: Option<serde_json::Value>,
+    pub(super) message: Option<Value>,
     #[serde(borrow, default)]
     pub(super) prompt: Option<Cow<'line, str>>,
 }
@@ -244,14 +243,6 @@ fn result_text(content: &RawValue) -> String {
 
 /// How Claude Code draws a user line's text, in its order of checks.
 pub(super) fn said_as(text: &str) -> Option<Shown> {
-    if text.is_empty() || text == "(no content)" {
-        return None;
-    }
-    if text == "[Request interrupted by user]"
-        || text == "[Request interrupted by user for tool use]"
-    {
-        return Some((EntryRole::Interrupted, "Interrupted".to_owned(), None));
-    }
     // A message's own lead line comes before its tag.
     let body = if text.starts_with(PEER_LEAD) || text.starts_with(RELAY_LEAD) {
         text.split_once('\n')
@@ -259,99 +250,103 @@ pub(super) fn said_as(text: &str) -> Option<Shown> {
     } else {
         text
     };
-    if body.starts_with("<teammate-message ") {
-        let from = attribute(body, "teammate_id")
-            .unwrap_or("teammate")
-            .to_owned();
-        let inner = element(body, "teammate-message").unwrap_or_default();
-        if inner.starts_with('{') {
-            return teammate_note(from, inner);
+    match text {
+        "[Request interrupted by user]" | "[Request interrupted by user for tool use]" => {
+            Some((EntryRole::Interrupted, "Interrupted".to_owned(), None))
         }
-        return Some(match attribute(body, "summary") {
-            Some(summary) => (
-                EntryRole::Message { from },
-                summary.to_owned(),
-                Some(inner.to_owned()),
-            ),
-            None => (EntryRole::Message { from }, inner.to_owned(), None),
-        });
+        _ if body.starts_with("<teammate-message ") => teammate_message(body),
+        _ if body.starts_with("<cross-session-message") => Some(cross_session_message(body)),
+        _ if body.starts_with(r#"<channel source=""#) => Some(channel_message(body)),
+        _ if text.starts_with("<command-name>") || text.starts_with("<command-message>") => {
+            command_entry(text)
+        }
+        _ if text.starts_with("<bash-input>") => {
+            element(text, "bash-input").map(|cmd| (EntryRole::Shell, cmd.to_owned(), None))
+        }
+        _ if text.contains("<user-memory-input>") => element(text, "user-memory-input")
+            .map(|note| (EntryRole::Memory, note.to_owned(), None)),
+        _ if text.contains("<task-notification") => task_notification(text),
+        // Empty lines, shell/command output, ticks, caveats, wakes, and other
+        // injected tags Claude Code writes as user lines draw nothing here.
+        _ if text.is_empty() || text == "(no content)" || text.starts_with('<') => None,
+        _ => Some((EntryRole::Prompt, text.to_owned(), None)),
     }
-    if body.starts_with("<cross-session-message") {
-        let from = attribute(body, "from-name")
-            .or_else(|| {
-                attribute(body, "from").map(|from| {
-                    let name = from.rsplit('/').next().unwrap_or(from);
-                    name.strip_suffix(".sock").unwrap_or(name)
-                })
+}
+
+fn teammate_message(body: &str) -> Option<Shown> {
+    let from = attribute(body, "teammate_id")
+        .unwrap_or("teammate")
+        .to_owned();
+    let inner = element(body, "teammate-message").unwrap_or_default();
+    if inner.starts_with('{') {
+        return teammate_note(from, inner);
+    }
+    Some(match attribute(body, "summary") {
+        Some(summary) => (
+            EntryRole::Message { from },
+            summary.to_owned(),
+            Some(inner.to_owned()),
+        ),
+        None => (EntryRole::Message { from }, inner.to_owned(), None),
+    })
+}
+
+fn cross_session_message(body: &str) -> Shown {
+    let from = attribute(body, "from-name")
+        .or_else(|| {
+            attribute(body, "from").map(|from| {
+                let name = from.rsplit('/').next().unwrap_or(from);
+                name.strip_suffix(".sock").unwrap_or(name)
             })
-            .unwrap_or("peer");
-        let what = element(body, "cross-session-message").unwrap_or_default();
-        return Some((
-            EntryRole::Message {
-                from: from.to_owned(),
-            },
-            what.to_owned(),
-            None,
-        ));
-    }
-    if body.starts_with(r#"<channel source=""#) {
-        let source = attribute(body, "source").unwrap_or_default();
-        let server = source.rsplit(':').next().unwrap_or(source);
-        let from = attribute(body, "user")
-            .map_or_else(|| server.to_owned(), |user| format!("{server} · {user}"));
-        let what = element(body, "channel").unwrap_or_default();
-        return Some((EntryRole::Relayed { from }, what.to_owned(), None));
-    }
-    if text.starts_with("<command-name>") || text.starts_with("<command-message>") {
-        let name = element(text, "command-name")
-            .or_else(|| element(text, "command-message"))?
-            .trim_start_matches('/');
-        if element(text, "skill-format").is_some() {
-            return Some((EntryRole::Command, format!("Skill({name})"), None));
-        }
+        })
+        .unwrap_or("peer");
+    let what = element(body, "cross-session-message").unwrap_or_default();
+    (
+        EntryRole::Message {
+            from: from.to_owned(),
+        },
+        what.to_owned(),
+        None,
+    )
+}
+
+fn channel_message(body: &str) -> Shown {
+    let source = attribute(body, "source").unwrap_or_default();
+    let server = source.rsplit(':').next().unwrap_or(source);
+    let from = attribute(body, "user")
+        .map_or_else(|| server.to_owned(), |user| format!("{server} · {user}"));
+    let what = element(body, "channel").unwrap_or_default();
+    (EntryRole::Relayed { from }, what.to_owned(), None)
+}
+
+fn command_entry(text: &str) -> Option<Shown> {
+    let name = element(text, "command-name")
+        .or_else(|| element(text, "command-message"))?
+        .trim_start_matches('/');
+    let shown = if element(text, "skill-format").is_some() {
+        format!("Skill({name})")
+    } else {
         let args = element(text, "command-args").unwrap_or_default();
-        return Some((EntryRole::Command, format!("/{name} {args}"), None));
-    }
-    if text.starts_with("<bash-input>") {
-        return Some((
-            EntryRole::Shell,
-            element(text, "bash-input")?.to_owned(),
-            None,
-        ));
-    }
-    if text.contains("<user-memory-input>") {
-        return Some((
-            EntryRole::Memory,
-            element(text, "user-memory-input")?.to_owned(),
-            None,
-        ));
-    }
-    if text.contains("<task-notification") {
-        // A tool call's late result shows with the call, not here.
-        if element(text, "task-type") == Some("tool_call") {
-            return None;
-        }
-        let summary = element(text, "summary")?;
-        let status = element(text, "status").unwrap_or_default().to_owned();
-        return Some((EntryRole::Ended { status }, summary.to_owned(), None));
-    }
-    // Shell output, command output, ticks, caveats, wakes and the rest of
-    // what Claude Code sends as a user line draw nothing here.
-    if text.starts_with('<') {
+        format!("/{name} {args}")
+    };
+    Some((EntryRole::Command, shown, None))
+}
+
+fn task_notification(text: &str) -> Option<Shown> {
+    // A tool call's late result shows with the call, not here.
+    if element(text, "task-type") == Some("tool_call") {
         return None;
     }
-    Some((EntryRole::Prompt, text.to_owned(), None))
+    let summary = element(text, "summary")?;
+    let status = element(text, "status").unwrap_or_default().to_owned();
+    Some((EntryRole::Ended { status }, summary.to_owned(), None))
 }
 
 /// One of the notes Claude Code's teammates send as JSON, as Claude Code
 /// draws it; `None` for the ones it draws nothing for.
 fn teammate_note(from: String, json: &str) -> Option<Shown> {
-    let note: serde_json::Value = serde_json::from_str(json).ok()?;
-    let field = |name: &str| {
-        note.get(name)
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned)
-    };
+    let note: Value = serde_json::from_str(json).ok()?;
+    let field = |name: &str| note.get(name).and_then(Value::as_str).map(str::to_owned);
     let kind = field("type").unwrap_or_default();
     Some(match kind.as_str() {
         "idle_notification" => {
@@ -415,16 +410,11 @@ fn teammate_note(from: String, json: &str) -> Option<Shown> {
         "plan_approval_response" => {
             let approved = note
                 .get("approved")
-                .and_then(serde_json::Value::as_bool)
+                .and_then(Value::as_bool)
                 .unwrap_or(false);
             (
                 EntryRole::Message { from },
-                if approved {
-                    "✓ Plan approved"
-                } else {
-                    "✗ Plan rejected"
-                }
-                .to_owned(),
+                if approved { "✓ Plan approved" } else { "✗ Plan rejected" }.to_owned(),
                 field("feedback"),
             )
         }

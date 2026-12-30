@@ -3,34 +3,38 @@
 
 use std::time::{Duration, Instant};
 
-use rawr_core::protocol::{Arrangement, Focus};
-use rawr_core::status::Status;
+use rawr_core::{
+    protocol::{Arrangement, Focus},
+    status::Status,
+};
 
-use super::App;
-use super::model::{
-    AWAY, Drawer, FOLD, FULL, Fold, GRACE, HeaderFold, Move, Peek, PeekDirection, PointerPlace,
-    RAIL, Under, eased, interpolate_u16, span, widths,
+use super::{
+    App,
+    model::{
+        AWAY, Drawer, FOLD, FULL, Fold, GRACE, HeaderFold, Move, Peek, PeekDirection, PointerPlace,
+        RAIL, Under, eased, interpolate_u16, span, widths,
+    },
 };
 
 impl App {
     /// How long the last move of focus takes: the farthest any border goes.
     fn move_span(&self) -> Duration {
-        let Some(moved) = self.moved else {
-            return Duration::ZERO;
-        };
-        // One view at a time slides a few columns in.
-        if self.arrangement == Arrangement::Single {
-            return span(10);
-        }
-        let to = widths(self.lead, self.total(), self.wants);
-        let far = moved
-            .from
-            .iter()
-            .zip(to)
-            .map(|(a, b)| a.abs_diff(b))
-            .max()
-            .unwrap_or(0);
-        span(far)
+        self.moved.map_or(Duration::ZERO, |moved| {
+            // One view at a time slides a few columns in.
+            if self.view.arrangement == Arrangement::Single {
+                span(10)
+            } else {
+                let to = widths(self.lead, self.total(), self.view.wants);
+                let far = moved
+                    .from
+                    .iter()
+                    .zip(to)
+                    .map(|(a, b)| a.abs_diff(b))
+                    .max()
+                    .unwrap_or(0);
+                span(far)
+            }
+        })
     }
 
     /// How far the last move of focus has come, from 0 to 1, eased out.
@@ -42,7 +46,7 @@ impl App {
     /// Each column's width on screen now, as the last move has brought it.
     pub(crate) fn layout(&self) -> [u16; 2] {
         let total = self.total();
-        let to = widths(self.lead, total, self.wants);
+        let to = widths(self.lead, total, self.view.wants);
         let Some(moved) = self.moved else {
             return to;
         };
@@ -78,11 +82,7 @@ impl App {
     pub(crate) fn folded(&self) -> f32 {
         let to = if self.fold.folded { 1.0 } else { 0.0 };
         let (t, eased) = eased(self.now.saturating_duration_since(self.fold.at), FOLD);
-        if t >= 1.0 {
-            to
-        } else {
-            self.fold.from + (to - self.fold.from) * eased
-        }
+        if t >= 1.0 { to } else { (to - self.fold.from).mul_add(eased, self.fold.from) }
     }
 
     /// Folds the header, or unfolds it, from where it stands now so a
@@ -123,18 +123,15 @@ impl App {
         if self.peek.is_some_and(|peek| peek.open == open) {
             return;
         }
-        let Some(out) = self.peeked() else {
-            self.peek = open.then_some(Peek { at: self.now, open });
-            return;
-        };
-        // The curve is the drawer's: see [`App::draw_out`].
-        let t = if open {
-            1.0 - (1.0 - out).cbrt()
-        } else {
-            1.0 - out.cbrt()
-        };
-        let at = self.now.checked_sub(FOLD.mul_f32(t)).unwrap_or(self.now);
-        self.peek = Some(Peek { at, open });
+        self.peek = self.peeked().map_or_else(
+            || open.then_some(Peek { at: self.now, open }),
+            |out| {
+                // The curve is the drawer's: see [`App::draw_out`].
+                let t = if open { 1.0 - (1.0 - out).cbrt() } else { 1.0 - out.cbrt() };
+                let at = self.now.checked_sub(FOLD.mul_f32(t)).unwrap_or(self.now);
+                Some(Peek { at, open })
+            },
+        );
     }
 
     /// How many rows the header takes unfolded.
@@ -151,7 +148,8 @@ impl App {
 
     /// How wide `column` is when drawn out all the way.
     pub(crate) fn drawer_full(&self, column: Focus) -> u16 {
-        self.wants[column.index()].min(self.cols.saturating_sub(2 + RAIL))
+        self.want_width(column)
+            .min(self.cols.saturating_sub(2 + RAIL))
     }
 
     /// How long the drawer of `column` takes to open or shut.
@@ -177,8 +175,8 @@ impl App {
             self.drawer = None;
             self.peek = None;
         }
-        if column != self.focus {
-            self.focus = column;
+        if column != self.view.focus {
+            self.view.focus = column;
             self.filtering = false;
         }
     }
@@ -189,14 +187,14 @@ impl App {
         if !self.may_focus(column) {
             return;
         }
-        let full = self.arrangement == Arrangement::Rails
+        let full = self.view.arrangement == Arrangement::Rails
             && self
                 .layout()
                 .get(column.column())
                 .is_some_and(|wide| *wide >= FULL);
         if full {
-            if column != self.focus {
-                self.focus = column;
+            if column != self.view.focus {
+                self.view.focus = column;
                 self.filtering = false;
             }
         } else {
@@ -246,11 +244,7 @@ impl App {
             Some((column, out)) if column == target => out,
             _ => 0.0,
         };
-        let t = if open {
-            1.0 - (1.0 - out).cbrt()
-        } else {
-            1.0 - out.cbrt()
-        };
+        let t = if open { 1.0 - (1.0 - out).cbrt() } else { 1.0 - out.cbrt() };
         let at = Instant::now()
             .checked_sub(self.drawer_span(target).mul_f32(t))
             .unwrap_or_else(Instant::now);
@@ -295,46 +289,45 @@ impl App {
     /// on the folded row and slides back once the pointer has left it and
     /// the header drawn out, as the drawer does.
     fn follow_header(&mut self, under: Under) {
-        if under.fold {
-            self.peek_out(PeekDirection::Open);
-            return;
-        }
-        let Some(peek) = self.peek else {
-            return;
-        };
-        if peek.open {
-            if !under.peek {
-                self.peek_left = Some(self.now);
-                self.peek_out(PeekDirection::Close);
+        match (under.fold, self.peek) {
+            (true, Some(_) | None) => self.peek_out(PeekDirection::Open),
+            (false, None) => {}
+            (false, Some(peek)) if peek.open => {
+                if !under.peek {
+                    self.peek_left = Some(self.now);
+                    self.peek_out(PeekDirection::Close);
+                }
             }
-        } else if under.peek
-            && self
-                .peek_left
-                .is_some_and(|left| self.now.saturating_duration_since(left) < GRACE)
-        {
-            self.peek_out(PeekDirection::Open);
+            (false, Some(_)) => {
+                if under.peek
+                    && self
+                        .peek_left
+                        .is_some_and(|left| self.now.saturating_duration_since(left) < GRACE)
+                {
+                    self.peek_out(PeekDirection::Open);
+                }
+            }
         }
     }
 
     /// Opens or shuts the drawer as the pointer moves.
     fn follow_drawer(&mut self, under: Under) {
-        let Some(drawer) = self.drawer else {
-            if let Some(column) = under.rail {
-                self.draw_out(Some(column));
+        match (under.rail, self.drawer) {
+            (Some(column), Some(_) | None) => self.draw_out(Some(column)),
+            (None, None) => {}
+            (None, Some(drawer)) if drawer.open => {
+                if !under.keep {
+                    self.left = Some(Instant::now());
+                    self.draw_out(None);
+                }
             }
-            return;
-        };
-        if let Some(column) = under.rail {
-            self.draw_out(Some(column));
-        } else if drawer.open {
-            if !under.keep {
-                self.left = Some(Instant::now());
-                self.draw_out(None);
+            (None, Some(drawer)) => {
+                if under.on_rail
+                    || (under.keep && self.left.is_some_and(|left| left.elapsed() < GRACE))
+                {
+                    self.draw_out(Some(drawer.column));
+                }
             }
-        } else if under.on_rail
-            || (under.keep && self.left.is_some_and(|left| left.elapsed() < GRACE))
-        {
-            self.draw_out(Some(drawer.column));
         }
     }
 

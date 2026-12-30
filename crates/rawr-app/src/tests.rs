@@ -1,42 +1,43 @@
-use std::fs::{self, Permissions};
-use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
-use std::process;
-use std::time::Duration;
+use std::{
+    fs::{self, Permissions},
+    os::unix::fs::PermissionsExt,
+    path::PathBuf,
+    time::Duration,
+};
 
+use ctl_fixture::{Root, suite};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use rawr_core::config::{Files, Opening};
-use rawr_core::status::Status;
+use rawr_core::{
+    config::{Files, Opening},
+    status::Status,
+};
+use rstest::rstest;
 
 use super::*;
-use crate::history::History;
-use crate::layouts::Layouts;
-use crate::state::fixtures::pane;
+use crate::{history::History, layouts::Layouts, state::fixtures::pane};
 
-/// A file called `name` with permission `mode` in a folder of its own.
-fn file_with(folder: &str, name: &str, mode: u32) -> PathBuf {
-    let dir = env::temp_dir().join(format!("rawr-app-{folder}-{}", process::id()));
-    fs::create_dir_all(&dir).expect("make the folder");
-    let path = dir.join(name);
-    fs::write(&path, "x").expect("write the file");
+/// A file called `name` with permission `mode` inside `root`.
+fn file_with(root: &Root<'_>, name: &str, mode: u32) -> PathBuf {
+    let path = root.file(name, "x");
     fs::set_permissions(&path, Permissions::from_mode(mode)).expect("set the mode");
     path
 }
 
 #[test]
 fn a_folder_is_revealed() {
-    let dir = env::temp_dir().join(format!("rawr-app-bundle-{}", process::id()));
-    fs::create_dir_all(&dir).expect("make the folder");
+    let suite = suite!();
+    let root = suite.scenario("bundle");
     assert_eq!(
-        opening(&dir, &Files::default()),
+        opening(root.path(), &Files::default()),
         (Opening::Reveal, Rule::Runnable)
     );
-    let _ = fs::remove_dir_all(dir);
 }
 
 #[test]
 fn a_file_with_an_execute_bit_is_revealed_regardless_of_extension() {
-    let path = file_with("exec", "notes.md", 0o755);
+    let suite = suite!();
+    let root = suite.scenario("exec");
+    let path = file_with(&root, "notes.md", 0o755);
     assert_eq!(
         opening(&path, &Files::default()),
         (Opening::Reveal, Rule::Runnable)
@@ -46,36 +47,54 @@ fn a_file_with_an_execute_bit_is_revealed_regardless_of_extension() {
         ..Files::default()
     };
     assert_eq!(opening(&path, &files), (Opening::Text, Rule::Extension));
-    let _ = fs::remove_file(path);
 }
 
-#[test]
-fn only_listed_kinds_open() {
-    for (name, how) in [
-        ("x.COMMAND", Opening::Reveal),
-        ("x.dmg", Opening::Reveal),
-        ("x.jnlp", Opening::Reveal),
-        ("x.term", Opening::Reveal),
-        ("x.desktop", Opening::Reveal),
-        ("x.fileloc", Opening::Reveal),
-        ("notes.rs", Opening::Text),
-        ("script.py", Opening::Text),
-        ("Makefile", Opening::Text),
-        ("shot.PNG", Opening::Open),
-        ("paper.pdf", Opening::Open),
-    ] {
-        let path = file_with("types", name, 0o644);
-        assert_eq!(opening(&path, &Files::default()).0, how, "{name}");
-        let _ = fs::remove_file(path);
-    }
+#[rstest]
+#[case::command("x.COMMAND", Opening::Reveal)]
+#[case::dmg("x.dmg", Opening::Reveal)]
+#[case::jnlp("x.jnlp", Opening::Reveal)]
+#[case::term("x.term", Opening::Reveal)]
+#[case::desktop("x.desktop", Opening::Reveal)]
+#[case::fileloc("x.fileloc", Opening::Reveal)]
+#[case::rust("notes.rs", Opening::Text)]
+#[case::python("script.py", Opening::Text)]
+#[case::makefile("Makefile", Opening::Text)]
+#[case::png("shot.PNG", Opening::Open)]
+#[case::pdf("paper.pdf", Opening::Open)]
+fn only_listed_kinds_open(#[case] name: &str, #[case] how: Opening) {
+    let suite = suite!();
+    let root = suite.scenario("types");
+    let path = file_with(&root, name, 0o644);
+    assert_eq!(opening(&path, &Files::default()).0, how, "{name}");
 }
 
-#[test]
-fn a_revealed_file_names_the_setting_that_revealed_it() {
-    assert!(reveal_reason(Rule::Runnable, Opening::Reveal).contains("files.reveal_runnable"));
-    assert!(reveal_reason(Rule::NoExtension, Opening::Reveal).contains("files.no_extension"));
-    assert!(reveal_reason(Rule::Extension, Opening::Reveal).contains("files.open"));
-    assert!(reveal_reason(Rule::Extension, Opening::Text).contains("as text"));
+#[rstest]
+#[case::runnable(
+    Rule::Runnable,
+    Opening::Reveal,
+    "it is a folder or has an execute bit; set files.reveal_runnable to false in config.yaml to open it"
+)]
+#[case::no_extension(
+    Rule::NoExtension,
+    Opening::Reveal,
+    "set files.no_extension in config.yaml to open files with no extension"
+)]
+#[case::extension(
+    Rule::Extension,
+    Opening::Reveal,
+    "add its extension to files.open or files.text in config.yaml to open it"
+)]
+#[case::text_fallback(
+    Rule::Extension,
+    Opening::Text,
+    "this system cannot open a file as text"
+)]
+fn a_revealed_file_names_the_setting_that_revealed_it(
+    #[case] rule: Rule,
+    #[case] configured: Opening,
+    #[case] expected: &str,
+) {
+    assert_eq!(reveal_reason(rule, configured), expected);
 }
 
 /// A report, then a key that switches the tab, then a report, in one batch:
@@ -111,7 +130,7 @@ fn a_reset_drops_the_wheel_reports_read_before_it_only() {
             moving: false,
         })
         .expect("a frame");
-    assert_eq!(moves[state::slot(Focus::Session)], 2);
+    assert_eq!(*moves.get(Focus::Session), 2);
 }
 
 /// Whether the full app sends a report for each list of panes, shown in
@@ -168,12 +187,10 @@ fn a_stand_ins_one_report_carries_its_session_title() {
     let bytes = reporter
         .next(stand_in_status("Fix checkout"))
         .expect("the first report goes out");
-    let text = String::from_utf8(bytes).expect("a report is text");
-    // base64 of "Fix checkout"; "rawr" is cmF3cg==.
-    assert!(text.contains(":app=rawr:"), "{text:?}");
-    assert!(text.contains(":title=Rml4IGNoZWNrb3V0:"), "{text:?}");
-    assert!(!text.contains("title=cmF3cg=="), "{text:?}");
-    assert!(text.starts_with("\x1b]7501;state=idle:"), "{text:?}");
+    assert_eq!(
+        bytes,
+        b"\x1b]7501;state=idle:id=rawr:app=rawr:title=Rml4IGNoZWNrb3V0:msg=ciByZXN1bWVzIGl0IGhlcmU=\x1b\\"
+    );
 }
 
 #[test]
@@ -197,14 +214,13 @@ fn unchanged_stopped_pane_does_not_refresh_facts() {
 #[test]
 fn hibernate_caches_clears_histories_layouts_and_tracking() {
     let path = PathBuf::from("/work/session.jsonl");
-    let mut histories = HashMap::from([(path.clone(), History::default())]);
+    let mut histories = BTreeMap::from([(path.clone(), History::default())]);
     let mut layouts = Layouts::default();
     layouts.show(&path, 80);
     let mut asked = Some(path.clone());
     let mut shown_path = Some(path);
     hibernate_caches(&mut histories, &mut layouts, &mut asked, &mut shown_path);
     assert!(histories.is_empty());
-    assert_eq!(histories.capacity(), 0);
     assert!(asked.is_none());
     assert!(shown_path.is_none());
 }

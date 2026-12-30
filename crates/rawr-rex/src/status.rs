@@ -4,9 +4,11 @@
 use std::path::Path;
 
 use anyhow::Result;
-use rawr_core::index::{BlockId, Entry, PaneIndex};
-use rawr_core::session;
-use rawr_core::status::Status;
+use rawr_core::{
+    index::{BlockId, Entry, PaneIndex},
+    session,
+    status::Status,
+};
 use serde::Serialize;
 
 use crate::{Block, BlockReason, Client, Session, State, StatusRecord, session_is_gone};
@@ -35,21 +37,13 @@ pub fn from_records(records: &[StatusRecord]) -> Status {
     if claude.is_empty() {
         return Status::Stopped;
     }
-    if let Some(waiting) = deciding(&claude).filter(|record| record.state == State::Blocked) {
-        return blocked(waiting.wait);
-    }
-    if claude.iter().any(|record| record.state == State::Working) {
-        return Status::Working;
-    }
-    match claude
-        .iter()
-        .find(|record| record.id.is_empty())
-        .map(|record| record.state)
-    {
-        Some(State::Error) => Status::Failed,
-        Some(State::Done) => Status::Done,
-        Some(State::Idle | State::Working | State::Blocked) | None => Status::Idle,
-    }
+    deciding(&claude).map_or(Status::Idle, |record| match record.state {
+        State::Blocked => blocked(record.wait),
+        State::Working => Status::Working,
+        State::Error => Status::Failed,
+        State::Done => Status::Done,
+        State::Idle => Status::Idle,
+    })
 }
 
 /// Whether any status record on the pane currently reports `State::Working`.
