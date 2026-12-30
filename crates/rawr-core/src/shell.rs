@@ -3,8 +3,7 @@
 //! command builds at run time, through a variable it does not set or a
 //! glob, is left out rather than guessed.
 
-use std::collections::HashMap;
-use std::{env, mem};
+use std::{collections::HashMap, env, mem};
 
 /// The files `command` writes, as absolute paths, when it runs in `cwd`.
 #[must_use]
@@ -14,7 +13,7 @@ pub fn writes(command: &str, cwd: Option<&str>) -> Vec<String> {
     let mut values: HashMap<String, String> = HashMap::new();
     let mut found = Vec::new();
     for words in commands(command) {
-        let mut words = words.into_iter().peekable();
+        let mut words = words.into_iter();
         // Assignments before a command set its environment; alone, they
         // set the shell's variables, which later paths may use.
         let mut rest = Vec::new();
@@ -155,14 +154,11 @@ fn expand(text: &str, values: &HashMap<String, String>) -> Option<String> {
 /// `path` made absolute from `dir`, with `~` for the home folder and the
 /// `.` and `..` parts worked out.
 fn resolve(path: &str, dir: Option<&str>, home: &str) -> Option<String> {
-    let full = if let Some(rest) = path.strip_prefix("~/") {
-        format!("{home}/{rest}")
-    } else if path == "~" {
-        home.to_owned()
-    } else if path.starts_with('/') {
-        path.to_owned()
-    } else {
-        format!("{}/{path}", dir?)
+    let full = match path.strip_prefix("~/") {
+        Some(rest) => format!("{home}/{rest}"),
+        None if path == "~" => home.to_owned(),
+        None if path.starts_with('/') => path.to_owned(),
+        None => format!("{}/{path}", dir?),
     };
     let mut parts: Vec<&str> = Vec::new();
     for part in full.split('/') {

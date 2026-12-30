@@ -1,16 +1,17 @@
 //! Pane shell detection, synthetic command typing, session lock, and PID
 //! marker confirmation.
 
-use std::ffi::OsString;
-use std::fs::{File, TryLockError};
-use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
-use std::{fs, process, thread};
+use std::{
+    ffi::OsString,
+    fs::{self, File, TryLockError},
+    io::ErrorKind,
+    path::{Path, PathBuf},
+    process, thread,
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context, Result, anyhow, bail};
-use rawr_core::index::BlockId;
-use rawr_core::session::SessionId;
+use rawr_core::{index::BlockId, session::SessionId};
 use rawr_rex::{Client, Input, Key, Processes};
 
 /// The shells whose prompt rawr types into.

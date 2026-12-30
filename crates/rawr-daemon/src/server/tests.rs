@@ -1,16 +1,24 @@
-use std::io::{BufRead, BufReader};
-use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
-use std::sync::mpsc::Sender;
-use std::time::{Instant, UNIX_EPOCH};
-use std::{env, process};
-
-use rawr_core::facts::{EntryId, Facts, List, Reading, Way};
-use rawr_core::protocol::{
-    Arrangement, Carry, Focus as AppFocus, Here, PROTOCOL, Pane, Role, Tab, ToDaemon, Visibility,
+use std::{
+    env,
+    io::{BufRead, BufReader},
+    os::unix::net::UnixStream,
+    path::PathBuf,
+    process,
+    sync::mpsc::Sender,
+    time::{Instant, UNIX_EPOCH},
 };
-use rawr_core::session::Agent;
-use rawr_core::status::Status;
+
+use ctl_fixture::suite;
+use rawr_core::{
+    facts::{EntryId, Facts, List, Reading, Way},
+    protocol::{
+        Arrangement, Carry, Focus as AppFocus, Here, PROTOCOL, Pane, Role, Tab, ToDaemon,
+        Visibility,
+    },
+    session::Agent,
+    status::Status,
+};
+use rstest::rstest;
 
 use super::*;
 use crate::resume::{Asked, Focus, Place, Resumed};
@@ -201,17 +209,17 @@ fn a_resume_reaches_the_window_in_a_pane() {
     );
 }
 
-#[test]
-fn a_client_of_another_protocol_is_refused_with_the_daemons() {
+#[rstest]
+#[case::newer(PROTOCOL + 1)]
+#[case::older(0)]
+fn a_client_of_another_protocol_is_refused_with_the_daemons(#[case] protocol: u32) {
     let harness = Harness::new();
-    for protocol in [PROTOCOL + 1, 0] {
-        let (_client, mut lines) = harness.open(&hello(protocol, None, Role::Full));
-        let first = next_message(&mut lines, |_| true);
-        assert!(
-            matches!(first, FromDaemon::Refused { protocol: PROTOCOL }),
-            "{first:?}"
-        );
-    }
+    let (_client, mut lines) = harness.open(&hello(protocol, None, Role::Full));
+    let first = next_message(&mut lines, |_| true);
+    assert!(
+        matches!(first, FromDaemon::Refused { protocol: PROTOCOL }),
+        "{first:?}"
+    );
     assert!(
         harness
             .hub
@@ -517,7 +525,7 @@ fn a_full_queue_drops_the_client_and_closes_its_socket() {
         .keys()
         .next()
         .expect("connected client id");
-    {
+    let overflowed = {
         let mut state = hold(&harness.hub.state);
         for index in 0..=QUEUE {
             state.enqueue(
@@ -527,11 +535,11 @@ fn a_full_queue_drops_the_client_and_closes_its_socket() {
                 },
             );
         }
-        assert!(
-            state.clients.get(&id).expect("client entry").overflowed,
-            "exceeding QUEUE marks the client overflowed"
-        );
-    }
+        let overflowed = state.clients.get(&id).expect("client entry").overflowed;
+        drop(state);
+        overflowed
+    };
+    assert!(overflowed, "exceeding QUEUE marks the client overflowed");
     harness.hub.wake();
     let mut buf = String::new();
     while lines.read_line(&mut buf).is_ok_and(|read| read > 0) {
@@ -601,31 +609,47 @@ fn a_deadline_clears_only_the_hand_off_it_was_made_for() {
 
 #[test]
 fn a_transcript_that_cannot_be_read_is_answered_with_a_failure() {
-    let path = env::temp_dir().join(format!("rawr-pager-gone-{}.jsonl", process::id()));
+    let suite = suite!();
+    let root = suite.scenario("missing");
+    let path = root.join("missing.jsonl");
+    let io_error = File::open(&path).unwrap_err();
     let FromDaemon::Page {
-        path: _,
-        list: _,
+        path: returned_path,
+        list,
         way,
         at,
         entries,
-        more: _,
+        more,
         failed,
-    } = answer_page(Job::Page {
-        path,
-        way: Way::Older,
-        list: List::Activity,
-        at: EntryId { line: 0, index: 0 },
-        count: 100,
-    })
+    } = answer_page(Job::page(
+        path.clone(),
+        Way::Older,
+        List::Activity,
+        EntryId { line: 0, index: 0 },
+        100,
+    ))
     else {
         panic!("the answer is a page");
     };
-    assert_eq!((way, at), (Way::Older, EntryId { line: 0, index: 0 }));
-    assert_eq!(entries.len(), 0);
-    let reason = failed.clone().unwrap_or_default();
-    assert!(reason.contains("No such file"), "{reason}");
-    assert!(
-        failed.is_some_and(|reason| reason.contains("could not read the transcript")),
-        "a failure names its reason"
+    assert_eq!(
+        (returned_path, list, way, at, entries.len(), more),
+        (
+            path.clone(),
+            List::Activity,
+            Way::Older,
+            EntryId { line: 0, index: 0 },
+            0,
+            true,
+        )
+    );
+    assert_eq!(
+        failed.as_deref(),
+        Some(
+            format!(
+                "could not read the transcript {}: {io_error}",
+                path.display()
+            )
+            .as_str()
+        )
     );
 }

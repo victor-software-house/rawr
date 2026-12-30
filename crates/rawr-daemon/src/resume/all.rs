@@ -1,13 +1,13 @@
 //! `rawr resume --all`: resumes the newest session of every pane that has
 //! one, each in its own pane, and opens no tab.
 
-use std::collections::HashSet;
-use std::hash::BuildHasher;
-use std::path::Path;
+use std::{collections::HashSet, hash::BuildHasher, path::Path};
 
 use anyhow::Result;
-use rawr_core::index::{BlockId, Entry, PaneIndex};
-use rawr_core::session::SessionId;
+use rawr_core::{
+    index::{BlockId, Entry, PaneIndex},
+    session::SessionId,
+};
 use rawr_rex::{Client, session_is_gone};
 use serde::Serialize;
 
@@ -138,26 +138,28 @@ fn attempt<S: BuildHasher>(
 ) -> Result<Done> {
     let (block, newest) = pane;
     let session: SessionId = newest.session_id.parse()?;
-    if live.contains(session.as_str()) {
-        return Ok(skipped("a running Claude has the session open"));
-    }
-    if !newest.cwd.is_dir() {
-        return Ok(skipped(format!(
-            "{} no longer exists",
-            newest.cwd.display()
-        )));
-    }
-    if resumed.contains(session.as_str()) {
-        return Ok(skipped("resumed in another pane by this run"));
-    }
-    match resume(&session, block) {
-        Ok(_) => {
-            resumed.insert(session.to_string());
-            Ok((Fate::Resumed, None))
-        }
-        Err(error) if error.is::<PaneOnlyRefused>() => Ok(skipped(error.to_string())),
-        Err(error) => Err(error),
-    }
+    let skip_reason = live
+        .contains(session.as_str())
+        .then(|| "a running Claude has the session open".to_owned())
+        .or_else(|| {
+            (!newest.cwd.is_dir()).then(|| format!("{} no longer exists", newest.cwd.display()))
+        })
+        .or_else(|| {
+            resumed
+                .contains(session.as_str())
+                .then(|| "resumed in another pane by this run".to_owned())
+        });
+    skip_reason.map_or_else(
+        || match resume(&session, block) {
+            Ok(_) => {
+                resumed.insert(session.to_string());
+                Ok((Fate::Resumed, None))
+            }
+            Err(error) if error.is::<PaneOnlyRefused>() => Ok(skipped(error.to_string())),
+            Err(error) => Err(error),
+        },
+        |reason| Ok(skipped(reason)),
+    )
 }
 
 #[cfg(test)]

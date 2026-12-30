@@ -1,3 +1,5 @@
+use indoc::indoc;
+
 use super::{EntryRole, said_as};
 
 fn shown(text: &str) -> Option<(EntryRole, String, Option<String>)> {
@@ -11,7 +13,7 @@ fn user_lines_show_as_claude_code_draws_them() {
         Some((EntryRole::Prompt, "fix the build".to_owned(), None))
     );
     assert_eq!(
-        shown(indoc::indoc! {"
+        shown(indoc! {"
             <command-message>review</command-message>
             <command-name>/review</command-name>
             <command-args>42</command-args>"}),
@@ -22,7 +24,7 @@ fn user_lines_show_as_claude_code_draws_them() {
         Some((EntryRole::Shell, "ls -la".to_owned(), None))
     );
     assert_eq!(
-        shown(indoc::indoc! {"
+        shown(indoc! {"
             <task-notification>
             <task-id>b1</task-id>
             <status>completed</status>
@@ -37,7 +39,7 @@ fn user_lines_show_as_claude_code_draws_them() {
         ))
     );
     assert_eq!(
-        shown(indoc::indoc! {r#"
+        shown(indoc! {r#"
             Another Claude session sent a message:
             <cross-session-message from-name="notes">Done with the draft</cross-session-message>"#}),
         Some((
@@ -49,7 +51,7 @@ fn user_lines_show_as_claude_code_draws_them() {
         ))
     );
     assert_eq!(
-        shown(indoc::indoc! {r#"
+        shown(indoc! {r#"
             <teammate-message teammate_id="writer" summary="Draft ready">
             The draft is in place.
             </teammate-message>"#}),
@@ -74,7 +76,7 @@ fn user_lines_show_as_claude_code_draws_them() {
         None
     );
     assert_eq!(
-        shown(indoc::indoc! {"
+        shown(indoc! {"
             <task-notification>
             <tool-use-id>t1</tool-use-id>
             <task-type>tool_call</task-type>

@@ -1,12 +1,14 @@
 //! The pane index: one JSON file per Rex block, listing the Claude sessions
 //! that last ran in that pane, newest first.
 
-use std::collections::HashSet;
-use std::hash::BuildHasher;
-use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
-use std::{env, fs};
+use std::{
+    collections::HashSet,
+    env, fs,
+    hash::BuildHasher,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime},
+};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -63,23 +65,16 @@ impl BlockId {
 
 /// The part of Claude Code's `SessionStart` hook input that `record` keeps.
 #[derive(Debug, Deserialize)]
-pub struct HookInput {
-    session_id: String,
-    transcript_path: PathBuf,
-    cwd: PathBuf,
-}
+#[serde(transparent)]
+pub struct HookInput(Entry);
 
 impl HookInput {
     /// The entry for this session, recorded at `recorded_at`.
     #[must_use]
-    pub fn into_entry(self, recorded_at: u64) -> Entry {
-        Entry {
-            session_id: self.session_id,
-            transcript: self.transcript_path,
-            cwd: self.cwd,
-            recorded_at,
-            transcript_seen: false,
-        }
+    pub fn into_entry(mut self, recorded_at: u64) -> Entry {
+        self.0.recorded_at = recorded_at;
+        self.0.transcript_seen = false;
+        self.0
     }
 }
 
@@ -92,6 +87,7 @@ pub struct Entry {
     /// session through it.
     pub cwd: PathBuf,
     /// Path to the session's JSONL transcript file.
+    #[serde(alias = "transcript_path")]
     pub transcript: PathBuf,
     /// Seconds since the Unix epoch when `record` stored the entry; 0 in a
     /// file written before the field existed.
@@ -249,21 +245,21 @@ pub fn prune_except<S: BuildHasher>(
     live: &HashSet<BlockId, S>,
     listed: SystemTime,
 ) -> Result<()> {
-    let keep: HashSet<String> = live.iter().map(BlockId::file_name).collect();
     for entry in fs::read_dir(dir).with_context(|| format!("list {}", dir.display()))? {
         let entry = entry?;
         let name = entry.file_name();
-        let Some(name) = name.to_str() else {
+        let Some(block) = name
+            .to_str()
+            .and_then(|name| name.strip_suffix(".json"))
+            .and_then(|stem| BlockId::try_new(&format!("block:{stem}")).ok())
+        else {
             continue;
         };
-        let is_index = name
-            .strip_suffix(".json")
-            .is_some_and(|stem| BlockId::try_new(&format!("block:{stem}")).is_ok());
         let written_since = entry
             .metadata()
             .and_then(|meta| meta.modified())
             .is_ok_and(|modified| modified >= listed);
-        if is_index && !keep.contains(name) && !written_since {
+        if !live.contains(&block) && !written_since {
             fs::remove_file(entry.path())
                 .with_context(|| format!("remove {}", entry.path().display()))?;
         }

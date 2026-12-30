@@ -7,10 +7,7 @@
 pub mod all;
 pub(crate) mod pane;
 
-use std::collections::HashSet;
-use std::convert::Infallible;
-use std::path::Path;
-use std::{env, error, fmt, fs};
+use std::{collections::HashSet, convert::Infallible, env, error::Error, fmt, fs, path::Path};
 
 use anyhow::{Context, Result, bail, ensure};
 pub use pane::write_marker;
@@ -20,9 +17,11 @@ use pane::{
 };
 #[cfg(test)]
 use pane::{confirmed, own_shell, read_marker};
-use rawr_core::index::{self, BlockId};
-use rawr_core::session::{self, Agent};
 pub use rawr_core::session::{ParseSessionIdError, Recorded, SessionId, locate};
+use rawr_core::{
+    index::{self, BlockId},
+    session::{self, Agent},
+};
 use rawr_rex::{Client, Endpoint, Session, TabFocus};
 use serde::Serialize;
 
@@ -232,7 +231,7 @@ impl fmt::Display for PaneOnlyRefused {
     }
 }
 
-impl error::Error for PaneOnlyRefused {}
+impl Error for PaneOnlyRefused {}
 
 /// What rawr did when it tried to resume in a pane.
 #[derive(Debug, PartialEq, Eq)]
@@ -271,25 +270,26 @@ fn try_place(
     }
     let marker = marker_path(state, session, block);
     remove_marker(&marker)?;
-    if !ask_window(&window_agent(session, recorded)?, &marker)? {
-        return Ok(Tried::Refused(
+    if ask_window(&window_agent(session, recorded)?, &marker)? {
+        wait_for_agent(
+            client,
+            &home.id,
+            &block.rex_id(),
+            &marker,
+            binaries.1,
+            Via::Window,
+        )?;
+        Ok(Tried::Resumed(Resumed {
+            session: session.to_string(),
+            rex_session: home.id.clone(),
+            block: block.rex_id(),
+            into: Place::Pane,
+        }))
+    } else {
+        Ok(Tried::Refused(
             "the pane runs a program that is neither its own shell nor a rawr window",
-        ));
+        ))
     }
-    wait_for_agent(
-        client,
-        &home.id,
-        &block.rex_id(),
-        &marker,
-        binaries.1,
-        Via::Window,
-    )?;
-    Ok(Tried::Resumed(Resumed {
-        session: session.to_string(),
-        rex_session: home.id.clone(),
-        block: block.rex_id(),
-        into: Place::Pane,
-    }))
 }
 
 /// The session as a window starts it: its folder, and its title as a new tab
@@ -332,18 +332,20 @@ fn try_pane(
     };
     let marker = marker_path(state, session, block);
     remove_marker(&marker)?;
-    if type_into(client, &home.id, &block.rex_id(), &line)? != Typed::Sent {
-        return Ok(Tried::Refused(
+    match type_into(client, &home.id, &block.rex_id(), &line)? {
+        Typed::Sent => {
+            wait_for_agent(client, &home.id, &block.rex_id(), &marker, rawr, Via::Typed)?;
+            Ok(Tried::Resumed(Resumed {
+                session: session.to_string(),
+                rex_session: home.id.clone(),
+                block: block.rex_id(),
+                into: Place::Pane,
+            }))
+        }
+        Typed::Declined => Ok(Tried::Refused(
             "the pane's own shell left its prompt while rawr typed",
-        ));
+        )),
     }
-    wait_for_agent(client, &home.id, &block.rex_id(), &marker, rawr, Via::Typed)?;
-    Ok(Tried::Resumed(Resumed {
-        session: session.to_string(),
-        rex_session: home.id.clone(),
-        block: block.rex_id(),
-        into: Place::Pane,
-    }))
 }
 
 /// Opens a tab in `rex_session` that runs `claude --resume <session>` in

@@ -5,40 +5,51 @@
 //! prompts, titles and folders, then the sessions whose transcript has the
 //! words.
 
-use std::collections::HashSet;
-use std::path::Path;
+use std::{collections::HashSet, path::Path, result::Result as StdResult};
 
 use anyhow::Result;
-use ctl_core::prelude::*;
-use rawr_core::catalog::{self, Hit};
-use rawr_core::index::{BlockId, PaneIndex};
-use rawr_core::session::{self, Titles};
-use serde::Serialize;
+use ctl_core::prelude::{Document, doc};
+use rawr_core::{
+    catalog::{self, Hit},
+    index::{BlockId, PaneIndex},
+    session::{self, Titles},
+};
+use serde::{Serialize, Serializer, ser::SerializeStruct};
 
 use crate::present::title_text;
 
-/// One session the search found.
-#[derive(Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct Match {
-    pub(crate) session: String,
-    pub(crate) title: String,
-    pub(crate) folder: String,
-    /// The typed prompt, or the stretch of transcript, with the first word,
-    /// cut around it; none when only the title, folder or ID matched.
-    pub(crate) line: Option<String>,
-    /// How many prompts the user typed in the session.
-    pub(crate) prompts: usize,
+/// One session the search found, serialized in the CLI's JSON shape.
+#[derive(Debug)]
+pub(crate) struct Match(pub(crate) Hit);
+
+#[cfg(test)]
+impl Match {
+    pub(crate) fn session(&self) -> &str {
+        &self.0.agent.session_id
+    }
+
+    pub(crate) fn title(&self) -> &str {
+        &self.0.agent.title
+    }
+
+    pub(crate) fn line(&self) -> Option<&str> {
+        self.0.snippet.as_deref()
+    }
+
+    pub(crate) const fn prompts(&self) -> usize {
+        self.0.prompts
+    }
 }
 
-impl From<Hit> for Match {
-    fn from(hit: Hit) -> Self {
-        Self {
-            session: hit.agent.session_id,
-            title: hit.agent.title,
-            folder: hit.agent.cwd,
-            line: hit.snippet,
-            prompts: hit.prompts,
-        }
+impl Serialize for Match {
+    fn serialize<S: Serializer>(&self, serializer: S) -> StdResult<S::Ok, S::Error> {
+        let mut state = serializer.serialize_struct("Match", 5)?;
+        state.serialize_field("session", &self.0.agent.session_id)?;
+        state.serialize_field("title", &self.0.agent.title)?;
+        state.serialize_field("folder", &self.0.agent.cwd)?;
+        state.serialize_field("line", &self.0.snippet)?;
+        state.serialize_field("prompts", &self.0.prompts)?;
+        state.end()
     }
 }
 
@@ -78,25 +89,26 @@ pub(crate) fn run(
         .map(|hit| hit.agent.session_id.clone())
         .collect();
     hits.extend(catalog::deep(&catalog, &terms, &skip, || false));
-    Ok(hits.into_iter().map(Match::from).collect())
-}
-
-/// The cells of a match. The placeholder for an untitled session is muted.
-fn cells(found: &Match) -> [Text; 4] {
-    [
-        title_text(&found.title),
-        Text::plain(found.folder.as_str()),
-        Text::plain(found.line.as_deref().unwrap_or_default()),
-        Text::plain(found.session.as_str()),
-    ]
+    Ok(hits.into_iter().map(Match).collect())
 }
 
 /// The table of matches, which `rawr search` prints.
-pub(crate) fn table(matches: &[Match]) -> Table {
-    matches.iter().fold(
-        Table::new(["Title", "Folder", "Match", "Session"]).ellipsis_column(2),
-        |table, found| table.row(cells(found)),
-    )
+pub(crate) fn document(matches: &[Match]) -> Document {
+    doc! {
+        @if !matches.is_empty() {
+            table {
+                head { "Title", "Folder", ellipsis("Match"), "Session" }
+                @for found in matches {
+                    row {
+                        title_text(&found.0.agent.title),
+                        found.0.agent.cwd.as_str(),
+                        found.0.snippet.as_deref().unwrap_or_default(),
+                        found.0.agent.session_id.as_str(),
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

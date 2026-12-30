@@ -1,0 +1,44 @@
+---
+source: crates/rawr-app/src/view/tests/chrome.rs
+expression: list
+---
+
+  1 Panes  4                                     │ 2 Pane
+ ────────────────────────────────────────────────│─────────────────────────────────────────────────
+  Opened  1                                      │ Old work
+ ▌ · Old work                               1m × │ · Stopped
+                                                 │
+  Working  1                                     │ Old work
+   ⠋ Fix login                                1m │ /work/shop · old-0
+     alpha/one · tab 1                           │ ○ resumable
+                                                 │
+  Idle  1                                        │  r Resume
+   ○ Tune search                              1m │
+                                                 │  Overview   Conversation   Activity   Files
+  Stopped  1                                     │─────────────────────────────────────────────────
+   · Fix checkout                             1m │ reading the transcript…
+                                                 │
+                                                 │
+                                                 │
+                                                 │
+                                                 │
+                                                 │
+                                                 │
+                                                 │
+                                                 │
+                                                 │
+                                                 │
+                                                 │
+                                                 │
+                                                 │
+                                                 │
+                                                 │
+                                                 │
+                                                 │
+                                                 │
+                                                 │
+                                                 │
+                                                 │
+╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+│/ filter panes   ctrl+f search every session                                                      │
+╰────────────────────────────────────────────────────────────────────────── ? keys · ctrl+l layout ╯

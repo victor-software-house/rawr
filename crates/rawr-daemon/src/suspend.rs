@@ -4,16 +4,23 @@
 mod idle;
 pub mod teardown;
 
-use std::path::Path;
-use std::str::FromStr;
-use std::time::{Duration, SystemTime};
-use std::{env, error, fmt, thread};
+use std::{
+    env,
+    error::Error as StdError,
+    fmt,
+    path::Path,
+    str::FromStr,
+    thread,
+    time::{Duration, SystemTime},
+};
 
-use anyhow::{Context, Result, bail};
-use rawr_core::index::{self, BlockId, PaneIndex};
-use rawr_core::session::{self, SessionId};
-use rawr_core::status::Status;
-use rawr_rex::{Client, Endpoint, has_prompt_draft, status};
+use anyhow::{Context, Error, Result, bail};
+use rawr_core::{
+    index::{self, BlockId, PaneIndex},
+    session::{self, SessionId},
+    status::Status,
+};
+use rawr_rex::{Block, Client, Endpoint, Session, has_prompt_draft, status};
 use serde::Serialize;
 use teardown::{is_claude_foreground, launch_stand_in, stop_process_group, underlying_shell};
 
@@ -33,18 +40,18 @@ pub enum Target {
 }
 
 impl FromStr for Target {
-    type Err = anyhow::Error;
+    type Err = Error;
 
     fn from_str(text: &str) -> Result<Self> {
-        if let Ok(session) = text.parse::<SessionId>() {
-            return Ok(Self::Session(session));
-        }
-        if let Ok(block) = BlockId::try_new(text) {
-            return Ok(Self::Block(block));
-        }
-        bail!(
-            "`{text}` is neither a Claude session UUID nor a Rex block ID (such as block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f08)"
-        )
+        text.parse::<SessionId>()
+            .ok()
+            .map(Self::Session)
+            .or_else(|| BlockId::try_new(text).ok().map(Self::Block))
+            .with_context(|| {
+                format!(
+                    "`{text}` is neither a Claude session UUID nor a Rex block ID (such as block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f08)"
+                )
+            })
     }
 }
 
@@ -169,7 +176,7 @@ impl fmt::Display for DraftRefused {
     }
 }
 
-impl error::Error for DraftRefused {}
+impl StdError for DraftRefused {}
 
 /// Options controlling one `rawr suspend` operation.
 #[derive(Debug, Clone, Copy)]
@@ -315,11 +322,11 @@ fn wait_or_check_idle(
     busy: BusyPolicy,
 ) -> Result<()> {
     loop {
-        let session = rawr_rex::Session {
+        let session = Session {
             id: rex_session.to_owned(),
             label: String::new(),
         };
-        let block = rawr_rex::Block {
+        let block = Block {
             id: block_id.to_owned(),
             label: String::new(),
             creator: None,
@@ -339,11 +346,7 @@ fn wait_or_check_idle(
         }
         bail!(
             "pane {block_id} is {}; rawr stopped nothing",
-            if working_child {
-                "Working"
-            } else {
-                current.word()
-            }
+            if working_child { "Working" } else { current.word() }
         );
     }
 }

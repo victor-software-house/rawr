@@ -1,3 +1,5 @@
+use indoc::indoc;
+
 use super::writes;
 
 fn written(command: &str) -> Vec<String> {
@@ -51,7 +53,7 @@ fn in_place_editors_write_their_files() {
 #[test]
 fn variables_the_command_sets_are_put_in() {
     assert_eq!(
-        written(indoc::indoc! {r#"
+        written(indoc! {r#"
             D=/tmp/box; cat > "$D/plan.md" <<'EOF'
             not > a/file
             EOF

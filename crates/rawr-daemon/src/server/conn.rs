@@ -1,10 +1,11 @@
 //! Non-blocking per-connection line framing and write buffering.
 
-use std::io::{ErrorKind, Read, Write};
-use std::os::unix::net::UnixStream;
-use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
-use std::time::Instant;
+use std::{
+    io::{ErrorKind, Read, Write},
+    os::unix::net::UnixStream,
+    sync::{Arc, atomic::AtomicU64},
+    time::Instant,
+};
 
 use rawr_core::protocol::{FromDaemon, Here, Role};
 
@@ -67,8 +68,12 @@ impl Conn {
     }
 
     pub(super) fn flush_writes(&mut self) {
-        while self.write_pos < self.write_buf.len() {
-            match self.stream.write(&self.write_buf[self.write_pos..]) {
+        while let Some(pending) = self
+            .write_buf
+            .get(self.write_pos..)
+            .filter(|slice| !slice.is_empty())
+        {
+            match self.stream.write(pending) {
                 Ok(0) => {
                     self.closed = true;
                     return;
@@ -102,7 +107,9 @@ impl Conn {
                     break;
                 }
                 Ok(read) => {
-                    self.read_buf.extend_from_slice(&chunk[..read]);
+                    if let Some(bytes) = chunk.get(..read) {
+                        self.read_buf.extend_from_slice(bytes);
+                    }
                     while let Some(newline) = self.read_buf.iter().position(|&byte| byte == b'\n') {
                         let line: Vec<u8> = self.read_buf.drain(..=newline).collect();
                         lines.push(line);

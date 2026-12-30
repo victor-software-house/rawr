@@ -1,0 +1,9 @@
+---
+source: crates/rawr-cli/src/tests.rs
+expression: text
+---
+┌────────────┬──────────────┬────────────┬─────────────┐
+│ Pane       ┆ Title        ┆ Folder     ┆ Status      │
+╞════════════╪══════════════╪════════════╪═════════════╡
+│ work/shell ┆ Fix checkout ┆ /work/shop ┆ Needs input │
+└────────────┴──────────────┴────────────┴─────────────┘

@@ -1,7 +1,9 @@
 //! Wheel batch queuing and fast-stream beat estimation for frame pacing.
 
-use std::collections::VecDeque;
-use std::time::{Duration, Instant};
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
 
 /// How many reports the beat's line is fitted to.
 pub(super) const BEAT_REPORTS: usize = 16;
@@ -219,6 +221,25 @@ impl WheelBeat {
         }
     }
 
+    fn fit_band(&mut self, ys: &[f64]) -> Option<(f64, f64, f64, f64, f64)> {
+        if ys.len() >= BEAT_REPORTS {
+            let (base, spacing, lo, hi) = fit(ys, None);
+            self.known = Some((spacing, hi - lo));
+            return Some((base, spacing, lo, hi, hi - lo));
+        }
+        self.known
+            .and_then(|(spacing, band)| {
+                let (base, _, lo, hi) = fit(ys, Some(spacing));
+                (hi - lo <= band).then_some((base, spacing, lo, hi, band))
+            })
+            .or_else(|| {
+                (ys.len() >= BEAT_FIRST_REPORTS).then(|| {
+                    let (base, spacing, lo, hi) = fit(ys, None);
+                    (base, spacing, lo, hi, hi - lo)
+                })
+            })
+    }
+
     /// The tick near `next` that falls in the gap between reports, by the rule
     /// above for a clock of `period`, or None while the stream is too short
     /// to know, jitters across its whole spacing, or keeps its tick.
@@ -229,32 +250,27 @@ impl WheelBeat {
             .iter()
             .map(|at| at.duration_since(first).as_secs_f64())
             .collect();
-        let (base, spacing, lo, hi, band) = if ys.len() >= BEAT_REPORTS {
-            let (base, spacing, lo, hi) = fit(&ys, None);
-            self.known = Some((spacing, hi - lo));
-            (base, spacing, lo, hi, hi - lo)
-        } else if let Some((spacing, band)) = self.known
-            && let (base, _, lo, hi) = fit(&ys, Some(spacing))
-            && hi - lo <= band
-        {
-            (base, spacing, lo, hi, band)
-        } else if ys.len() >= BEAT_FIRST_REPORTS {
-            let (base, spacing, lo, hi) = fit(&ys, None);
-            (base, spacing, lo, hi, hi - lo)
-        } else {
-            return None;
-        };
+        let (base, spacing, lo, hi, band) = self.fit_band(&ys)?;
         // The reads sit somewhere in a band `band` wide: its top is no later
         // than `lo + band`, and the next report's band starts no sooner
         // than `hi - band + spacing`.
-        let gap = spacing - 2.0 * band + (hi - lo);
+        let gap = f64::mul_add(2.0, -band, spacing) + (hi - lo);
         let frame = period.as_secs_f64();
         let twice = (frame / spacing).round() >= 2.0;
         let same_rate = (spacing - frame).abs() * 1e6 < f64::from(BEAT_SAME_RATE_US);
-        if spacing <= 0.0 || gap <= 0.0 || !(twice || same_rate) {
+        if spacing <= 0.0 || gap <= 0.0 {
             return None;
         }
-        if !twice {
+        if twice {
+            let offset = BEAT_SHARE.mul_add(gap, base + lo + band);
+            let k = (next.duration_since(first).as_secs_f64() - offset) / spacing;
+            // On a stream's first report the tick is a period after it, on the
+            // report two spacings on. The gap before that report would leave
+            // the next frame one report, so the tick moves toward the gap
+            // after it.
+            let k = if ys.len() == 1 { k.ceil() } else { k.round() };
+            Some(first + Duration::from_secs_f64(k.mul_add(spacing, offset)))
+        } else if same_rate {
             // The tick before a report never fires while the clock rests, so
             // the tick is the one after the report still to come. A
             // tick too late only keeps one report waiting, so it moves sooner
@@ -265,21 +281,16 @@ impl WheelBeat {
                 clippy::as_conversions,
                 reason = "a count of wheel reports in one batch, far below 2^53"
             )]
-            let tick = first + Duration::from_secs_f64(offset + ys.len() as f64 * spacing);
+            let tick = first + Duration::from_secs_f64((ys.len() as f64).mul_add(spacing, offset));
             #[expect(
                 clippy::unchecked_time_subtraction,
                 reason = "next is a tick on a monotonic clock that began long before the app, and the step is a fraction of a frame"
             )]
             let floor = next - BEAT_STEP;
-            return Some(tick.max(floor));
+            Some(tick.max(floor))
+        } else {
+            None
         }
-        let offset = base + lo + band + BEAT_SHARE * gap;
-        let k = (next.duration_since(first).as_secs_f64() - offset) / spacing;
-        // On a stream's first report the tick is a period after it, on the
-        // report two spacings on. The gap before that report would leave the
-        // next frame one report, so the tick moves toward the gap after it.
-        let k = if ys.len() == 1 { k.ceil() } else { k.round() };
-        Some(first + Duration::from_secs_f64(offset + k * spacing))
     }
 }
 
@@ -301,15 +312,15 @@ fn fit(ys: &[f64], spacing: Option<f64>) -> (f64, f64, f64, f64) {
             .enumerate()
             .fold((0.0, 0.0), |(sxy, sxx), (i, y)| {
                 let dx = i as f64 - mean_x;
-                (sxy + dx * (y - mean_y), sxx + dx * dx)
+                (dx.mul_add(y - mean_y, sxy), dx.mul_add(dx, sxx))
             });
         sxy / sxx
     });
-    let base = mean_y - spacing * mean_x;
+    let base = spacing.mul_add(-mean_x, mean_y);
     let (lo, hi) = ys
         .iter()
         .enumerate()
-        .map(|(i, y)| y - base - spacing * i as f64)
+        .map(|(i, y)| spacing.mul_add(-(i as f64), y - base))
         .fold((f64::MAX, f64::MIN), |(lo, hi), r| (lo.min(r), hi.max(r)));
     (base, spacing, lo, hi)
 }

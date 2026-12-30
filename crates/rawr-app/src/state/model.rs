@@ -1,12 +1,16 @@
 //! State value types, geometry constants, and pure helper functions.
 
-use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
-use rawr_core::facts::{EntryId, List};
-use rawr_core::protocol::{Focus, Pane, Shown, Tab};
-use rawr_core::session::Agent;
-use rawr_core::status::Status;
+use rawr_core::{
+    facts::{EntryId, List},
+    protocol::{Focus, Pane, Shown, Tab},
+    session::Agent,
+    status::Status,
+};
 
 /// Whether the app has heard from Rex.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -187,17 +191,6 @@ pub(super) struct Reaching {
     pub(super) ask: Option<(u64, u64, u64)>,
 }
 
-/// A request for the entries of `list` around the byte `at` of the transcript
-/// at `path`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Jump {
-    pub(crate) list: List,
-    pub(crate) at: u64,
-    pub(crate) path: PathBuf,
-    /// Names the request, so only the answer to the newest one lands.
-    pub(crate) ask: u64,
-}
-
 /// A folded column drawn out over the others while the pointer is on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Drawer {
@@ -304,7 +297,8 @@ pub(crate) fn interpolate_u16(from: u16, to: u16, t: f32) -> u16 {
         clippy::cast_sign_loss,
         reason = "the value is rounded and floored at zero, and lies between two u16 values"
     )]
-    let value = (f32::from(from) + (f32::from(to) - f32::from(from)) * t)
+    let value = (f32::from(to) - f32::from(from))
+        .mul_add(t, f32::from(from))
         .round()
         .max(0.0) as u16;
     value
@@ -361,13 +355,45 @@ pub(crate) struct Anchor {
     pub(crate) moved: i32,
 }
 
-/// A list's place in [`super::App::scrolls`].
-pub(crate) const fn slot(list: Focus) -> usize {
-    match list {
-        Focus::Panes => 0,
-        Focus::Sessions => 1,
-        Focus::Session => 2,
-        Focus::Search => 3,
+/// One value per scrollable list (`Panes`, `Sessions`, `Session`, `Search`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ByFocus<T> {
+    panes: T,
+    sessions: T,
+    session: T,
+    search: T,
+}
+
+impl<T> ByFocus<T> {
+    pub(crate) const fn get(&self, list: Focus) -> &T {
+        match list {
+            Focus::Panes => &self.panes,
+            Focus::Sessions => &self.sessions,
+            Focus::Session => &self.session,
+            Focus::Search => &self.search,
+        }
+    }
+
+    pub(crate) fn get_mut(&mut self, list: Focus) -> &mut T {
+        match list {
+            Focus::Panes => &mut self.panes,
+            Focus::Sessions => &mut self.sessions,
+            Focus::Session => &mut self.session,
+            Focus::Search => &mut self.search,
+        }
+    }
+
+    pub(crate) const fn as_refs(&self) -> [&T; 4] {
+        [&self.panes, &self.sessions, &self.session, &self.search]
+    }
+
+    pub(crate) fn as_muts(&mut self) -> [&mut T; 4] {
+        [
+            &mut self.panes,
+            &mut self.sessions,
+            &mut self.session,
+            &mut self.search,
+        ]
     }
 }
 

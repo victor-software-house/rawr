@@ -1,10 +1,17 @@
 //! Structured CLI command outcomes and `ctl-core` presentation.
 
-use ctl_core::prelude::*;
-use ctl_core::shell::Script;
-use rawr_core::setup::{self, Change};
-use rawr_core::status as core_status;
-use rawr_daemon::{resume, suspend};
+use ctl_core::{
+    prelude::{Document, Present, doc},
+    shell::Script,
+};
+use rawr_core::{
+    setup::{self, Change},
+    status::sessions::Recorded,
+};
+use rawr_daemon::{
+    resume::{Resumed, all::Row as ResumeAllRow},
+    suspend,
+};
 use rawr_rex::{go, status};
 use serde::Serialize;
 
@@ -23,13 +30,11 @@ pub(crate) enum Outcome {
     /// `status` listed the panes that have a session.
     Status { panes: Vec<status::Row> },
     /// `status --sessions` listed the sessions the panes recorded.
-    Sessions {
-        sessions: Vec<core_status::sessions::Recorded>,
-    },
+    Sessions { sessions: Vec<Recorded> },
     /// `resume` resumed a session in a pane or a new tab.
-    Resumed(resume::Resumed),
+    Resumed(Resumed),
     /// `resume --all` went through every pane that has a session.
-    ResumedAll { panes: Vec<resume::all::Row> },
+    ResumedAll { panes: Vec<ResumeAllRow> },
     /// `suspend <target>` suspended or previewed one pane.
     Suspended(suspend::Row),
     /// `suspend --idle` evaluated every eligible idle pane.
@@ -54,49 +59,50 @@ pub(crate) enum Outcome {
     Completion(Script),
 }
 
+fn setup_message(change: Change, path: &str) -> String {
+    match change {
+        Change::Added => format!("Added the `{}` hook to {path}", setup::RECORD),
+        Change::WouldAdd => format!("Would add the `{}` hook to {path}", setup::RECORD),
+        Change::Unchanged => format!("{path} already runs `{}`", setup::RECORD),
+    }
+}
+
+fn rex_setup_message(change: Change, module: &str, init: &str) -> String {
+    match change {
+        Change::Added => format!("Wrote the rawr actions to {module}, which {init} requires"),
+        Change::WouldAdd => {
+            format!("Would write the rawr actions to {module} and require them from {init}")
+        }
+        Change::Unchanged => format!("{module} is current, and {init} requires it"),
+    }
+}
+
 impl Present for Outcome {
     fn present(&self) -> Document {
         match self {
             Self::Recorded | Self::Nothing | Self::Closed => Document::new(),
-            Self::Status { panes } if panes.is_empty() => Document::new(),
-            Self::Status { panes } => Document::new().table(present::status_table(panes)),
-            Self::Sessions { sessions } if sessions.is_empty() => Document::new(),
-            Self::Sessions { sessions } => Document::new().table(present::sessions_table(sessions)),
-            Self::Resumed(resumed) => Document::new().verbatim(resumed.line()),
-            Self::ResumedAll { panes } if panes.is_empty() => Document::new(),
-            Self::ResumedAll { panes } => Document::new().table(present::resume_all_table(panes)),
-            Self::Suspended(row) => Document::new().verbatim(row.line()),
-            Self::SuspendedIdle { panes } if panes.is_empty() => Document::new(),
-            Self::SuspendedIdle { panes } => Document::new().table(present::suspend_table(panes)),
-            Self::Go(went) => Document::new().verbatim(went.line()),
-            Self::Search { matches } if matches.is_empty() => Document::new(),
-            Self::Search { matches } => Document::new().table(search::table(matches)),
+            Self::Status { panes } => present::status_document(panes),
+            Self::Sessions { sessions } => present::sessions_document(sessions),
+            Self::Resumed(resumed) => doc! { verbatim { resumed.line() } },
+            Self::ResumedAll { panes } => present::resume_all_document(panes),
+            Self::Suspended(row) => doc! { verbatim { row.line() } },
+            Self::SuspendedIdle { panes } => present::suspend_document(panes),
+            Self::Go(went) => doc! { verbatim { went.line() } },
+            Self::Search { matches } => search::document(matches),
             Self::Show(panel) => panel.document(),
-            Self::Setup { change, path } => Document::new().verbatim(match change {
-                Change::Added => format!("Added the `{}` hook to {path}", setup::RECORD),
-                Change::WouldAdd => format!("Would add the `{}` hook to {path}", setup::RECORD),
-                Change::Unchanged => format!("{path} already runs `{}`", setup::RECORD),
-            }),
+            Self::Setup { change, path } => doc! { verbatim { setup_message(*change, path) } },
             Self::RexSetup {
                 change,
                 module,
                 init,
-            } => Document::new().verbatim(match change {
-                Change::Added => {
-                    format!("Wrote the rawr actions to {module}, which {init} requires")
-                }
-                Change::WouldAdd => {
-                    format!("Would write the rawr actions to {module} and require them from {init}")
-                }
-                Change::Unchanged => format!("{module} is current, and {init} requires it"),
-            }),
+            } => doc! { verbatim { rex_setup_message(*change, module, init) } },
             Self::Init(script) | Self::Completion(script) => script.present(),
         }
     }
 
     fn exit_code(&self) -> u8 {
         match self {
-            Self::ResumedAll { panes } => u8::from(panes.iter().any(resume::all::Row::failed)),
+            Self::ResumedAll { panes } => u8::from(panes.iter().any(ResumeAllRow::failed)),
             Self::Recorded
             | Self::Closed
             | Self::Status { panes: _ }

@@ -1,17 +1,22 @@
 //! Rex startup stand-in gate, shell init hook generation, and session
 //! recording.
 
-use std::collections::HashSet;
-use std::io::{self, IsTerminal, Write as _};
-use std::path::Path;
-use std::{env, process};
+use std::{
+    collections::HashSet,
+    env,
+    io::{self, IsTerminal, Write as _},
+    path::Path,
+    process,
+};
 
 use anyhow::{Context, Result};
 use ctl_core::shell_init::{Hook, InitCommand};
-use rawr_app as app;
-use rawr_core::config::Config;
-use rawr_core::index::{self, BlockId, HookInput, PaneIndex};
-use rawr_core::session::{self, Agent};
+use rawr_app::{self as app, Mode as AppMode};
+use rawr_core::{
+    config::Config,
+    index::{self, BlockId, HookInput, PaneIndex},
+    session::{self, Agent, Titles},
+};
 use rawr_rex::{Client, Endpoint, index as rex_index};
 
 use crate::outcome::Outcome;
@@ -50,16 +55,15 @@ fn pane_agents(live: &HashSet<String>) -> Result<Vec<Agent>> {
     Ok(session::resumable(
         pane.entries(),
         live,
-        &mut session::Titles::default(),
+        &mut Titles::default(),
     ))
 }
 
-/// Opens a stand-in on this pane's sessions when one of them can be resumed;
-/// otherwise prints nothing and returns [`Outcome::Closed`], since a new
-/// shell runs it in every pane.
-pub(crate) fn startup() -> Result<Outcome> {
+/// Returns `(rex_session, rex_block)` when stderr is attached to a terminal
+/// inside a Rex pane (and not an IDE integrated terminal).
+fn startup_rex_pane() -> Option<(String, String)> {
     if !io::stderr().is_terminal() {
-        return Ok(Outcome::Closed);
+        return None;
     }
     let term_program = env::var("TERM_PROGRAM").ok();
     let rex_block = env::var("REX_BLOCK").ok();
@@ -75,20 +79,26 @@ pub(crate) fn startup() -> Result<Outcome> {
         vscode_pid: vscode_pid.as_deref(),
         cursor_agent: cursor_agent.as_deref(),
     };
-    if !in_rex_pane(&startup_env) {
-        return Ok(Outcome::Closed);
-    }
-    let agents = pane_agents(&session::live_sessions()?)?;
-    // The pane, as Rex names its blocks, so the stand-in finds it in its list.
-    let (Some(newest), Some(block), Some(rex_session)) = (agents.first(), rex_block, rex_session)
-    else {
+    let is_rex = in_rex_pane(&startup_env);
+    is_rex.then(|| rex_session.zip(rex_block)).flatten()
+}
+
+/// Opens a stand-in on this pane's sessions when one of them can be resumed;
+/// otherwise prints nothing and returns [`Outcome::Closed`], since a new
+/// shell runs it in every pane.
+pub(crate) fn startup() -> Result<Outcome> {
+    let Some((rex_session, block)) = startup_rex_pane() else {
         return Ok(Outcome::Closed);
     };
-    if !pane_owns_current_process(&rex_session, &block) {
-        return Ok(Outcome::Closed);
+    let agents = pane_agents(&session::live_sessions()?)?;
+    // The pane, as Rex names its blocks, so the stand-in finds it in its list.
+    match agents.first() {
+        Some(newest) if pane_owns_current_process(&rex_session, &block) => {
+            let title = stand_in_title(newest);
+            open_app(None, &AppMode::StandIn { block, title })
+        }
+        Some(_) | None => Ok(Outcome::Closed),
     }
-    let title = stand_in_title(newest);
-    open_app(None, &app::Mode::StandIn { block, title })
 }
 
 /// Opens this pane's stand-in for an explicit `rawr resume` with no session
@@ -102,11 +112,13 @@ pub(crate) fn resume_stand_in() -> Result<Outcome> {
         return Ok(Outcome::Nothing);
     }
     let agents = pane_agents(&session::live_sessions()?)?;
-    let (Some(newest), Ok(block)) = (agents.first(), env::var("REX_BLOCK")) else {
-        return Ok(Outcome::Closed);
-    };
-    let title = stand_in_title(newest);
-    open_app(None, &app::Mode::StandIn { block, title })
+    match agents.first().zip(env::var("REX_BLOCK").ok()) {
+        Some((newest, block)) => {
+            let title = stand_in_title(newest);
+            open_app(None, &AppMode::StandIn { block, title })
+        }
+        None => Ok(Outcome::Closed),
+    }
 }
 
 /// Environment markers checked before `rawr --startup` claims a terminal.
@@ -135,18 +147,12 @@ pub(crate) fn in_rex_pane(env: &StartupEnv<'_>) -> bool {
 /// Verifies with the Rex server that this process belongs to `block`'s
 /// foreground PTY process tree, failing closed if Rex cannot confirm ownership.
 fn pane_owns_current_process(rex_session: &str, block: &str) -> bool {
-    let Ok(endpoint) = Endpoint::from_environment() else {
-        return false;
-    };
-    let Ok(mut client) = Client::connect(&endpoint) else {
-        return false;
-    };
-    let Ok(processes) = client.processes(rex_session, block) else {
-        return false;
-    };
-    let pid = process::id();
-    let foreground_group = session::foreground_process_group();
-    processes.owns_process(pid, foreground_group)
+    Endpoint::from_environment()
+        .and_then(|endpoint| Client::connect(&endpoint))
+        .and_then(|mut client| client.processes(rex_session, block))
+        .is_ok_and(|processes| {
+            processes.owns_process(process::id(), session::foreground_process_group())
+        })
 }
 
 /// Builds the guarded `rawr init <shell>` hook script through `ctl-core`.
@@ -179,7 +185,7 @@ pub(crate) fn stand_in_title(agent: &Agent) -> String {
 }
 
 /// Opens the app in `mode`, and resumes the session the user chooses.
-pub(crate) fn open_app(view: Option<u64>, mode: &app::Mode) -> Result<Outcome> {
+pub(crate) fn open_app(view: Option<u64>, mode: &AppMode) -> Result<Outcome> {
     if !io::stderr().is_terminal() {
         let _ = writeln!(
             io::stderr(),

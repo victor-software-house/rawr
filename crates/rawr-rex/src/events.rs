@@ -1,16 +1,16 @@
 //! The event stream: block and program status events from every session.
 
-use std::collections::VecDeque;
-use std::os::unix::net::UnixStream;
+use std::{collections::VecDeque, os::unix::net::UnixStream};
 
 use anyhow::{Context, Result};
-use serde::Deserialize;
-use serde::de::DeserializeOwned;
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 use tungstenite::WebSocket;
 
-use super::client::{Client, read_message};
-use super::protocol::{AttachAll, ServerMessage, Session, StatusRecord, TERMINAL};
+use super::{
+    client::{Client, read_message},
+    protocol::{AttachAll, ServerMessage, Session, StatusRecord, TERMINAL},
+};
 
 /// An event rawr follows. Every other event, and every field of these that
 /// rawr does not read, is skipped: the protocol tells a client to skip what it

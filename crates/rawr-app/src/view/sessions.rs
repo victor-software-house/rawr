@@ -1,19 +1,25 @@
 //! Pane session list and search-result session rows.
 
-use ratatui::Frame;
-use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
-use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
-use rawr_core::protocol::Pane;
-use rawr_core::session::Agent;
-use rawr_core::status::Status;
+use ratatui::{
+    Frame,
+    layout::Rect,
+    style::{Modifier, Style},
+    text::{Line, Span},
+    widgets::Paragraph,
+};
+use rawr_core::{protocol::Pane, session::Agent, status::Status};
 
-use super::format::{centre_on, draw_bar, short_age, top_of, truncate, unique_name};
-use super::panes::session_glyph;
-use super::{Hits, SessionPresence, pad, put, row_at};
-use crate::state::{self, App, Focus, Target};
-use crate::theme::{self, RowTone};
+use super::{
+    Hits, SessionPresence,
+    format::{centre_on, draw_bar, short_age, top_of, truncate, unique_name},
+    pad,
+    panes::session_glyph,
+    put, row_at,
+};
+use crate::{
+    state::{self, App, Focus, Target},
+    theme::{self, RowTone},
+};
 
 /// One session in a list.
 pub(super) struct Row<'a> {
@@ -58,7 +64,7 @@ pub(super) fn session_list(
     pane: &Pane,
     hits: &mut Hits,
 ) -> u16 {
-    let focused = app.focus == Focus::Sessions;
+    let focused = app.view.focus == Focus::Sessions;
     let visible = app.visible_sessions();
     let filter = app.filter(Focus::Sessions);
     let scratch = pane
@@ -76,11 +82,7 @@ pub(super) fn session_list(
         Line::from(vec![
             Span::styled(
                 "Sessions",
-                if focused {
-                    theme::header().fg(theme::ACCENT)
-                } else {
-                    theme::header()
-                },
+                if focused { theme::header().fg(theme::ACCENT) } else { theme::header() },
             ),
             Span::styled(format!("  {}", visible.len()), theme::dim()),
         ]),
@@ -97,7 +99,7 @@ pub(super) fn session_list(
     hits.lists.push((list, Focus::Sessions));
     let selection = visible
         .iter()
-        .position(|index| *index == app.session)
+        .position(|index| *index == app.view.session)
         .and_then(|at| u16::try_from(at).ok())
         .map(|at| (at, at + 1));
     let skip = top_of(
@@ -129,13 +131,9 @@ pub(super) fn session_list(
             continue;
         };
         let cell = row_at(rows, rows.y + u16::try_from(offset).unwrap_or(0));
-        let selected = *index == app.session;
+        let selected = *index == app.view.session;
         let hovered = app.hover == Some(Target::Session(*index));
-        let presence = if *live {
-            SessionPresence::Live
-        } else {
-            SessionPresence::Stopped
-        };
+        let presence = if *live { SessionPresence::Live } else { SessionPresence::Stopped };
         let (glyph, style) = session_glyph(app, agent, presence);
         let age = short_age(agent.idle);
         let room = usize::from(cell.width).saturating_sub(4 + age.chars().count() + 2);
@@ -152,11 +150,7 @@ pub(super) fn session_list(
                 Span::raw(" "),
                 Span::styled(
                     title,
-                    if selected {
-                        Style::new().add_modifier(Modifier::BOLD)
-                    } else {
-                        Style::new()
-                    },
+                    if selected { Style::new().add_modifier(Modifier::BOLD) } else { Style::new() },
                 ),
                 Span::raw(" ".repeat(gap)),
                 Span::styled(format!(" {age} "), theme::dim()),
@@ -176,7 +170,7 @@ pub(super) fn session_list(
     if scratch > 0 {
         let cell = row_at(area, list.bottom());
         let hovered = app.hover == Some(Target::Scratch);
-        let text = if app.show_scratch {
+        let text = if app.view.show_scratch {
             format!("  − hide {scratch} untitled sessions in temporary folders")
         } else {
             format!("  + {scratch} untitled sessions in temporary folders")
@@ -184,11 +178,7 @@ pub(super) fn session_list(
         frame.render_widget(
             Paragraph::new(Line::styled(
                 text,
-                if hovered {
-                    Style::new().fg(theme::ACCENT)
-                } else {
-                    theme::dim()
-                },
+                if hovered { Style::new().fg(theme::ACCENT) } else { theme::dim() },
             ))
             .style(theme::row(if hovered {
                 RowTone::Hovered
@@ -221,9 +211,9 @@ pub(super) fn session_rows(
     hits.lists.push((area, list));
     let (current, target): (usize, fn(usize) -> Target) = match list {
         Focus::Search => (app.result, Target::Result),
-        Focus::Sessions | Focus::Panes | Focus::Session => (app.session, Target::Session),
+        Focus::Sessions | Focus::Panes | Focus::Session => (app.view.session, Target::Session),
     };
-    let focused = app.focus == list;
+    let focused = app.view.focus == list;
     let height = row_height;
     let total: u16 = rows.iter().map(height).sum();
     let selection = rows.iter().position(|row| row.index == current).map(|at| {
@@ -284,11 +274,8 @@ pub(super) fn session_rows(
             if selected { "▌" } else { " " },
             Style::new().fg(theme::ACCENT),
         );
-        let title_style = if selected {
-            Style::new().add_modifier(Modifier::BOLD)
-        } else {
-            Style::new()
-        };
+        let title_style =
+            if selected { Style::new().add_modifier(Modifier::BOLD) } else { Style::new() };
         let mut lines = vec![Line::from(vec![
             bar.clone(),
             Span::raw(" "),
@@ -337,23 +324,27 @@ fn row_height(row: &Row<'_>) -> u16 {
 
 /// `text` with each place `term` occurs lit in the accent, the rest dim.
 fn lit(text: &str, term: Option<&str>) -> Vec<Span<'static>> {
-    let Some(term) = term.filter(|term| !term.is_empty()) else {
+    let Some((term, lower)) = term
+        .filter(|term| !term.is_empty())
+        .map(|term| (term, text.to_lowercase()))
+        .filter(|(_, lower)| lower.len() == text.len())
+    else {
         return vec![Span::styled(text.to_owned(), theme::dim())];
     };
-    let lower = text.to_lowercase();
-    if lower.len() != text.len() {
-        return vec![Span::styled(text.to_owned(), theme::dim())];
-    }
     let mut spans = Vec::new();
     let mut from = 0;
     for (at, _) in lower.match_indices(term) {
-        spans.push(Span::styled(text[from..at].to_owned(), theme::dim()));
-        spans.push(Span::styled(
-            text[at..at + term.len()].to_owned(),
-            Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD),
-        ));
-        from = at + term.len();
+        if let (Some(before), Some(hit)) = (text.get(from..at), text.get(at..at + term.len())) {
+            spans.push(Span::styled(before.to_owned(), theme::dim()));
+            spans.push(Span::styled(
+                hit.to_owned(),
+                Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD),
+            ));
+            from = at + term.len();
+        }
     }
-    spans.push(Span::styled(text[from..].to_owned(), theme::dim()));
+    if let Some(rest) = text.get(from..) {
+        spans.push(Span::styled(rest.to_owned(), theme::dim()));
+    }
     spans
 }

@@ -1,46 +1,28 @@
 //! `rawr go` against a fake Rex server and the pane indexes under
-//! `testdata/state/`.
+//! `tests/fixtures/state/`.
 
-use std::path::{Path, PathBuf};
-
-use ctl_core::format;
-use ctl_core::prelude::*;
+use clap::{Parser, error::ErrorKind};
+use ctl_core::{
+    format,
+    prelude::{ColorMode, FormatName, Present, View},
+};
+use ctl_fixture::{fixture, fixtures};
 use rawr_core::session::SessionId;
-use rawr_rex::Client;
-use rawr_rex::fake::{FakeServer, HANDSHAKE};
-use rawr_rex::go::{Went, run};
+use rawr_rex::{
+    Client,
+    fake::{FakeServer, HANDSHAKE},
+    go::{Went, run},
+};
+use rstest::rstest;
 
 use crate::{Cli, Command, Outcome};
 
-const PANE: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/testdata/rex/go-pane.jsonl"
-));
-const COVERED: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/testdata/rex/go-covered.jsonl"
-));
-const NOT_IN_VIEW: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/testdata/rex/go-not-in-view.jsonl"
-));
-const NO_REX_SESSION: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/testdata/rex/go-no-rex-session.jsonl"
-));
-
-/// Recorded by pane 1 of `testdata/state/`.
+/// Recorded by pane 1 of `tests/fixtures/state/`.
 const RECORDED: &str = "0f3c2a9e-1d4b-4c8e-9a71-5b6d2e8f4c10";
-/// Only a transcript under `testdata/claude/` has it.
+/// Only a transcript under `tests/fixtures/claude/` has it.
 const TRANSCRIPT_ONLY: &str = "5e2a7c10-93b4-4d68-a1f5-7c0e4b9d3a21";
 const REX_SESSION: &str = "session:0190a000-0000-7000-8000-00000000000a";
 const BLOCK: &str = "block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f01";
-
-fn fixture_dir(folder: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("testdata")
-        .join(folder)
-}
 
 fn session(id: &str) -> SessionId {
     id.parse().unwrap()
@@ -48,12 +30,13 @@ fn session(id: &str) -> SessionId {
 
 #[test]
 fn the_pane_that_recorded_the_session_is_shown_and_named() {
-    let server = FakeServer::start("go-pane", &[HANDSHAKE, PANE]);
+    let script = fixture!("rex/go-pane.jsonl").text();
+    let server = FakeServer::start("go-pane", &[HANDSHAKE, &script]);
     let mut client = Client::connect(&server.endpoint).unwrap();
     let went = run(
         &mut client,
-        &fixture_dir("state"),
-        &fixture_dir("claude"),
+        fixtures!("state").path(),
+        fixtures!("claude").path(),
         &session(RECORDED),
     )
     .unwrap();
@@ -75,12 +58,13 @@ fn the_pane_that_recorded_the_session_is_shown_and_named() {
 
 #[test]
 fn a_zoom_over_the_pane_and_a_minimized_layer_are_undone_first() {
-    let server = FakeServer::start("go-covered", &[HANDSHAKE, COVERED]);
+    let script = fixture!("rex/go-covered.jsonl").text();
+    let server = FakeServer::start("go-covered", &[HANDSHAKE, &script]);
     let mut client = Client::connect(&server.endpoint).unwrap();
     run(
         &mut client,
-        &fixture_dir("state"),
-        &fixture_dir("claude"),
+        fixtures!("state").path(),
+        fixtures!("claude").path(),
         &session(RECORDED),
     )
     .unwrap();
@@ -90,12 +74,13 @@ fn a_zoom_over_the_pane_and_a_minimized_layer_are_undone_first() {
 
 #[test]
 fn a_pane_that_does_not_come_into_view_is_an_error() {
-    let server = FakeServer::start("go-not-in-view", &[HANDSHAKE, NOT_IN_VIEW]);
+    let script = fixture!("rex/go-not-in-view.jsonl").text();
+    let server = FakeServer::start("go-not-in-view", &[HANDSHAKE, &script]);
     let mut client = Client::connect(&server.endpoint).unwrap();
     let error = run(
         &mut client,
-        &fixture_dir("state"),
-        &fixture_dir("claude"),
+        fixtures!("state").path(),
+        fixtures!("claude").path(),
         &session(RECORDED),
     )
     .unwrap_err();
@@ -109,12 +94,13 @@ fn a_pane_that_does_not_come_into_view_is_an_error() {
 
 #[test]
 fn a_pane_that_no_rex_session_has_is_named_in_the_error() {
-    let server = FakeServer::start("go-no-rex-session", &[HANDSHAKE, NO_REX_SESSION]);
+    let script = fixture!("rex/go-no-rex-session.jsonl").text();
+    let server = FakeServer::start("go-no-rex-session", &[HANDSHAKE, &script]);
     let mut client = Client::connect(&server.endpoint).unwrap();
     let error = run(
         &mut client,
-        &fixture_dir("state"),
-        &fixture_dir("claude"),
+        fixtures!("state").path(),
+        fixtures!("claude").path(),
         &session(RECORDED),
     )
     .unwrap_err();
@@ -129,8 +115,8 @@ fn a_session_no_pane_recorded_has_no_pane_to_show() {
     let mut client = Client::connect(&server.endpoint).unwrap();
     let error = run(
         &mut client,
-        &fixture_dir("state"),
-        &fixture_dir("claude"),
+        fixtures!("state").path(),
+        fixtures!("claude").path(),
         &session(TRANSCRIPT_ONLY),
     )
     .unwrap_err();
@@ -149,8 +135,8 @@ fn an_unknown_session_is_not_found() {
     let unknown = session("00000000-0000-4000-8000-000000000000");
     let error = run(
         &mut client,
-        &fixture_dir("state"),
-        &fixture_dir("claude"),
+        fixtures!("state").path(),
+        fixtures!("claude").path(),
         &unknown,
     )
     .unwrap_err();
@@ -165,26 +151,22 @@ fn an_unknown_session_is_not_found() {
 }
 
 #[test]
-fn go_takes_one_session_id_and_refuses_anything_else() {
-    use clap::Parser;
-    use clap::error::ErrorKind;
+fn go_takes_one_session_id() {
     let cli = Cli::try_parse_from(["rawr", "go", RECORDED, "--format", "json"]).unwrap();
     let Some(Command::Go(args)) = cli.command else {
         panic!("go is the go verb");
     };
     assert_eq!(args.session.as_str(), RECORDED);
     assert_eq!(args.output.format, Some(FormatName::JSON));
-    for (argv, kind) in [
-        (&["rawr", "go"][..], ErrorKind::MissingRequiredArgument),
-        (&["rawr", "go", "not-a-uuid"], ErrorKind::ValueValidation),
-        (
-            &["rawr", "go", RECORDED, RECORDED],
-            ErrorKind::UnknownArgument,
-        ),
-    ] {
-        let error = Cli::try_parse_from(argv).unwrap_err();
-        assert_eq!(error.kind(), kind, "{argv:?}");
-    }
+}
+
+#[rstest]
+#[case::missing_session(&["rawr", "go"], ErrorKind::MissingRequiredArgument)]
+#[case::invalid_uuid(&["rawr", "go", "not-a-uuid"], ErrorKind::ValueValidation)]
+#[case::extra_argument(&["rawr", "go", RECORDED, RECORDED], ErrorKind::UnknownArgument)]
+fn go_rejects_invalid_arguments(#[case] argv: &[&str], #[case] expected: ErrorKind) {
+    let error = Cli::try_parse_from(argv).unwrap_err();
+    assert_eq!(error.kind(), expected, "{argv:?}");
 }
 
 #[test]

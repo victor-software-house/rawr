@@ -1,13 +1,12 @@
 //! `rawr.lua` against the Clap command tree and a golden file.
 
-use std::{env, fs};
-
 use clap::CommandFactory;
+use ctl_fixture::fixture;
+use rstest::rstest;
 
 use super::*;
 use crate::Cli;
 
-const GOLDEN: &str = "testdata/rex/rawr.golden.lua";
 const EXE: &str = "/opt/rawr/bin/rawr";
 
 /// The module for `EXE`, with rawr's version written as `<version>` so a
@@ -21,72 +20,53 @@ fn rendered() -> String {
     )
 }
 
-/// Set `RAWR_BLESS=1` to write the golden file from this run.
 #[test]
 fn the_module_matches_its_golden_file() {
-    let path = format!("{}/{GOLDEN}", env!("CARGO_MANIFEST_DIR"));
-    let lua = rendered();
-    if env::var_os("RAWR_BLESS").is_some() {
-        fs::write(&path, &lua).unwrap();
-    }
-    assert_eq!(
-        lua,
-        fs::read_to_string(&path).unwrap(),
-        "rerun with RAWR_BLESS=1"
-    );
+    let golden = fixture!("rex/rawr.golden.lua");
+    assert_eq!(rendered(), golden.text());
 }
 
 #[test]
-fn each_listed_command_declares_the_arguments_its_document_takes() {
-    let mut command = Cli::command();
-    command.build();
-    let lua = rendered();
-    for name in ACTIONS {
-        let sub = command
-            .find_subcommand(name)
-            .expect("a listed command exists");
-        assert!(lua.contains(&format!(r#"name = "rawr_{name}""#)), "{name}");
-        for (key, slot) in slots(sub) {
-            let entry = format!("{} = {}", lua_key(&key), lua_string(&slot.rex_signature()));
-            assert!(lua.contains(&entry), "{name} lacks {entry}");
-        }
-    }
-    let resume = command.find_subcommand("resume").unwrap();
-    let declared: Vec<(String, String)> = slots(resume)
-        .into_iter()
-        .map(|(key, slot)| (key, slot.rex_signature()))
-        .collect();
-    let expected = [
+fn listed_actions_cover_expected_subcommands() {
+    assert_eq!(ACTIONS, ["resume", "status", "go", "search", "show"]);
+}
+
+#[rstest]
+#[case::resume(
+    "resume",
+    &[
         ("session", "string?"),
         ("pane", "string?"),
         ("tab", "boolean?"),
         ("show", "boolean?"),
         ("all", "boolean?"),
-    ]
-    .map(|(key, kind)| (key.to_owned(), kind.to_owned()));
-    assert_eq!(declared, expected);
-    let status = command.find_subcommand("status").unwrap();
-    let declared: Vec<(String, String)> = slots(status)
+    ],
+)]
+#[case::status("status", &[("sessions", "boolean?")])]
+#[case::go("go", &[("session", "string")])]
+#[case::search("search", &[("words", "array"), ("pane", "string?")])]
+#[case::show("show", &[("session", "string")])]
+fn each_listed_command_declares_the_arguments_its_document_takes(
+    #[case] name: &str,
+    #[case] expected: &[(&str, &str)],
+) {
+    let mut command = Cli::command();
+    command.build();
+    let sub = command
+        .find_subcommand(name)
+        .expect("a listed command exists");
+    let declared: Vec<(String, String)> = slots(sub)
         .into_iter()
         .map(|(key, slot)| (key, slot.rex_signature()))
         .collect();
-    assert_eq!(declared, [("sessions".to_owned(), "boolean?".to_owned())]);
-    for (name, expected) in [
-        ("go", &[("session", "string")][..]),
-        ("search", &[("words", "array"), ("pane", "string?")]),
-        ("show", &[("session", "string")]),
-    ] {
-        let sub = command.find_subcommand(name).unwrap();
-        let declared: Vec<(String, String)> = slots(sub)
-            .into_iter()
-            .map(|(key, slot)| (key, slot.rex_signature()))
-            .collect();
-        let expected: Vec<(String, String)> = expected
-            .iter()
-            .map(|(key, kind)| ((*key).to_owned(), (*kind).to_owned()))
-            .collect();
-        assert_eq!(declared, expected, "{name}");
-    }
+    let expected: Vec<(String, String)> = expected
+        .iter()
+        .map(|(key, kind)| ((*key).to_owned(), (*kind).to_owned()))
+        .collect();
+    assert_eq!(declared, expected, "{name}");
+
+    let lua = rendered();
+    assert!(lua.contains(&format!(r#"name = "rawr_{name}""#)), "{name}");
 }
 
 #[test]

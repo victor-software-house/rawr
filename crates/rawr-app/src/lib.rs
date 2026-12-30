@@ -59,21 +59,22 @@ mod terminal;
 mod theme;
 mod view;
 
-use std::collections::HashMap;
-use std::sync::mpsc;
-use std::time::Instant;
-use std::{env, io, thread};
+use std::{collections::BTreeMap, env, io, sync::mpsc, thread, time::Instant};
 
 use anyhow::{Context, Result};
 use history::PAGE;
 use pacing::{Motion, Moves, Pacer, Report as Wheel, Wake};
-use ratatui::crossterm::cursor::SetCursorStyle;
-use ratatui::crossterm::event::{self, Event, MouseEventKind};
-use ratatui::crossterm::execute;
-use rawr_core::config::Config;
-use rawr_core::facts::Way;
-use rawr_core::protocol::{Role, ToDaemon, Visibility};
-use rawr_core::session::Agent;
+use ratatui::crossterm::{
+    cursor::SetCursorStyle,
+    event::{self, Event, MouseEventKind},
+    execute,
+};
+use rawr_core::{
+    config::Config,
+    facts::Way,
+    protocol::{Role, ToDaemon, Visibility},
+    session::Agent,
+};
 use rawr_daemon::link;
 #[cfg(test)]
 use runner::files::{Rule, opening, reveal_reason};
@@ -84,8 +85,8 @@ use runner::{
     hibernate_caches, own_status, spin_at, stand_in_status, wait_until,
 };
 use state::{Action, App, Drag, Focus, Link};
-use terminal::report::Reporter;
-use terminal::{Pointer, Screen};
+use terminal::{Pointer, Screen, report::Reporter};
+use view::Hits;
 
 /// How a window opens.
 #[derive(Debug)]
@@ -153,7 +154,7 @@ pub fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
         replacing: false,
         panes_in: false,
         generation: 0,
-        histories: HashMap::new(),
+        histories: BTreeMap::new(),
         asked: None,
         shown_path: None,
     };
@@ -173,7 +174,7 @@ pub fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
     let mut pacer = Pacer::new(started);
     // Where the last frame put what takes a click, which input read before
     // the next frame is matched against.
-    let mut hits = view::Hits::default();
+    let mut hits = Hits::default();
     // The spinner's frame in the last frame drawn.
     let mut drawn_spin = usize::MAX;
     // How each scrollbar drew in the last frame, which fades by the clock.
@@ -207,7 +208,8 @@ pub fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
             }
             if let Some(moves) = due.take() {
                 app.now = Instant::now();
-                for (list, lines) in Focus::LISTS.into_iter().zip(moves) {
+                for list in Focus::LISTS {
+                    let lines = *moves.get(list);
                     if lines != 0 {
                         app.scroll_lines(list, lines);
                     }
@@ -243,17 +245,17 @@ pub fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
                             path,
                             list: ask.list,
                             before: ask.at,
-                            count: ask.count,
+                            count: PAGE,
                         },
                         Way::Newer => ToDaemon::Newer {
                             path,
                             list: ask.list,
                             after: ask.at,
-                            count: ask.count,
+                            count: PAGE,
                         },
                     });
                 }
-                app.cols = hits.width;
+                app.cols = hits.area.width;
                 // The window this one replaces stays on screen until this one
                 // has drawn the panes; then the daemon swaps them.
                 if session.replacing && session.panes_in && matches!(app.link, Link::Live) {
@@ -298,11 +300,7 @@ pub fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
                     + SPIN * u32::try_from(spin_at(started, Instant::now()) + 1).unwrap_or(u32::MAX)
             });
             match pacer.wait(
-                if app.moving() {
-                    Motion::Moving
-                } else {
-                    Motion::Still
-                },
+                if app.moving() { Motion::Moving } else { Motion::Still },
                 &[
                     spinner,
                     app.wake_at(),
@@ -452,19 +450,13 @@ pub fn run(view: Option<u64>, mode: &Mode) -> Result<Option<Agent>> {
         }
         // A thumb let go of, or at rest, on a place no held entry covers asks
         // for the entries there.
-        if let Some(jump) = app.take_jump(|list, path| {
+        if let Some(message) = app.take_jump(|list, path| {
             session
                 .histories
                 .get(path)
                 .map_or(0, |history| history.epoch(list))
         }) {
-            daemon.send(ToDaemon::Around {
-                path: jump.path,
-                list: jump.list,
-                at: jump.at,
-                count: PAGE,
-                ask: jump.ask,
-            });
+            daemon.send(message);
         }
         // A pointer past the window's border shuts the drawer once it has
         // stayed away a moment.

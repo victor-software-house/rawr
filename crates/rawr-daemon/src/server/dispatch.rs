@@ -1,25 +1,35 @@
 //! Daemon handshake handling and `ToDaemon` request dispatch.
 
-use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
-use std::{fs, process, thread};
+use std::{
+    fs,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
 
 use anyhow::{Error, Result, anyhow};
-use rawr_core::config::Config;
-use rawr_core::facts::Way;
-use rawr_core::index::BlockId;
-use rawr_core::protocol::{FromDaemon, Here, PROTOCOL, Reach, Role, ToDaemon, Visibility};
-use rawr_core::session::{Agent, SessionId};
+use rawr_core::{
+    config::Config,
+    facts::Way,
+    index::BlockId,
+    protocol::{FromDaemon, Here, PROTOCOL, Reach, Role, ToDaemon, Visibility},
+    session::{Agent, SessionId},
+};
 
-use super::conn::Phase;
-use super::mux::Mux;
-use super::state::{Client, FactsJob, Handoff, PageJob, SearchJob, expire, hold, notice};
-use super::workers::Job;
-use crate::actions;
-use crate::resume::{self, Asked, Focus, Resumed};
-use crate::suspend::{self, BusyPolicy, DraftPolicy, DraftRefused, Mode, Options, Target};
+use super::{
+    conn::Phase,
+    mux::Mux,
+    state::{Client, FactsJob, Handoff, PageJob, SearchJob, expire, hold, notice},
+    workers::Job,
+};
+use crate::{
+    actions,
+    resume::{self, Asked, Focus, Resumed},
+    suspend::{self, BusyPolicy, DraftPolicy, DraftRefused, Mode, Options, Target},
+};
 
 /// How long a go-to waits for the copy it started to take over before the
 /// daemon gives up on the hand-off.
@@ -28,28 +38,34 @@ const HANDOFF_WAIT: Duration = Duration::from_secs(10);
 impl Mux {
     pub(super) fn handle_line(&mut self, index: usize, line: &[u8]) {
         let Ok(request) = serde_json::from_slice::<ToDaemon>(line) else {
-            self.conns[index].closed = true;
+            if let Some(conn) = self.conns.get_mut(index) {
+                conn.closed = true;
+            }
             return;
         };
-        match &self.conns[index].phase {
-            Phase::Handshake { accepted_at: _ } => self.handle_handshake(index, request),
-            Phase::Refused {
+        match self.conns.get(index).map(|conn| &conn.phase) {
+            None => {}
+            Some(Phase::Handshake { accepted_at: _ }) => self.handle_handshake(index, request),
+            Some(Phase::Refused {
                 peer_newer,
                 refused_at: _,
-            } => {
-                if *peer_newer && matches!(request, ToDaemon::Shutdown) {
-                    shut_down(&self.socket_path);
+            }) => {
+                let should_shut_down = *peer_newer && matches!(request, ToDaemon::Shutdown);
+                if let Some(conn) = self.conns.get_mut(index) {
+                    conn.closed = true;
                 }
-                self.conns[index].closed = true;
+                if should_shut_down {
+                    self.shut_down();
+                }
             }
-            Phase::Admitted {
+            Some(Phase::Admitted {
                 id,
                 view,
                 here,
                 role: _,
                 asked,
                 generation,
-            } => {
+            }) => {
                 let id = *id;
                 let view = *view;
                 let here = here.clone();
@@ -68,17 +84,23 @@ impl Mux {
             role,
         } = request
         else {
-            self.conns[index].closed = true;
+            if let Some(conn) = self.conns.get_mut(index) {
+                conn.closed = true;
+            }
             return;
         };
-        if protocol != PROTOCOL {
-            self.conns[index].queue_message(&FromDaemon::Refused { protocol: PROTOCOL });
-            self.conns[index].phase = Phase::Refused {
+        if protocol == PROTOCOL {
+            self.admit_client(index, view, here, role);
+        } else if let Some(conn) = self.conns.get_mut(index) {
+            conn.queue_message(&FromDaemon::Refused { protocol: PROTOCOL });
+            conn.phase = Phase::Refused {
                 peer_newer: protocol > PROTOCOL,
                 refused_at: Instant::now(),
             };
-            return;
         }
+    }
+
+    fn admit_client(&mut self, index: usize, view: Option<u64>, here: Option<Here>, role: Role) {
         let (id, view) = {
             let mut state = hold(&self.hub.state);
             let (id, view) = state.admit(view);
@@ -117,19 +139,22 @@ impl Mux {
                 reason,
             });
             state.clients.insert(id, client);
+            drop(state);
             (id, view)
         };
         if matches!(role, Role::Full) {
             self.hub.closed_gate.enter_full();
         }
-        self.conns[index].phase = Phase::Admitted {
-            id,
-            view,
-            here,
-            role,
-            asked: Arc::new(AtomicU64::new(0)),
-            generation: Arc::new(AtomicU64::new(0)),
-        };
+        if let Some(conn) = self.conns.get_mut(index) {
+            conn.phase = Phase::Admitted {
+                id,
+                view,
+                here,
+                role,
+                asked: Arc::new(AtomicU64::new(0)),
+                generation: Arc::new(AtomicU64::new(0)),
+            };
+        }
     }
 
     #[expect(
@@ -137,7 +162,7 @@ impl Mux {
         reason = "dispatch table with one arm per ToDaemon request variant"
     )]
     fn handle_request(
-        &self,
+        &mut self,
         id: u64,
         view: u64,
         here: Option<Here>,
@@ -178,13 +203,7 @@ impl Mux {
             } => {
                 let _ = self.hub.workers.pages.send(PageJob {
                     client_id: id,
-                    job: Job::Page {
-                        path,
-                        way: Way::Older,
-                        list,
-                        at: before,
-                        count,
-                    },
+                    job: Job::page(path, Way::Older, list, before, count),
                 });
             }
             ToDaemon::Newer {
@@ -195,13 +214,7 @@ impl Mux {
             } => {
                 let _ = self.hub.workers.pages.send(PageJob {
                     client_id: id,
-                    job: Job::Page {
-                        path,
-                        way: Way::Newer,
-                        list,
-                        at: after,
-                        count,
-                    },
+                    job: Job::page(path, Way::Newer, list, after, count),
                 });
             }
             ToDaemon::Around {
@@ -213,13 +226,7 @@ impl Mux {
             } => {
                 let _ = self.hub.workers.pages.send(PageJob {
                     client_id: id,
-                    job: Job::Around {
-                        path,
-                        list,
-                        at,
-                        count,
-                        ask,
-                    },
+                    job: Job::around(path, list, at, count, ask),
                 });
             }
             ToDaemon::Search {
@@ -228,13 +235,13 @@ impl Mux {
                 pane,
             } => {
                 generation.store(search_id, Ordering::Release);
-                let _ = self.hub.workers.searches.send(SearchJob {
-                    client_id: id,
-                    id: search_id,
-                    latest: Arc::clone(generation),
+                let _ = self.hub.workers.searches.send(SearchJob::new(
+                    id,
+                    search_id,
+                    Arc::clone(generation),
                     query,
                     pane,
-                });
+                ));
             }
             ToDaemon::Drawn => {
                 let handoff = hold(&self.hub.state).handoffs.remove(&view);
@@ -289,7 +296,8 @@ impl Mux {
                     }
                     if handed {
                         thread::sleep(HANDOFF_WAIT);
-                        if expire(&mut hold(&hub.state), view, ticket, id) {
+                        let expired = expire(&mut hold(&hub.state), view, ticket, id);
+                        if expired {
                             notice(&hub, id, &anyhow!("the new window did not open"));
                         }
                     }
@@ -322,11 +330,7 @@ impl Mux {
                 thread::spawn(move || {
                     let grace = Config::load()
                         .map_or_else(|_| Duration::from_secs(5), |config| config.suspend.grace);
-                    let draft = if force {
-                        DraftPolicy::Force
-                    } else {
-                        DraftPolicy::Skip
-                    };
+                    let draft = if force { DraftPolicy::Force } else { DraftPolicy::Skip };
                     let outcome = BlockId::try_new(&block).and_then(|block_id| {
                         suspend::one(
                             &Target::Block(block_id),
@@ -353,8 +357,13 @@ impl Mux {
                     }
                 });
             }
-            ToDaemon::Shutdown => shut_down(&self.socket_path),
+            ToDaemon::Shutdown => self.shut_down(),
         }
+    }
+
+    fn shut_down(&mut self) {
+        let _ = fs::remove_file(&self.socket_path);
+        self.shutdown = true;
     }
 }
 
@@ -390,9 +399,4 @@ pub(super) fn resume_answer(
         .map(|error| FromDaemon::Notice {
             text: format!("{error:#}"),
         })
-}
-
-fn shut_down(socket: &Path) -> ! {
-    let _ = fs::remove_file(socket);
-    process::exit(0);
 }

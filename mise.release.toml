@@ -2,4 +2,4 @@
 # together with the workflow's pin.
 
 [tools]
-"github:victor-software-house/verctl" = "0.10.0-rc.14"
+"packslip:victor-software-house/verctl" = "0.10.0-rc.25"

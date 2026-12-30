@@ -1,52 +1,19 @@
 //! The client against a fake server replaying the exchanges under
-//! `testdata/rex/`, which are written by hand from the protocol's
+//! `tests/fixtures/rex/`, which are written by hand from the protocol's
 //! documentation.
 
 use std::path::PathBuf;
 
 use anyhow::Result;
+use ctl_fixture::fixture;
+use rstest::rstest;
 
-use super::control::{Process, Processes};
-use super::events::Event;
-use super::fake::{FakeServer, HANDSHAKE, after_hang_up};
-use super::{Block, BlockReason, Client, Endpoint, Session, State, StatusRecord};
-
-const LISTING: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/testdata/rex/listing.jsonl"
-));
-const PROGRAM_STATUS: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/testdata/rex/program-status.jsonl"
-));
-const REFUSED: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/testdata/rex/refused.jsonl"
-));
-const EVENTS: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/testdata/rex/events.jsonl"
-));
-const EVENTS_MALFORMED: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/testdata/rex/events-malformed.jsonl"
-));
-const HANGUP_SENDS: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/testdata/rex/hangup-sends.jsonl"
-));
-const HANGUP_EXPECT: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/testdata/rex/hangup-expect.jsonl"
-));
-const REVISION_WELCOME: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/testdata/rex/revision-welcome.jsonl"
-));
-const REVISION_REFUSED: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/testdata/rex/revision-refused.jsonl"
-));
+use super::{
+    Block, BlockReason, Client, Endpoint, Session, State, StatusRecord,
+    control::{Process, Processes},
+    events::Event,
+    fake::{FakeServer, HANDSHAKE, after_hang_up},
+};
 
 const WORK: &str = "session:0190a000-0000-7000-8000-00000000000a";
 const SHELL: &str = "block:0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f08";
@@ -95,9 +62,18 @@ fn an_endpoint_is_a_percent_decoded_unix_path() {
             "/home/dev/Library/Application Support/rex/server.sock"
         ))
     );
-    let _ = Endpoint::parse("tcp://127.0.0.1:7000").expect_err("tcp scheme is refused");
-    let _ = Endpoint::parse("unix:///rex%2").expect_err("short percent escape is refused");
-    let _ = Endpoint::parse("unix:///rex%zz").expect_err("non-hex percent escape is refused");
+}
+
+#[rstest]
+#[case::tcp_scheme(
+    "tcp://127.0.0.1:7000",
+    "tcp://127.0.0.1:7000 is not a unix:// endpoint"
+)]
+#[case::short_percent_escape("unix:///rex%2", "a broken %-escape in /rex%2")]
+#[case::non_hex_percent_escape("unix:///rex%zz", "a broken %-escape in /rex%zz")]
+fn invalid_endpoint_is_refused(#[case] raw: &str, #[case] expected: &str) {
+    let error = Endpoint::parse(raw).expect_err("invalid endpoint is refused");
+    assert_eq!(error.to_string(), expected);
 }
 
 #[test]
@@ -109,7 +85,8 @@ fn a_hello_and_a_welcome_open_the_connection() {
 
 #[test]
 fn a_welcome_outside_revision_13_names_both_revisions() {
-    let server = FakeServer::start("revision-welcome", &[REVISION_WELCOME]);
+    let script = fixture!("rex/revision-welcome.jsonl").text();
+    let server = FakeServer::start("revision-welcome", &[script.as_str()]);
     let error = Client::connect(&server.endpoint).unwrap_err();
     assert_eq!(
         error.to_string(),
@@ -120,7 +97,8 @@ fn a_welcome_outside_revision_13_names_both_revisions() {
 
 #[test]
 fn a_server_that_closes_on_the_hello_is_named_with_its_reason() {
-    let server = FakeServer::start("revision-refused", &[REVISION_REFUSED]);
+    let script = fixture!("rex/revision-refused.jsonl").text();
+    let server = FakeServer::start("revision-refused", &[script.as_str()]);
     let error = Client::connect(&server.endpoint).unwrap_err();
     assert_eq!(
         error.to_string(),
@@ -132,7 +110,8 @@ fn a_server_that_closes_on_the_hello_is_named_with_its_reason() {
 
 #[test]
 fn sessions_and_blocks_are_listed() {
-    let (server, mut client) = open("listing", &[HANDSHAKE, LISTING]);
+    let listing = fixture!("rex/listing.jsonl").text();
+    let (server, mut client) = open("listing", &[HANDSHAKE, listing.as_str()]);
     let sessions = client.sessions().unwrap();
     assert_eq!(
         sessions,
@@ -161,7 +140,8 @@ fn sessions_and_blocks_are_listed() {
 
 #[test]
 fn program_status_reads_the_records_and_a_closed_block_or_session_has_none() {
-    let (server, mut client) = open("program-status", &[HANDSHAKE, PROGRAM_STATUS]);
+    let status = fixture!("rex/program-status.jsonl").text();
+    let (server, mut client) = open("program-status", &[HANDSHAKE, status.as_str()]);
     let work = session(WORK, "work");
 
     let records = client
@@ -207,7 +187,8 @@ fn program_status_reads_the_records_and_a_closed_block_or_session_has_none() {
 
 #[test]
 fn a_refused_call_names_its_code_and_leaves_the_connection_usable() {
-    let (server, mut client) = open("refused", &[HANDSHAKE, REFUSED]);
+    let refused = fixture!("rex/refused.jsonl").text();
+    let (server, mut client) = open("refused", &[HANDSHAKE, refused.as_str()]);
     let gone = session("session:0190a000-0000-7000-8000-0000000000ff", "gone");
     let error = client.blocks(&gone).unwrap_err();
     assert_eq!(
@@ -221,7 +202,8 @@ fn a_refused_call_names_its_code_and_leaves_the_connection_usable() {
 
 #[test]
 fn events_skip_what_rawr_does_not_follow() {
-    let (server, client) = open("events", &[HANDSHAKE, EVENTS]);
+    let events = fixture!("rex/events.jsonl").text();
+    let (server, client) = open("events", &[HANDSHAKE, events.as_str()]);
     let watch = client.watch().unwrap();
     assert_eq!(watch.sessions, [session(WORK, "work")]);
 
@@ -261,7 +243,8 @@ fn events_skip_what_rawr_does_not_follow() {
 
 #[test]
 fn the_events_end_after_the_first_error() {
-    let (server, client) = open("events-malformed", &[HANDSHAKE, EVENTS_MALFORMED]);
+    let malformed = fixture!("rex/events-malformed.jsonl").text();
+    let (server, client) = open("events-malformed", &[HANDSHAKE, malformed.as_str()]);
     let mut events = client.watch().unwrap().events;
     let error = events.next().unwrap().unwrap_err();
     assert_eq!(error.to_string(), "read a block_created event");
@@ -272,12 +255,14 @@ fn the_events_end_after_the_first_error() {
 
 #[test]
 fn a_client_that_hangs_up_with_sends_left_ends_the_exchange_cleanly() {
-    after_hang_up(&[HANGUP_SENDS]).unwrap();
+    let sends = fixture!("rex/hangup-sends.jsonl").text();
+    after_hang_up(&[sends.as_str()]).unwrap();
 }
 
 #[test]
 fn a_client_that_hangs_up_with_an_expect_due_fails_the_exchange() {
-    let error = after_hang_up(&[HANGUP_EXPECT]).unwrap_err();
+    let expect = fixture!("rex/hangup-expect.jsonl").text();
+    let error = after_hang_up(&[expect.as_str()]).unwrap_err();
     assert_eq!(
         error.to_string(),
         r#"the client hung up with 1 expected message(s) unplayed: {"type":"request","id":"3","method":"session.list"}"#

@@ -1,15 +1,7 @@
+use ctl_fixture::fixture;
 use serde_json::Value;
 
 use super::*;
-
-const HELLO: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/testdata/daemon/hello.json"
-));
-const REFUSED: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/testdata/daemon/refused.json"
-));
 
 fn json(text: &str) -> Value {
     serde_json::from_str(text).expect("the fixture is JSON")
@@ -29,11 +21,14 @@ fn hello_and_refused_keep_the_shape_protocol_1_gave_them() {
         }),
         role: Role::Full,
     };
-    assert_eq!(serde_json::to_value(&hello).expect("a hello"), json(HELLO));
+    assert_eq!(
+        serde_json::to_value(&hello).expect("a hello"),
+        json(&fixture!("daemon/hello.json").text())
+    );
     let refused = FromDaemon::Refused { protocol: 1 };
     assert_eq!(
         serde_json::to_value(&refused).expect("a refusal"),
-        json(REFUSED)
+        json(&fixture!("daemon/refused.json").text())
     );
 }
 

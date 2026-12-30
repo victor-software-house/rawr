@@ -1,8 +1,10 @@
 use std::path::PathBuf;
 
 use clap::CommandFactory;
-use rawr_app::commands::command;
-use rawr_app::state::{Action, Focus};
+use rawr_app::{
+    commands::command,
+    state::{Action, Focus},
+};
 use rawr_core::session::Agent;
 
 use crate::Cli;

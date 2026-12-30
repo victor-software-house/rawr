@@ -1,3 +1,5 @@
+use rstest::rstest;
+
 use super::*;
 
 const fn ms(ms: u64) -> Duration {
@@ -6,56 +8,54 @@ const fn ms(ms: u64) -> Duration {
 
 /// The thumb touches an end of the track only when the view is at that
 /// end, and its size rounds the share in view.
-#[test]
-fn the_thumb_touches_an_end_only_with_the_view_there() {
-    // offset, rows in view, lines, thumb's first row, thumb's size.
-    let cases = [
-        (0, 15, 400, 0, 1),
-        (1, 15, 400, 1, 1),
-        (200, 15, 400, 7, 1),
-        (384, 15, 400, 13, 1),
-        (385, 15, 400, 14, 1),
-        (1969, 30, 2000, 28, 1),
-        (5, 30, 60, 3, 15),
-        (4, 20, 29, 3, 14),
-        (9, 20, 29, 6, 14),
-    ];
-    for (offset, visible, total, start, size) in cases {
-        let geometry = Geometry {
-            offset,
-            visible,
-            total,
-        };
-        assert_eq!(
-            geometry.thumb(),
-            (start, size),
-            "offset {offset} of {total} in {visible} rows"
-        );
-    }
+#[rstest]
+#[case::at_top(0, 15, 400, 0, 1)]
+#[case::one_past_top(1, 15, 400, 1, 1)]
+#[case::middle(200, 15, 400, 7, 1)]
+#[case::one_before_bottom(384, 15, 400, 13, 1)]
+#[case::at_bottom(385, 15, 400, 14, 1)]
+#[case::near_bottom_long_list(1969, 30, 2000, 28, 1)]
+#[case::half_list_in_view(5, 30, 60, 3, 15)]
+#[case::large_thumb_near_top(4, 20, 29, 3, 14)]
+#[case::large_thumb_at_bottom(9, 20, 29, 6, 14)]
+fn the_thumb_touches_an_end_only_with_the_view_there(
+    #[case] offset: u32,
+    #[case] visible: u32,
+    #[case] total: u32,
+    #[case] start: u32,
+    #[case] size: u32,
+) {
+    let geometry = Geometry {
+        offset,
+        visible,
+        total,
+    };
+    assert_eq!(
+        geometry.thumb(),
+        (start, size),
+        "offset {offset} of {total} in {visible} rows"
+    );
 }
 
-#[test]
-fn a_thumb_row_gives_back_the_offset_that_puts_it_there() {
+#[rstest]
+#[case::above_track(-3, 0)]
+#[case::top(0, 0)]
+#[case::row_one(1, 28)]
+#[case::middle(7, 193)]
+#[case::before_bottom(13, 358)]
+#[case::bottom(14, 385)]
+#[case::past_bottom(20, 385)]
+fn a_thumb_row_gives_back_the_offset_that_puts_it_there(#[case] top: i64, #[case] offset: u32) {
     let geometry = Geometry {
         offset: 0,
         visible: 15,
         total: 400,
     };
-    for (top, offset) in [
-        (-3, 0),
-        (0, 0),
-        (1, 28),
-        (7, 193),
-        (13, 358),
-        (14, 385),
-        (20, 385),
-    ] {
-        assert_eq!(
-            geometry.offset_for_top(top),
-            offset,
-            "offset_for_top({top})"
-        );
-    }
+    assert_eq!(
+        geometry.offset_for_top(top),
+        offset,
+        "offset_for_top({top})"
+    );
 }
 
 #[test]
@@ -101,33 +101,25 @@ fn a_press_lands_on_the_thumb_with_its_grab_row_or_on_the_track() {
     assert_eq!(press(thumb, 10), Press::Track { above: false });
 }
 
-#[test]
-fn the_bar_holds_then_fades_in_four_steps_then_goes() {
+#[rstest]
+#[case::touch_start(0, Shade::Rest)]
+#[case::hold_end(799, Shade::Rest)]
+#[case::fade_step_1_start(800, Shade::Fading(1))]
+#[case::fade_step_1_end(849, Shade::Fading(1))]
+#[case::fade_step_2_start(850, Shade::Fading(2))]
+#[case::fade_step_2_end(899, Shade::Fading(2))]
+#[case::fade_step_3_start(900, Shade::Fading(3))]
+#[case::fade_step_3_end(949, Shade::Fading(3))]
+#[case::fade_step_4_start(950, Shade::Fading(4))]
+#[case::fade_step_4_end(999, Shade::Fading(4))]
+#[case::hidden_at_fade_end(1000, Shade::Hidden)]
+#[case::hidden_long_after(5000, Shade::Hidden)]
+fn the_bar_holds_then_fades_in_four_steps_then_goes(#[case] elapsed_ms: u64, #[case] want: Shade) {
     let t0 = Instant::now();
     let mut fade = Fade::default();
     assert_eq!(fade.shade(t0, Highlight::Unlit), Shade::Hidden);
     fade.touch(t0);
-    let shades: Vec<Shade> = [0, 799, 800, 849, 850, 899, 900, 949, 950, 999, 1000, 5000]
-        .into_iter()
-        .map(|at| fade.shade(t0 + ms(at), Highlight::Unlit))
-        .collect();
-    assert_eq!(
-        shades,
-        [
-            Shade::Rest,
-            Shade::Rest,
-            Shade::Fading(1),
-            Shade::Fading(1),
-            Shade::Fading(2),
-            Shade::Fading(2),
-            Shade::Fading(3),
-            Shade::Fading(3),
-            Shade::Fading(4),
-            Shade::Fading(4),
-            Shade::Hidden,
-            Shade::Hidden,
-        ]
-    );
+    assert_eq!(fade.shade(t0 + ms(elapsed_ms), Highlight::Unlit), want);
 }
 
 #[test]

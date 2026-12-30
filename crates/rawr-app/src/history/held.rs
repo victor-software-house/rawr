@@ -1,7 +1,6 @@
 //! Per-list held transcript entries, gap accounting, and window trimming.
 
-use std::collections::BTreeMap;
-use std::mem;
+use std::{collections::BTreeMap, mem};
 
 use rawr_core::facts::{EntryId, KEEP, List, Said, Way};
 
@@ -68,59 +67,67 @@ impl Held {
         stale: &mut Vec<EntryId>,
     ) -> Vec<Said> {
         let before = mem::replace(&mut self.seen, total);
-        if kept.is_empty() {
-            self.gaps.clear();
-            self.older = older;
-            return incoming;
-        }
-        if !older {
-            self.older = false;
-        }
-        let (Some(newest_held), Some(newest_new)) = (
+        match (
             kept.last().map(|said| said.id),
             incoming.last().map(|said| said.id),
-        ) else {
-            return kept;
-        };
-        // A transcript written again numbers its entries again.
-        if newest_new < newest_held {
-            stale.extend(kept.iter().map(|said| said.id));
-            self.gaps.clear();
-            self.older = older;
-            // A page in flight reads the old numbering.
-            self.flight = None;
-            self.epoch += 1;
-            self.view = None;
-            self.stalled = None;
-            return incoming;
-        }
-        let oldest_new = incoming.first().map(|said| said.id);
-        let incoming_len = incoming.len();
-        let mut all: BTreeMap<EntryId, Said> =
-            kept.into_iter().map(|said| (said.id, said)).collect();
-        let mut shared = false;
-        for said in incoming {
-            if let Some(held) = all.get(&said.id) {
-                shared = true;
-                if *held != said {
-                    stale.push(said.id);
-                }
+        ) {
+            (None, Some(_) | None) => {
+                self.gaps.clear();
+                self.older = older;
+                incoming
             }
-            all.insert(said.id, said);
+            (Some(_), None) => {
+                if !older {
+                    self.older = false;
+                }
+                kept
+            }
+            (Some(newest_held), Some(newest_new)) if newest_new < newest_held => {
+                // A transcript written again numbers its entries again.
+                stale.extend(kept.iter().map(|said| said.id));
+                self.gaps.clear();
+                self.older = older;
+                // A page in flight reads the old numbering.
+                self.flight = None;
+                self.epoch += 1;
+                self.view = None;
+                self.stalled = None;
+                incoming
+            }
+            (Some(newest_held), Some(_)) => {
+                if !older {
+                    self.older = false;
+                }
+                let oldest_new = incoming.first().map(|said| said.id);
+                let incoming_len = incoming.len();
+                let mut all: BTreeMap<EntryId, Said> =
+                    kept.into_iter().map(|said| (said.id, said)).collect();
+                let mut shared = false;
+                for said in incoming {
+                    if let Some(held) = all.get(&said.id) {
+                        shared = true;
+                        if *held != said {
+                            stale.push(said.id);
+                        }
+                    }
+                    all.insert(said.id, said);
+                }
+                // Facts that share no entry with the held ones may leave
+                // entries between them, which a page will tell.
+                if !shared && oldest_new.is_some_and(|oldest| oldest > newest_held) {
+                    // Two readings of the whole transcript tell how many are
+                    // between.
+                    let between = before
+                        .zip(total)
+                        .map_or(0, |(before, total)| total.saturating_sub(before));
+                    self.gaps
+                        .insert(newest_held, between.saturating_sub(incoming_len));
+                }
+                let mut merged: Vec<Said> = all.into_values().collect();
+                self.trim(&mut merged, Way::Newer, None, stale);
+                merged
+            }
         }
-        // Facts that share no entry with the held ones may leave entries
-        // between them, which a page will tell.
-        if !shared && oldest_new.is_some_and(|oldest| oldest > newest_held) {
-            // Two readings of the whole transcript tell how many are between.
-            let between = before
-                .zip(total)
-                .map_or(0, |(before, total)| total.saturating_sub(before));
-            self.gaps
-                .insert(newest_held, between.saturating_sub(incoming_len));
-        }
-        let mut merged: Vec<Said> = all.into_values().collect();
-        self.trim(&mut merged, Way::Newer, None, stale);
-        merged
     }
 
     /// Joins the page `entries`, the answer to `ask`, to `mine`.
@@ -200,7 +207,10 @@ impl Held {
         // The newest held entry older than the page, and the oldest newer.
         let below = mine.partition_point(|said| said.id < first);
         let end = mine.partition_point(|said| said.id <= last);
-        let older_held = below.checked_sub(1).map(|at| mine[at].id);
+        let older_held = below
+            .checked_sub(1)
+            .and_then(|at| mine.get(at))
+            .map(|said| said.id);
         let newer_held = mine.get(end).map(|said| said.id);
         let fresh = collect_fresh(mine, entries, &mut stale);
         let fresh_in = |from: Option<EntryId>, to: Option<EntryId>| {
@@ -211,9 +221,10 @@ impl Held {
                 })
                 .count()
         };
-        let first_held = below < end && mine[below].id == first;
-        let last_held = below < end && mine[end - 1].id == last;
-        if below == end {
+        let spanned = mine.get(below..end).unwrap_or_default();
+        let first_held = spanned.first().is_some_and(|said| said.id == first);
+        let last_held = spanned.last().is_some_and(|said| said.id == last);
+        if spanned.is_empty() {
             // No held entry is in the page: it lies in one gap.
             let missing = match older_held {
                 Some(newest) => self.gaps.get(&newest).copied().unwrap_or(0),
@@ -238,17 +249,18 @@ impl Held {
             if newer_held.is_some() {
                 self.gaps.insert(last, up);
             }
-        } else {
+        } else if let Some((newest_inside, between)) = spanned.split_last() {
+            let oldest_inside = between.first().unwrap_or(newest_inside).id;
+            let newest_inside = newest_inside.id;
             // The page reaches held entries, which close the gaps it spans.
             if !first_held && let Some(newest) = older_held {
                 let missing = self.gaps.get(&newest).copied().unwrap_or(0);
-                let filled = fresh_in(None, Some(mine[below].id));
+                let filled = fresh_in(None, Some(oldest_inside));
                 self.gaps.insert(newest, missing.saturating_sub(filled));
             }
-            for held in &mine[below..end - 1] {
+            for held in between {
                 self.gaps.remove(&held.id);
             }
-            let newest_inside = mine[end - 1].id;
             if !last_held && let Some(missing) = self.gaps.remove(&newest_inside) {
                 let filled = fresh_in(Some(newest_inside), None);
                 self.gaps.insert(last, missing.saturating_sub(filled));
@@ -334,14 +346,16 @@ impl Held {
             .filter(|at| reading != Some(*at))
             .take(excess)
         {
-            gone[at] = true;
+            if let Some(slot) = gone.get_mut(at) {
+                *slot = true;
+            }
         }
         // The entries left, and a gap after the newest of those below each run
         // dropped, which takes in the gaps inside the run.
         let mut kept: Vec<Said> = Vec::with_capacity(len);
         let mut dropped = 0;
-        for (at, said) in mem::take(mine).into_iter().enumerate() {
-            if gone[at] {
+        for (said, is_gone) in mem::take(mine).into_iter().zip(gone) {
+            if is_gone {
                 dropped += 1 + self.gaps.remove(&said.id).unwrap_or(0);
                 stale.push(said.id);
                 continue;
@@ -367,9 +381,12 @@ fn collect_fresh(mine: &mut [Said], entries: Vec<Said>, stale: &mut Vec<EntryId>
         match mine.binary_search_by_key(&said.id, |held| held.id) {
             // The facts' entry is the live one, unless it lacks a result.
             Ok(at) => {
-                if mine[at].result.is_none() && said.result.is_some() {
+                if let Some(held) = mine.get_mut(at)
+                    && held.result.is_none()
+                    && said.result.is_some()
+                {
                     stale.push(said.id);
-                    mine[at] = said;
+                    *held = said;
                 }
             }
             Err(_) => fresh.push(said),

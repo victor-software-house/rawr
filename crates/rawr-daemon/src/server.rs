@@ -9,20 +9,23 @@ mod state;
 pub(crate) mod suspend;
 mod workers;
 
-use std::fs::{self, File};
-use std::io::{self, Write};
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::UnixListener;
-use std::sync::{Arc, mpsc};
-use std::thread;
-use std::time::Duration;
+use std::{
+    fs::{self, File, Permissions},
+    io::{self, Write},
+    os::unix::{fs::PermissionsExt, net::UnixListener},
+    sync::{Arc, mpsc},
+    thread,
+    time::Duration,
+};
 
 use anyhow::{Context, Result, bail};
 #[cfg(test)]
 use dispatch::resume_answer;
 use mux::Mux;
-use rawr_core::config::Config;
-use rawr_core::protocol::{FromDaemon, Reach, folder, socket};
+use rawr_core::{
+    config::Config,
+    protocol::{FromDaemon, Reach, folder, socket},
+};
 use rustix::process::setsid;
 #[cfg(test)]
 use state::{Client, Handoff, QUEUE, State, expire};
@@ -46,7 +49,7 @@ pub fn run() -> Result<()> {
     let _ = setsid();
     let dir = folder()?;
     fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))
+    fs::set_permissions(&dir, Permissions::from_mode(0o700))
         .with_context(|| format!("restrict {}", dir.display()))?;
     let lock = File::create(dir.join("daemon.lock")).context("open daemon.lock")?;
     if lock.try_lock().is_err() {
@@ -56,7 +59,7 @@ pub fn run() -> Result<()> {
     // The lock is held, so a socket file left behind belongs to no daemon.
     let _ = fs::remove_file(&path);
     let listener = UnixListener::bind(&path).with_context(|| format!("bind {}", path.display()))?;
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
+    fs::set_permissions(&path, Permissions::from_mode(0o600))
         .with_context(|| format!("restrict {}", path.display()))?;
     listener
         .set_nonblocking(true)
@@ -73,11 +76,11 @@ pub fn run() -> Result<()> {
         thread::spawn(move || watch_closed(&hub));
     }
     if let Ok(config) = Config::load()
-        && config.suspend.after.is_some()
+        && let Some(threshold) = config.suspend.after
     {
         let hub = Arc::clone(&hub);
-        let suspend_config = config.suspend;
-        thread::spawn(move || suspend::run_auto_suspend(&hub, &suspend_config));
+        let grace = config.suspend.grace;
+        thread::spawn(move || suspend::run_auto_suspend(&hub, threshold, grace));
     }
     let mut out = io::stdout();
     writeln!(out, "ready").context("say ready")?;
@@ -90,7 +93,7 @@ pub fn run() -> Result<()> {
 }
 
 /// Follows Rex for as long as the daemon runs, again after each end.
-fn follow(hub: &Hub) {
+fn follow(hub: &Hub) -> ! {
     loop {
         let (send, receive) = mpsc::channel();
         let feed = thread::spawn(move || feed::run(&send));
@@ -126,7 +129,7 @@ fn follow(hub: &Hub) {
 
 /// Reads the sessions whose pane was closed every [`feed::CLOSED_EVERY`] while
 /// at least one full client is connected, and sleeps indefinitely otherwise.
-fn watch_closed(hub: &Hub) {
+fn watch_closed(hub: &Hub) -> ! {
     loop {
         hub.closed_gate.wait_until_needed();
         let closed = feed::recent().unwrap_or_default();

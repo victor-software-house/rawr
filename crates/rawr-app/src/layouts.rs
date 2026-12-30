@@ -6,8 +6,10 @@
 //! between frames, the age, the fold marker and the bar under the pointer,
 //! is not kept: the view draws it over the kept rows.
 
-use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+};
 
 use ratatui::text::Line;
 use rawr_core::facts::EntryId;

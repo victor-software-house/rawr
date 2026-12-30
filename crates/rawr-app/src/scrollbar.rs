@@ -10,11 +10,9 @@
 
 use std::time::{Duration, Instant};
 
-use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use ratatui::{buffer::Buffer, layout::Rect};
 
-use crate::state::Focus;
-use crate::theme;
+use crate::{state::Focus, theme};
 
 /// How long the bar stays in full once nothing holds it.
 pub(crate) const HOLD: Duration = Duration::from_millis(800);
@@ -95,24 +93,20 @@ impl Geometry {
     /// The first line in view for a thumb whose first row is `top`, which may
     /// lie outside the track: the inverse of [`Geometry::thumb`].
     pub(crate) fn offset_for_top(&self, top: i64) -> u32 {
-        if !self.has_room() {
+        if !self.has_room() || top <= 0 {
             return 0;
         }
         let room = i64::from(self.visible) - i64::try_from(self.size()).unwrap_or(0);
         let scrollable = i64::from(self.total - self.visible);
         let line = |lines: i64| u32::try_from(lines).unwrap_or(u32::MAX);
-        if top <= 0 || room == 0 {
-            return 0;
-        }
-        if top >= room {
-            return line(scrollable);
-        }
-        let offset = (2 * top * scrollable + room) / (2 * room);
-        line(if scrollable < 2 {
-            offset
+        if room == 0 {
+            0
+        } else if top >= room {
+            line(scrollable)
         } else {
-            offset.clamp(1, scrollable - 1)
-        })
+            let offset = (2 * top * scrollable + room) / (2 * room);
+            line(if scrollable < 2 { offset } else { offset.clamp(1, scrollable - 1) })
+        }
     }
 }
 
@@ -179,21 +173,21 @@ impl Fade {
 
     /// How the bar draws at `now`, lit while hovered or held.
     pub(crate) fn shade(&self, now: Instant, highlight: Highlight) -> Shade {
-        if highlight == Highlight::Lit {
-            return Shade::Lit;
-        }
-        let Some(used) = self.used else {
-            return Shade::Hidden;
-        };
-        let idle = now.saturating_duration_since(used);
-        if idle < HOLD {
-            Shade::Rest
-        } else if idle < HOLD + FADE {
-            let step =
-                idle.saturating_sub(HOLD).as_millis() / (FADE.as_millis() / u128::from(STEPS));
-            Shade::Fading(u8::try_from(step).map_or(STEPS, |step| step + 1).min(STEPS))
-        } else {
-            Shade::Hidden
+        match (highlight, self.used) {
+            (Highlight::Lit, Some(_) | None) => Shade::Lit,
+            (Highlight::Unlit, None) => Shade::Hidden,
+            (Highlight::Unlit, Some(used)) => {
+                let idle = now.saturating_duration_since(used);
+                if idle < HOLD {
+                    Shade::Rest
+                } else if idle < HOLD + FADE {
+                    let step = idle.saturating_sub(HOLD).as_millis()
+                        / (FADE.as_millis() / u128::from(STEPS));
+                    Shade::Fading(u8::try_from(step).map_or(STEPS, |step| step + 1).min(STEPS))
+                } else {
+                    Shade::Hidden
+                }
+            }
         }
     }
 
@@ -208,7 +202,7 @@ impl Fade {
         let step = FADE / u32::from(STEPS);
         (idle < HOLD + FADE).then(|| {
             let next = idle.saturating_sub(HOLD).as_millis() / step.as_millis() + 1;
-            used + HOLD + step * u32::try_from(next).unwrap_or(u32::from(STEPS))
+            used + HOLD + step * u32::try_from(next).unwrap_or_else(|_| u32::from(STEPS))
         })
     }
 }

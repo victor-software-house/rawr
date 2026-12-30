@@ -1,12 +1,16 @@
 //! Pane list merging, filtering, selection, and session resolution.
 
-use rawr_core::protocol::{Focus, Pane};
-use rawr_core::session::{Agent, is_scratch};
-use rawr_core::status::Status;
+use rawr_core::{
+    protocol::{Focus, Pane},
+    session::{Agent, is_scratch},
+    status::Status,
+};
 
-use super::App;
-use super::model::{
-    Action, Link, Listed, lists, newest, opened_block, opened_pane, passes, rank, session_in,
+use super::{
+    App,
+    model::{
+        Action, Link, Listed, lists, newest, opened_block, opened_pane, passes, rank, session_in,
+    },
 };
 
 impl App {
@@ -24,12 +28,8 @@ impl App {
         // A stand-in opens on the pane's sessions when it lists them, else on
         // the session.
         if first && self.is_stand_in() {
-            let focus = if self.lists_sessions() {
-                Focus::Sessions
-            } else {
-                Focus::Session
-            };
-            (self.focus, self.lead, self.back) = (focus, focus, focus);
+            let focus = if self.lists_sessions() { Focus::Sessions } else { Focus::Session };
+            (self.view.focus, self.lead, self.back) = (focus, focus, focus);
         }
     }
 
@@ -88,9 +88,12 @@ impl App {
         if let Some(place) =
             followed.and_then(|id| self.selected().and_then(|pane| session_in(pane, &id)))
         {
-            self.session = place;
+            self.view.session = place;
         }
-        self.session = self.session.min(self.session_count().saturating_sub(1));
+        self.view.session = self
+            .view
+            .session
+            .min(self.session_count().saturating_sub(1));
     }
 
     fn session_count(&self) -> usize {
@@ -148,11 +151,7 @@ impl App {
             .filter(|(_, (agent, _))| passes(filter, &format!("{} {}", agent.title, agent.cwd)))
             .map(|(index, (agent, _))| (index, is_scratch(agent)))
             .partition(|(_, scratch)| *scratch);
-        let shown = if self.show_scratch {
-            scratch
-        } else {
-            Vec::new()
-        };
+        let shown = if self.view.show_scratch { scratch } else { Vec::new() };
         titled
             .into_iter()
             .chain(shown)
@@ -175,7 +174,7 @@ impl App {
     /// The session `r` resumes: the one shown, or the selected pane's newest
     /// that no running Claude has open.
     fn chosen(&self) -> Option<Agent> {
-        match self.focus {
+        match self.view.focus {
             Focus::Search => self
                 .results
                 .get(self.result)
@@ -183,7 +182,7 @@ impl App {
                 .map(|hit| hit.agent.clone()),
             Focus::Sessions | Focus::Session => self
                 .selected()
-                .and_then(|pane| pane.sessions.get(self.session))
+                .and_then(|pane| pane.sessions.get(self.view.session))
                 .filter(|(_, live)| !live)
                 .map(|(agent, _)| agent.clone()),
             Focus::Panes => self.selected().and_then(|pane| {
@@ -239,7 +238,7 @@ impl App {
         self.opened.retain(|agent| agent.session_id != id);
         self.merge();
         if self.selected().map(|pane| pane.block_id.clone()) != before {
-            self.session = self.first_session();
+            self.view.session = self.first_session();
             self.reset_scroll(Focus::Sessions);
             self.reset_scroll(Focus::Session);
         }
@@ -265,29 +264,30 @@ impl App {
     /// Suspends the selected live pane into a stand-in, confirming force on a
     /// second `s` press after a prompt-draft refusal.
     pub(super) fn suspend(&mut self) -> Action {
-        if self.is_stand_in() {
-            return Action::None;
-        }
-        let Some(pane) = self.selected() else {
+        let Some(block_id) = self
+            .selected()
+            .filter(|pane| {
+                !self.is_stand_in()
+                    && !pane.closed
+                    && !pane.opened
+                    && pane.status != Status::Stopped
+            })
+            .map(|pane| pane.block_id.clone())
+        else {
             return Action::None;
         };
-        if pane.closed || pane.opened || pane.status == Status::Stopped {
-            return Action::None;
-        }
-        let block_id = pane.block_id.clone();
-        let force = self.pending_force_suspend.as_deref() == Some(block_id.as_str());
-        self.pending_force_suspend = None;
+        let force = self.pending_force_suspend.take().as_deref() == Some(block_id.as_str());
         Action::Suspend { block_id, force }
     }
 
     /// The session the session column shows: the search hit, or the
     /// selected session of the selected pane.
     pub(crate) fn current(&self) -> Option<&Agent> {
-        match self.focus {
+        match self.view.focus {
             Focus::Search => self.results.get(self.result).map(|hit| &hit.agent),
             Focus::Panes | Focus::Sessions | Focus::Session => self
                 .selected()
-                .and_then(|pane| pane.sessions.get(self.session))
+                .and_then(|pane| pane.sessions.get(self.view.session))
                 .map(|(agent, _)| agent),
         }
     }

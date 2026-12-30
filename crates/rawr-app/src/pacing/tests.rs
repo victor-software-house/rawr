@@ -1,9 +1,13 @@
-use std::mem;
-use std::time::{Duration, Instant};
+use std::{
+    mem,
+    time::{Duration, Instant},
+};
+
+use rstest::rstest;
 
 use super::{
     BEAT_REPORTS, BEAT_STEP, Clock, FPS, Focus, Motion, Pacer, Report, Wait, Wake, WheelBeat,
-    WheelQueue, state,
+    WheelQueue,
 };
 
 /// Lines one wheel report moves in these tests.
@@ -182,11 +186,7 @@ fn play_scene(
     for _ in 0..100_000 {
         let spinner = (now < t0 + scene.spinner_until)
             .then(|| t0 + SPIN * u32::try_from(spin_at(now) + 1).expect("a small number"));
-        let motion = if now < t0 + scene.moving_until {
-            Motion::Moving
-        } else {
-            Motion::Still
-        };
+        let motion = if now < t0 + scene.moving_until { Motion::Moving } else { Motion::Still };
         let wait = pacer.wait(motion, &[spinner]);
         let next = script.peek().map(|input| input.0);
         let (at, by_input) = match (next, wait) {
@@ -217,7 +217,7 @@ fn play_scene(
             moving: at < t0 + scene.moving_until,
         };
         if let Some(moves) = pacer.wake(&wake) {
-            frames.push((at, moves[state::slot(Focus::Session)]));
+            frames.push((at, *moves.get(Focus::Session)));
             drawn_spin = spin_at(at);
         }
         now = at;
@@ -391,6 +391,24 @@ fn held_wheel(
         .collect()
 }
 
+/// The beat knows the stream after `BEAT_REPORTS` reports, and moves later
+/// by `BEAT_STEP` a frame.
+const HELD_IN_PLACE: usize = 24;
+
+/// The first report sets the clock, so it lands mid-band: without the beat,
+/// later reports fall either side of the tick.
+fn jitter_both_ways(i: u32) -> Duration {
+    if i == 0 {
+        Duration::from_micros(50)
+    } else {
+        jitter(i, Duration::from_micros(100))
+    }
+}
+
+fn jitter_late_only(i: u32) -> Duration {
+    jitter(i, Duration::from_millis(2))
+}
+
 /// A wheel held at 4 ms, twice as fast as the 8 ms clock. With the tick on a
 /// report, a few microseconds of jitter put that report in this frame or the
 /// next, so the frames took one report, then three.
@@ -401,41 +419,24 @@ fn held_wheel(
 /// A second hold after a rest starts from the first one's spacing on its first
 /// report, so with reads 50 µs either way it is even from its first frame of
 /// the clock.
-#[test]
-fn a_held_wheel_twice_as_fast_as_the_clock_moves_two_reports_a_frame() {
+#[rstest]
+#[case::fifty_us_either_way(jitter_both_ways, 0)]
+#[case::up_to_two_ms_late(jitter_late_only, HELD_IN_PLACE / 2)]
+fn a_held_wheel_twice_as_fast_as_the_clock_moves_two_reports_a_frame(
+    #[case] late: fn(u32) -> Duration,
+    #[case] even_from: usize,
+) {
     let spacing = Duration::from_millis(4);
     let reports = 375;
-    // The beat knows the stream after `BEAT_REPORTS` reports, and moves later
-    // by `BEAT_STEP` a frame.
-    let in_place = 24;
     let settled = |steps: &[i64], from: usize| steps[from..steps.len() - 1].iter().all(|&n| n == 2);
-    // The first report sets the clock, so it lands mid-band: without the beat,
-    // later reports fall either side of the tick.
-    let both_ways = |i: u32| {
-        if i == 0 {
-            Duration::from_micros(50)
-        } else {
-            jitter(i, Duration::from_micros(100))
-        }
-    };
-    let late_only = |i: u32| jitter(i, Duration::from_millis(2));
-    let both_ways: &dyn Fn(u32) -> Duration = &both_ways;
-    for (name, late, even_from) in [
-        ("50 µs either way", both_ways, 0),
-        ("up to 2 ms late", &late_only, in_place / 2),
-    ] {
-        let mut beat = WheelBeat::default();
-        let first = held_wheel(&mut beat, spacing, reports, late);
-        assert!(settled(&first, in_place), "{name}: {first:?}");
-        assert_eq!(first.iter().sum::<i64>(), i64::from(reports) - 1, "{name}");
-        // The second hold starts on its first report with the first hold's
-        // spacing and jitter.
-        let second = held_wheel(&mut beat, spacing, reports, |i| late(i + reports));
-        assert!(
-            settled(&second, even_from),
-            "{name}, second hold: {second:?}"
-        );
-    }
+    let mut beat = WheelBeat::default();
+    let first = held_wheel(&mut beat, spacing, reports, late);
+    assert!(settled(&first, HELD_IN_PLACE), "{first:?}");
+    assert_eq!(first.iter().sum::<i64>(), i64::from(reports) - 1);
+    // The second hold starts on its first report with the first hold's
+    // spacing and jitter.
+    let second = held_wheel(&mut beat, spacing, reports, |i| late(i + reports));
+    assert!(settled(&second, even_from), "second hold: {second:?}");
 }
 
 /// A wheel held at the clock's own rate gives each frame one report, and the
@@ -465,11 +466,7 @@ fn a_wheel_held_at_the_clock_rate_waits_for_an_even_tick() {
         }
     };
     let late = |i: u32| {
-        if i % 8 == 5 {
-            jitter(i, Duration::from_millis(2))
-        } else {
-            both_ways(i)
-        }
+        if i % 8 == 5 { jitter(i, Duration::from_millis(2)) } else { both_ways(i) }
     };
     let frames = held_wheel_frames(&mut WheelBeat::default(), period, reports, late);
     assert_eq!(
@@ -693,7 +690,7 @@ fn only_a_frame_the_wheel_moves_spins() {
     pacer.wake(&wake);
     let next = pacer.clock.next();
     assert_eq!(pacer.wait(Motion::Still, &[None]), None);
-    pacer.queues[state::slot(Focus::Session)].push(LINES, t0 + ms(2));
+    pacer.queues.get_mut(Focus::Session).push(LINES, t0 + ms(2));
     assert_eq!(
         pacer.wait(Motion::Still, &[Some(next + ms(5))]),
         Some(Wait {

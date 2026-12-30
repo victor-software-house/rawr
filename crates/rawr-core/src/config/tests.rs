@@ -1,18 +1,16 @@
-use std::{fs, process};
-
-use ctl_core::indoc;
+use ctl_core::input::InputError;
+use ctl_fixture::suite;
+use indoc::{formatdoc, indoc};
+use rstest::rstest;
 
 use super::*;
 
 /// Loads `text` as the config file `config.yaml` in a folder of its own.
 fn load(name: &str, text: &str) -> Result<Config> {
-    let dir = env::temp_dir().join(format!("rawr-config-{name}-{}", process::id()));
-    fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("config.yaml");
-    fs::write(&path, text).unwrap();
-    let loaded = Config::load_from(&path);
-    fs::remove_dir_all(&dir).unwrap();
-    loaded
+    let suite = suite!();
+    let root = suite.scenario(name);
+    let path = root.file("config.yaml", text);
+    Config::load_from(&path)
 }
 
 fn seconds(count: u64) -> Duration {
@@ -21,8 +19,9 @@ fn seconds(count: u64) -> Duration {
 
 #[test]
 fn an_absent_file_holds_the_defaults() {
-    let dir = env::temp_dir().join(format!("rawr-config-absent-{}", process::id()));
-    let config = Config::load_from(&dir.join("config.yaml")).unwrap();
+    let suite = suite!();
+    let root = suite.scenario("absent");
+    let config = Config::load_from(&root.join("config.yaml")).unwrap();
     assert_eq!(config.history.per_pane, 5);
     assert_eq!(config.restart.wait, seconds(300));
     assert_eq!(config.drain.interrupt, seconds(120));
@@ -129,30 +128,32 @@ fn a_zero_bound_names_the_file_and_line() {
         "},
     )
     .unwrap_err()
-    .to_string();
-    assert!(error.contains("config.yaml:2:"), "{error}");
-    assert!(error.contains("history.per_pane"), "{error}");
+    .downcast::<InputError>()
+    .expect("an InputError");
+    assert!(error.name.ends_with("config.yaml"), "{}", error.name);
+    assert_eq!(error.problems.len(), 1);
+    let problem = error.problems.first().expect("a problem");
+    assert_eq!(problem.line, Some(2));
+    assert_eq!(problem.field, "history.per_pane");
+    assert_eq!(problem.message, "must be at least 1");
 }
 
-#[test]
-fn a_bad_duration_names_the_file_and_line() {
-    for (name, value) in [
-        ("none", "0s"),
-        ("minus", "-5m"),
-        ("unit", "5"),
-        ("word", "soon"),
-    ] {
-        let error = load(
-            name,
-            &indoc::formatdoc! {"
-                restart:
-                  wait: {value}
-            "},
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(error.contains("config.yaml:2:"), "{value}: {error}");
-    }
+#[rstest]
+#[case::none("none", "0s")]
+#[case::minus("minus", "-5m")]
+#[case::unit("unit", "5")]
+#[case::word("word", "soon")]
+fn a_bad_duration_names_the_file_and_line(#[case] name: &str, #[case] value: &str) {
+    let error = load(
+        name,
+        &formatdoc! {"
+            restart:
+              wait: {value}
+        "},
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("config.yaml:2:"), "{value}: {error}");
 }
 
 #[test]
@@ -178,7 +179,7 @@ fn suspend_defaults_disable_auto_suspend_and_set_five_second_grace() {
 }
 
 #[test]
-fn suspend_parses_after_and_grace_and_rejects_zero() {
+fn suspend_parses_after_and_grace() {
     let config = load(
         "suspend-values",
         indoc! {"
@@ -190,36 +191,47 @@ fn suspend_parses_after_and_grace_and_rejects_zero() {
     .unwrap();
     assert_eq!(config.suspend.after, Some(seconds(24 * 3600)));
     assert_eq!(config.suspend.grace, seconds(10));
+}
 
-    for (name, body) in [
-        (
-            "suspend-zero-after",
-            indoc! {"
-                suspend:
-                  after: 0s
-            "},
-        ),
-        (
-            "suspend-zero-grace",
-            indoc! {"
-                suspend:
-                  grace: 0s
-            "},
-        ),
-    ] {
-        let error = load(name, body).unwrap_err().to_string();
-        assert!(error.contains("config.yaml:2:"), "{name}: {error}");
-    }
+#[rstest]
+#[case::zero_after(
+    "suspend-zero-after",
+    indoc! {"
+        suspend:
+          after: 0s
+    "}
+)]
+#[case::zero_grace(
+    "suspend-zero-grace",
+    indoc! {"
+        suspend:
+          grace: 0s
+    "}
+)]
+fn suspend_rejects_zero_duration_in_yaml(#[case] name: &str, #[case] body: &str) {
+    let error = load(name, body).unwrap_err().to_string();
+    assert!(error.contains("config.yaml:2:"), "{name}: {error}");
+}
 
-    let invalid = Suspend {
-        after: Some(Duration::ZERO),
-        grace: Duration::from_secs(5),
-    };
-    let _ = invalid.validate().unwrap_err();
-
-    let zero_grace = Suspend {
-        after: None,
-        grace: Duration::ZERO,
-    };
-    let _ = zero_grace.validate().unwrap_err();
+#[rstest]
+#[case::zero_after(Some(Duration::ZERO), Duration::from_secs(5), "after")]
+#[case::zero_grace(None, Duration::ZERO, "grace")]
+fn suspend_validation_rejects_zero_duration(
+    #[case] after: Option<Duration>,
+    #[case] grace: Duration,
+    #[case] expected_field: &str,
+) {
+    let suspend = Suspend { after, grace };
+    let report = suspend.validate().expect_err("zero duration is refused");
+    let entries: Vec<(String, String)> = report
+        .iter()
+        .map(|(path, err)| (path.to_string(), err.message().to_owned()))
+        .collect();
+    assert_eq!(
+        entries,
+        [(
+            expected_field.to_owned(),
+            "must be longer than zero".to_owned(),
+        )]
+    );
 }

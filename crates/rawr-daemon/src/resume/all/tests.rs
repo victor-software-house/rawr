@@ -1,19 +1,16 @@
 //! `rawr resume --all` against a fake Rex server, with the resume of a pane
 //! stood in for by a closure.
 
-use std::path::PathBuf;
-use std::{env, fs, process};
-
 use anyhow::bail;
+use ctl_fixture::{Root, Suite, fixture, suite};
 use rawr_rex::fake::{FakeServer, HANDSHAKE};
 
 use super::*;
 use crate::resume::Place;
 
-const LISTING: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/testdata/rex/resume-all-listing.jsonl"
-));
+fn listing() -> String {
+    fixture!("rex/resume-all-listing.jsonl").text()
+}
 
 const REX_SESSION: &str = "session:0190a000-0000-7000-8000-00000000000a";
 const UNPASTEABLE: &str = "the rawr binary's path has a character a shell could read as syntax";
@@ -43,15 +40,10 @@ fn block(number: usize) -> String {
 /// A state folder of its own with one pane index for each block of the
 /// listing, and one for a block the listing lacks. Every folder exists but
 /// pane 3's. Pane 1 also lists an older session.
-fn state(name: &str, folder: &str) -> PathBuf {
-    let dir = env::temp_dir().join(format!("rawr-resume-all-{name}-{}", process::id()));
-    fs::create_dir_all(&dir).unwrap();
+fn state<'s>(suite: &'s Suite, name: &str, folder: &str) -> Root<'s> {
+    let root = suite.scenario(name);
     for (number, session) in (1..).zip(SESSIONS).chain([(9, SESSIONS[0])]) {
-        let cwd = if number == 3 {
-            "/rawr-no-such-folder"
-        } else {
-            folder
-        };
+        let cwd = if number == 3 { "/rawr-no-such-folder" } else { folder };
         let mut entries = vec![serde_json::json!({
             "session_id": session, "cwd": cwd, "transcript": "/work/t.jsonl",
         })];
@@ -62,14 +54,14 @@ fn state(name: &str, folder: &str) -> PathBuf {
             }));
         }
         let index = serde_json::json!({ "entries": entries });
-        fs::write(index_file(&dir, number), index.to_string()).unwrap();
+        root.file(index_name(number), index.to_string());
     }
-    dir
+    root
 }
 
-/// The index file of pane `number` in `state`.
-fn index_file(state: &Path, number: usize) -> PathBuf {
-    state.join(format!("0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f0{number}.json"))
+/// The index file name of pane `number`.
+fn index_name(number: usize) -> String {
+    format!("0190f3a2-7c41-7e10-8b2d-5d9e6a4c1f0{number}.json")
 }
 
 fn row(number: usize, outcome: Fate, reason: Option<&str>) -> Row {
@@ -92,35 +84,30 @@ fn pane_resumed(session: &SessionId, block: &BlockId) -> Resumed {
 
 #[test]
 fn every_pane_is_resumed_or_skipped_with_its_reason_and_one_failure_does_not_stop_the_rest() {
-    let folder = env::temp_dir();
-    let state = state("all", folder.to_str().unwrap());
+    let suite = suite!();
+    let folder = suite.scenario("work");
+    let state = state(&suite, "all", folder.path().to_str().unwrap());
     let live = HashSet::from([SESSIONS[1].to_owned()]);
-    let server = FakeServer::start("resume-all", &[HANDSHAKE, LISTING]);
+    let listing = listing();
+    let server = FakeServer::start("resume-all", &[HANDSHAKE, &listing]);
     let mut client = Client::connect(&server.endpoint).unwrap();
     let mut resumed = Vec::new();
-    let rows = run(&mut client, &state, &live, |session, block| {
+    let rows = run(&mut client, state.path(), &live, |session, block| {
         resumed.push((session.to_string(), block.rex_id()));
-        if session.as_str() == SESSIONS[3] {
-            return Err(PaneOnlyRefused(OTHER_PROGRAM.to_owned()).into());
-        }
-        if session.as_str() == SESSIONS[4] {
-            bail!("the Rex server refused the call");
-        }
-        if session.as_str() == SESSIONS[5] {
-            bail!("claude could not start");
-        }
-        if session.as_str() == SESSIONS[6] {
-            return Err(PaneOnlyRefused(
+        match session.as_str() {
+            s if s == SESSIONS[3] => Err(PaneOnlyRefused(OTHER_PROGRAM.to_owned()).into()),
+            s if s == SESSIONS[4] => bail!("the Rex server refused the call"),
+            s if s == SESSIONS[5] => bail!("claude could not start"),
+            s if s == SESSIONS[6] => Err(PaneOnlyRefused(
                 "the pane's own shell left its prompt while rawr typed".to_owned(),
             )
-            .into());
+            .into()),
+            _ => Ok(pane_resumed(session, block)),
         }
-        Ok(pane_resumed(session, block))
     })
     .unwrap();
     drop(client);
     server.finish();
-    fs::remove_dir_all(&state).unwrap();
 
     assert_eq!(
         rows[..4],
@@ -163,26 +150,27 @@ fn every_pane_is_resumed_or_skipped_with_its_reason_and_one_failure_does_not_sto
 
 #[test]
 fn a_corrupt_index_is_a_failed_row_and_a_session_newest_in_two_panes_resumes_once() {
-    let folder = env::temp_dir();
-    let state = state("corrupt", folder.to_str().unwrap());
-    fs::write(index_file(&state, 3), "{ not json").unwrap();
+    let suite = suite!();
+    let folder = suite.scenario("work");
+    let state = state(&suite, "corrupt", folder.path().to_str().unwrap());
+    state.file(index_name(3), "{ not json");
     // Pane 8's newest session is pane 6's.
     let index = serde_json::json!({ "entries": [{
-        "session_id": SESSIONS[5], "cwd": folder, "transcript": "/work/t.jsonl",
+        "session_id": SESSIONS[5], "cwd": folder.path(), "transcript": "/work/t.jsonl",
     }] });
-    fs::write(index_file(&state, 8), index.to_string()).unwrap();
+    state.file(index_name(8), index.to_string());
     let live = HashSet::from([SESSIONS[1].to_owned()]);
-    let server = FakeServer::start("resume-all-corrupt", &[HANDSHAKE, LISTING]);
+    let listing = listing();
+    let server = FakeServer::start("resume-all-corrupt", &[HANDSHAKE, &listing]);
     let mut client = Client::connect(&server.endpoint).unwrap();
     let mut resumed = Vec::new();
-    let rows = run(&mut client, &state, &live, |session, block| {
+    let rows = run(&mut client, state.path(), &live, |session, block| {
         resumed.push((session.to_string(), block.rex_id()));
         Ok(pane_resumed(session, block))
     })
     .unwrap();
     drop(client);
     server.finish();
-    fs::remove_dir_all(&state).unwrap();
 
     assert_eq!(rows.len(), 8, "a block whose ID is no block ID has no row");
     let outcomes: Vec<Fate> = rows.iter().map(|row| row.outcome).collect();
@@ -227,18 +215,20 @@ fn a_corrupt_index_is_a_failed_row_and_a_session_newest_in_two_panes_resumes_onc
 
 #[test]
 fn a_failed_resume_leaves_the_same_session_its_second_pane() {
-    let folder = env::temp_dir();
-    let state = state("failed-first", folder.to_str().unwrap());
+    let suite = suite!();
+    let folder = suite.scenario("work");
+    let state = state(&suite, "failed-first", folder.path().to_str().unwrap());
     // Pane 8's newest session is pane 6's.
     let index = serde_json::json!({ "entries": [{
-        "session_id": SESSIONS[5], "cwd": folder, "transcript": "/work/t.jsonl",
+        "session_id": SESSIONS[5], "cwd": folder.path(), "transcript": "/work/t.jsonl",
     }] });
-    fs::write(index_file(&state, 8), index.to_string()).unwrap();
+    state.file(index_name(8), index.to_string());
     let live = HashSet::from([SESSIONS[1].to_owned()]);
-    let server = FakeServer::start("resume-all-failed-first", &[HANDSHAKE, LISTING]);
+    let listing = listing();
+    let server = FakeServer::start("resume-all-failed-first", &[HANDSHAKE, &listing]);
     let mut client = Client::connect(&server.endpoint).unwrap();
     let mut tried = Vec::new();
-    let rows = run(&mut client, &state, &live, |session, target| {
+    let rows = run(&mut client, state.path(), &live, |session, target| {
         tried.push(target.rex_id());
         if target.rex_id() == block(6) {
             bail!("claude could not start");
@@ -248,7 +238,6 @@ fn a_failed_resume_leaves_the_same_session_its_second_pane() {
     .unwrap();
     drop(client);
     server.finish();
-    fs::remove_dir_all(&state).unwrap();
 
     assert_eq!(
         rows[5],
@@ -261,24 +250,30 @@ fn a_failed_resume_leaves_the_same_session_its_second_pane() {
 
 #[test]
 fn only_a_pane_that_needs_the_typing_is_skipped_for_a_binary_path_rawr_cannot_paste() {
-    let folder = env::temp_dir();
-    let state = state("exe", folder.to_str().unwrap());
-    let server = FakeServer::start("resume-all-exe", &[HANDSHAKE, LISTING]);
+    let suite = suite!();
+    let folder = suite.scenario("work");
+    let state = state(&suite, "exe", folder.path().to_str().unwrap());
+    let listing = listing();
+    let server = FakeServer::start("resume-all-exe", &[HANDSHAKE, &listing]);
     let mut client = Client::connect(&server.endpoint).unwrap();
     let mut resumed = Vec::new();
-    let rows = run(&mut client, &state, &HashSet::new(), |session, block| {
-        resumed.push(block.rex_id());
-        // Pane 4 has a shell at its prompt, which needs the line typed; the
-        // other panes show a rawr window, which needs no path.
-        if session.as_str() == SESSIONS[3] {
-            return Err(PaneOnlyRefused(UNPASTEABLE.to_owned()).into());
-        }
-        Ok(pane_resumed(session, block))
-    })
+    let rows = run(
+        &mut client,
+        state.path(),
+        &HashSet::new(),
+        |session, block| {
+            resumed.push(block.rex_id());
+            // Pane 4 has a shell at its prompt, which needs the line typed; the
+            // other panes show a rawr window, which needs no path.
+            if session.as_str() == SESSIONS[3] {
+                return Err(PaneOnlyRefused(UNPASTEABLE.to_owned()).into());
+            }
+            Ok(pane_resumed(session, block))
+        },
+    )
     .unwrap();
     drop(client);
     server.finish();
-    fs::remove_dir_all(&state).unwrap();
 
     assert_eq!(rows.len(), 8);
     assert_eq!(rows[3], row(4, Fate::Skipped, Some(UNPASTEABLE)));

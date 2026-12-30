@@ -1,16 +1,21 @@
 use indoc::indoc;
 use insta::assert_snapshot;
-use ratatui::Terminal;
-use ratatui::backend::TestBackend;
-use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use rawr_core::facts::{EntryId, EntryRole, Facts, Said};
-use rawr_core::status::Status;
+use ratatui::{
+    Terminal,
+    backend::TestBackend,
+    crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
+};
+use rawr_core::{
+    facts::{EntryId, EntryRole, Facts, Said},
+    status::Status,
+};
 
 use super::{Target, Under, draw};
-use crate::history::History;
-use crate::markup::tests::buffer_to_ansi;
-use crate::state::fixtures::pane;
-use crate::state::{App, Tab};
+use crate::{
+    history::History,
+    markup::tests::buffer_to_ansi,
+    state::{App, Tab, fixtures::pane},
+};
 
 #[test]
 fn session_transcript_panel_renders_full_ansi_highlighted_code() {
@@ -59,7 +64,7 @@ fn session_transcript_panel_renders_full_ansi_highlighted_code() {
         Status::Idle,
         &["Verify nishiki ANSI highlighting"],
     )]);
-    app.tab = Tab::Prompts;
+    app.view.tab = Tab::Prompts;
     app.cols = 100;
     let mut history = History::default();
     history.merge(facts);
@@ -74,7 +79,7 @@ fn session_transcript_panel_renders_full_ansi_highlighted_code() {
             .expect("app draws");
         let hits = hits.expect("hits recorded");
         app.settle(&hits.tops, hits.anchor, &hits.bars);
-        app.cols = hits.width;
+        app.cols = hits.area.width;
     };
 
     render(&mut app);
@@ -95,9 +100,5 @@ fn session_transcript_panel_renders_full_ansi_highlighted_code() {
     render(&mut app);
 
     let ansi = buffer_to_ansi(terminal.backend().buffer());
-    assert!(
-        ansi.contains("highlight_cached") && ansi.contains("<ESC>[38;2;249;38;114m"),
-        "expanded transcript code blocks must render highlighted Rust keywords: {ansi}"
-    );
     assert_snapshot!("session_transcript_code_ansi", ansi);
 }

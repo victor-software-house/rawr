@@ -4,24 +4,31 @@
 
 pub(crate) mod report;
 
-use std::io::{self, Stderr, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
-use std::{fmt, mem, panic};
+use std::{
+    fmt,
+    io::{self, Stderr, Write},
+    mem, panic,
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context, Result};
-use ratatui::Terminal;
-use ratatui::backend::CrosstermBackend;
-use ratatui::crossterm::cursor::{Hide, SetCursorStyle, Show};
-use ratatui::crossterm::event::{
-    self, DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
-    EnableFocusChange, EnableMouseCapture,
+use ratatui::{
+    Terminal,
+    backend::CrosstermBackend,
+    crossterm::{
+        cursor::{Hide, SetCursorStyle, Show},
+        event::{
+            self, DisableBracketedPaste, DisableFocusChange, DisableMouseCapture,
+            EnableBracketedPaste, EnableFocusChange, EnableMouseCapture,
+        },
+        execute, queue,
+        terminal::{
+            BeginSynchronizedUpdate, Clear, ClearType, EndSynchronizedUpdate, EnterAlternateScreen,
+            LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+        },
+    },
 };
-use ratatui::crossterm::terminal::{
-    BeginSynchronizedUpdate, Clear, ClearType, EndSynchronizedUpdate, EnterAlternateScreen,
-    LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
-};
-use ratatui::crossterm::{execute, queue};
 use report::{TITLE_BYTES, one_line};
 
 /// How long input is read and dropped after mouse reporting stops, so reports
@@ -221,11 +228,8 @@ impl Screen {
     ///
     /// Fails when a write to stderr fails.
     pub(crate) fn draw(&mut self, render: impl FnOnce(&mut ratatui::Frame<'_>)) -> Result<()> {
-        let start = if self.terminal.is_none() {
-            FrameStart::FullRepaint
-        } else {
-            FrameStart::Diff
-        };
+        let start =
+            if self.terminal.is_none() { FrameStart::FullRepaint } else { FrameStart::Diff };
         let terminal = match &mut self.terminal {
             Some(terminal) => terminal,
             None => self.terminal.insert(

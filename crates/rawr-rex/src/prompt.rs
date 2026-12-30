@@ -4,8 +4,6 @@
 //! suggestion placeholder. Unstyled or non-dim text inside the prompt box is
 //! real input the user typed and has not sent.
 
-use std::str;
-
 /// Maximum trailing non-blank screen lines scanned for Claude Code's prompt
 /// box.
 const SCAN_LINES: usize = 40;
@@ -22,25 +20,20 @@ pub fn has_prompt_draft(vt_capture: &str) -> bool {
         .filter(|line| line.iter().any(|(ch, _)| !ch.is_whitespace()))
         .collect();
     let tail_start = non_blank.len().saturating_sub(SCAN_LINES);
-    let window = &non_blank[tail_start..];
-    let Some(prompt_row) = window.iter().rposition(|line| starts_prompt(line)) else {
+    let window = non_blank.get(tail_start..).unwrap_or_default();
+    let Some((&prompt_line, rest)) = window
+        .iter()
+        .rposition(|line| starts_prompt(line))
+        .and_then(|row| window.get(row..)?.split_first())
+    else {
         return true;
     };
-    let Some(after_marker) = after_prompt_marker(window[prompt_row]) else {
-        return true;
-    };
-    if has_non_dim_text(after_marker) {
-        return true;
-    }
-    for continuation in &window[prompt_row + 1..] {
-        if is_horizontal_rule(continuation) {
-            break;
-        }
-        if has_non_dim_text(continuation) {
-            return true;
-        }
-    }
-    false
+    after_prompt_marker(prompt_line).is_none_or(has_non_dim_text)
+        || rest
+            .iter()
+            .copied()
+            .take_while(|line| !is_horizontal_rule(line))
+            .any(has_non_dim_text)
 }
 
 /// Parses VT text into lines of `(char, is_dim)` while tracking SGR dim state
@@ -48,55 +41,15 @@ pub fn has_prompt_draft(vt_capture: &str) -> bool {
 fn parse_vt_lines(input: &str) -> Vec<Vec<(char, bool)>> {
     let mut lines: Vec<Vec<(char, bool)>> = vec![Vec::new()];
     let mut dim = false;
-    let bytes = input.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == 0x1b {
-            if let Some(next) = bytes.get(i + 1).copied() {
-                if next == b'[' {
-                    // CSI sequence: ESC [ <params> <final byte 0x40..=0x7E>
-                    let start = i + 2;
-                    let mut end = start;
-                    while end < bytes.len() && !(0x40..=0x7e).contains(&bytes[end]) {
-                        end += 1;
-                    }
-                    if end < bytes.len() {
-                        if bytes[end] == b'm'
-                            && let Ok(params) = str::from_utf8(&bytes[start..end])
-                        {
-                            apply_sgr(params, &mut dim);
-                        }
-                        i = end + 1;
-                        continue;
-                    }
-                    break;
-                }
-                if next == b']' {
-                    // OSC sequence: terminated by BEL (0x07) or ST (ESC \)
-                    let mut end = i + 2;
-                    while end < bytes.len() {
-                        if bytes[end] == 0x07 {
-                            end += 1;
-                            break;
-                        }
-                        if bytes[end] == 0x1b && bytes.get(end + 1) == Some(&b'\\') {
-                            end += 2;
-                            break;
-                        }
-                        end += 1;
-                    }
-                    i = end;
-                    continue;
-                }
-            }
-            i += 1;
-            continue;
-        }
-        let Some(ch) = input[i..].chars().next() else {
-            break;
-        };
-        i += ch.len_utf8();
+    let mut chars = input.chars();
+    while let Some(ch) = chars.next() {
         match ch {
+            '\x1b' => {
+                let Some(rest) = consume_escape(chars.as_str(), &mut dim) else {
+                    break;
+                };
+                chars = rest.chars();
+            }
             '\n' => lines.push(Vec::new()),
             '\r' => {}
             ch if ch.is_control() => {}
@@ -108,6 +61,42 @@ fn parse_vt_lines(input: &str) -> Vec<Vec<(char, bool)>> {
         }
     }
     lines
+}
+
+fn consume_escape<'a>(after_esc: &'a str, dim: &mut bool) -> Option<&'a str> {
+    let mut chars = after_esc.chars();
+    match chars.next() {
+        Some('[') => consume_csi(chars.as_str(), dim),
+        Some(']') => Some(skip_osc(chars.as_str())),
+        Some(_) | None => Some(after_esc),
+    }
+}
+
+fn consume_csi<'a>(csi: &'a str, dim: &mut bool) -> Option<&'a str> {
+    // CSI sequence: ESC [ <params> <final byte 0x40..=0x7E>
+    let end = csi.bytes().position(|byte| (0x40..=0x7e).contains(&byte))?;
+    let (params, tail) = csi.split_at_checked(end)?;
+    let mut tail_chars = tail.chars();
+    if tail_chars.next() == Some('m') {
+        apply_sgr(params, dim);
+    }
+    Some(tail_chars.as_str())
+}
+
+fn skip_osc(osc: &str) -> &str {
+    // OSC sequence: terminated by BEL (0x07) or ST (ESC \)
+    let mut chars = osc.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\x07' => return chars.as_str(),
+            '\x1b' if chars.as_str().starts_with('\\') => {
+                chars.next();
+                return chars.as_str();
+            }
+            _ => {}
+        }
+    }
+    ""
 }
 
 fn apply_sgr(params: &str, dim: &mut bool) {
@@ -132,7 +121,7 @@ fn starts_prompt(line: &[(char, bool)]) -> bool {
 
 fn after_prompt_marker(line: &[(char, bool)]) -> Option<&[(char, bool)]> {
     let pos = line.iter().position(|(ch, _)| *ch == '❯')?;
-    Some(&line[pos + 1..])
+    line.get(pos + 1..)
 }
 
 fn is_horizontal_rule(line: &[(char, bool)]) -> bool {

@@ -1,0 +1,44 @@
+---
+source: crates/rawr-app/src/view/tests/chrome.rs
+expression: before
+---
+
+  1   │ 2 Pane
+ ─────│────────────────────────────────────────────────────────────────────────────────────────────
+ ▌ ⠋  │ alpha/one · tab 1
+   ○  │ ⠋ Working
+   ·  │
+      │ Fix login
+      │ /work/shop · block-a-
+      │ ○ resumable
+      │
+      │  g Go to pane      r Resume
+      │
+      │  Overview   Conversation   Activity   Files
+      │────────────────────────────────────────────────────────────────────────────────────────────
+      │ reading the transcript…
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+      │
+╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+│/ filter this tab   ctrl+f search every session                                                   │
+╰────────────────────────────────────────────────────────────────────────── ? keys · ctrl+l layout ╯

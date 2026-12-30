@@ -1,18 +1,22 @@
 //! List scrolling, scrollbar thumb drags, seek jumps, and fade timers.
 
-use std::mem;
-use std::path::Path;
-use std::time::Instant;
+use std::{mem, path::Path, time::Instant};
 
-use rawr_core::facts::{EntryId, List};
-use rawr_core::protocol::{Focus, Tab};
-
-use super::App;
-use super::model::{
-    Anchor, Drag, GLIDE_STEP, Glide, HeaderFold, Held, Jump, Reaching, Scroll, Seek, Target, WHEEL,
-    slot,
+use rawr_core::{
+    facts::{EntryId, List},
+    protocol::{Focus, Tab, ToDaemon},
 };
-use crate::scrollbar::{self, Highlight, Press, Shade, Track};
+
+use super::{
+    App,
+    model::{
+        Anchor, Drag, GLIDE_STEP, Glide, HeaderFold, Held, Reaching, Scroll, Seek, Target, WHEEL,
+    },
+};
+use crate::{
+    history::PAGE,
+    scrollbar::{self, Highlight, Press, Shade, Track},
+};
 
 impl App {
     /// Keeps where the last frame scrolled each list to.
@@ -74,8 +78,8 @@ impl App {
         for list in Focus::LISTS {
             let target = self.track(list).map(|track| track.geometry.thumb().0);
             let held = self.held_thumb(list).is_some();
-            let before = self.thumbs[slot(list)];
-            self.thumbs[slot(list)] = target.map(|to| match before {
+            let before = *self.thumbs.get(list);
+            *self.thumbs.get_mut(list) = target.map(|to| match before {
                 Some(glide) if glide.to == to => glide,
                 Some(glide) if !touched && !held => Glide {
                     from: glide.row(now),
@@ -98,7 +102,7 @@ impl App {
         if let Some(top) = self.held_thumb(list) {
             return top;
         }
-        match self.thumbs[slot(list)] {
+        match *self.thumbs.get(list) {
             // Input that left this thumb where it was does not stop its glide.
             Some(glide) if glide.to == target || !self.touched => glide.row(now),
             Some(_) | None => target,
@@ -129,7 +133,7 @@ impl App {
     /// wheel left it, so the wheel reports waiting for it are stale.
     pub(super) fn put_scroll(&mut self, list: Focus, scroll: Scroll) {
         *self.scroll_mut(list) = scroll;
-        self.cleared[slot(list)] = true;
+        *self.cleared.get_mut(list) = true;
     }
 
     /// The lists whose scroll was set since the last call, other than by the
@@ -137,7 +141,7 @@ impl App {
     pub(crate) fn take_cleared(&mut self) -> Vec<Focus> {
         Focus::LISTS
             .into_iter()
-            .filter(|list| mem::take(&mut self.cleared[slot(*list)]))
+            .filter(|list| mem::take(self.cleared.get_mut(*list)))
             .collect()
     }
 
@@ -151,7 +155,7 @@ impl App {
     /// frame clamps it to the list.
     pub(crate) fn scroll_lines(&mut self, list: Focus, lines: i64) {
         self.touched = true;
-        self.fades[slot(list)].touch(self.now);
+        self.fades.get_mut(list).touch(self.now);
         if list == Focus::Session {
             self.prefetch.scrolled(lines, Instant::now());
         }
@@ -170,15 +174,15 @@ impl App {
     /// it takes hold of it, and on its track it pages the list toward the
     /// press, a view's height.
     pub(super) fn press_bar(&mut self, list: Focus, row: u16) {
-        let Some(track) = self.track(list) else {
+        // A track with no thumb has nothing to press.
+        let Some((track, thumb)) = self
+            .track(list)
+            .map(|track| (track, track.geometry.thumb()))
+            .filter(|(_, (_, size))| *size > 0)
+        else {
             return;
         };
-        let thumb = track.geometry.thumb();
-        // A track with no thumb has nothing to press.
-        if thumb.1 == 0 {
-            return;
-        }
-        self.fades[slot(list)].touch(self.now);
+        self.fades.get_mut(list).touch(self.now);
         match scrollbar::press(thumb, u32::from(row.saturating_sub(track.area.y))) {
             Press::Thumb { grab } => {
                 self.dragging = Some(Drag::Thumb(Held {
@@ -192,7 +196,7 @@ impl App {
                 self.scroll_lines(list, if above { -page } else { page });
                 // The wheel reports waiting for the list move it from where it
                 // was.
-                self.cleared[slot(list)] = true;
+                *self.cleared.get_mut(list) = true;
             }
         }
     }
@@ -212,7 +216,7 @@ impl App {
             top: u32::try_from(pointer.clamp(0, room)).unwrap_or(0),
             ..held
         }));
-        self.fades[slot(held.list)].touch(self.now);
+        self.fades.get_mut(held.list).touch(self.now);
         self.put_offset(held.list, geometry.offset_for_top(pointer));
     }
 
@@ -220,7 +224,9 @@ impl App {
     /// as no wheel report did, so the reports waiting for it are stale.
     fn put_offset(&mut self, list: Focus, offset: u32) {
         let was = self.scroll_of(list);
-        let scroll = if list == Focus::Session && matches!(self.tab, Tab::Prompts | Tab::Activity) {
+        let scroll = if list == Focus::Session
+            && matches!(self.view.tab, Tab::Prompts | Tab::Activity)
+        {
             // The bar counts entries that are not held, so the next frame finds
             // the line among the held ones. Until then the view stays.
             Scroll {
@@ -288,7 +294,7 @@ impl App {
     /// none is out, the thumb having moved on to it or let go of it. `epoch`
     /// gives the generation of the held entries of a list of a transcript,
     /// which an answer must still be in.
-    pub(crate) fn take_jump(&mut self, epoch: impl FnOnce(List, &Path) -> u64) -> Option<Jump> {
+    pub(crate) fn take_jump(&mut self, epoch: impl FnOnce(List, &Path) -> u64) -> Option<ToDaemon> {
         // A drag report not yet drawn may put the thumb somewhere else.
         let pending = self.scroll_of(Focus::Session).seek.is_some();
         let reaching = self.reaching.as_mut()?;
@@ -298,10 +304,11 @@ impl App {
         }
         self.asks += 1;
         reaching.ask = Some((self.asks, epoch(reaching.list, &reaching.path), at));
-        Some(Jump {
+        Some(ToDaemon::Around {
+            path: reaching.path.clone(),
             list: reaching.list,
             at,
-            path: reaching.path.clone(),
+            count: PAGE,
             ask: self.asks,
         })
     }
@@ -432,7 +439,7 @@ impl App {
 
     /// How the scrollbar of `list` draws at `now`.
     pub(crate) fn bar_shade(&self, list: Focus, now: Instant) -> Shade {
-        self.fades[slot(list)].shade(now, self.bar_highlight(list))
+        self.fades.get(list).shade(now, self.bar_highlight(list))
     }
 
     /// Whether the pointer is on the scrollbar of `list` or holds its thumb.
@@ -454,14 +461,17 @@ impl App {
     pub(crate) fn bars_wake(&self) -> Option<Instant> {
         let gliding = self
             .thumbs
-            .iter()
+            .as_refs()
+            .into_iter()
             .flatten()
             .any(|glide| glide.row(self.now) != glide.to)
             .then(|| self.now + GLIDE_STEP);
         Focus::LISTS
             .into_iter()
             .filter_map(|list| {
-                self.fades[slot(list)].next_change(self.now, self.bar_highlight(list))
+                self.fades
+                    .get(list)
+                    .next_change(self.now, self.bar_highlight(list))
             })
             .chain(gliding)
             .min()

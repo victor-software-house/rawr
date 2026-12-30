@@ -9,6 +9,8 @@
 use clap::{Arg, ArgAction, Command};
 use ctl_core::prelude::formatdoc;
 
+use crate::assets::RAWR_LUA as BODY;
+
 /// The commands that are also Rex actions, by their path under `rawr`.
 pub(crate) const ACTIONS: &[&str] = &["resume", "status", "go", "search", "show"];
 
@@ -60,11 +62,7 @@ impl Slot {
             SlotShape::Array => "array",
             SlotShape::String => "string",
         };
-        if self.optional {
-            format!("{shape}?")
-        } else {
-            shape.to_owned()
-        }
+        if self.optional { format!("{shape}?") } else { shape.to_owned() }
     }
 }
 
@@ -103,8 +101,6 @@ fn slot(arg: &Arg) -> Slot {
         optional: !arg.is_required_set(),
     }
 }
-
-use crate::assets::RAWR_LUA as BODY;
 
 /// `rawr.lua` for the binary at `exe`: `bin` and one `actions` entry for
 /// each of [`ACTIONS`] that `command` has, then [`BODY`]. The file does
@@ -166,11 +162,7 @@ fn lua_key(key: &str) -> String {
         .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
         && !KEYWORDS.contains(&key);
-    if name {
-        key.to_owned()
-    } else {
-        format!("[{}]", lua_string(key))
-    }
+    if name { key.to_owned() } else { format!("[{}]", lua_string(key)) }
 }
 
 /// `text` as a double-quoted Lua string. A backslash, a quote and each

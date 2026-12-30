@@ -1,19 +1,24 @@
 //! Single-threaded `poll` socket multiplexer for daemon clients.
 
-use std::io::{ErrorKind, Read};
-use std::net::Shutdown;
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::mpsc::Receiver;
-use std::time::{Duration, Instant};
+use std::{
+    io::{ErrorKind, Read},
+    net::Shutdown,
+    os::unix::net::{UnixListener, UnixStream},
+    path::PathBuf,
+    sync::{Arc, mpsc::Receiver},
+    time::{Duration, Instant},
+};
 
 use rawr_core::protocol::Role;
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::io::Errno;
+use rustix::{
+    event::{PollFd, PollFlags, Timespec, poll},
+    io::Errno,
+};
 
-use super::conn::{Conn, KEPT_WRITE_BYTES, Phase};
-use super::state::{Hub, hold};
+use super::{
+    conn::{Conn, KEPT_WRITE_BYTES, Phase},
+    state::{Hub, hold},
+};
 
 /// Maximum time a freshly connected client may wait before finishing `Hello`.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -32,6 +37,7 @@ pub(super) struct Mux {
     wake_rx: UnixStream,
     admit_rx: Receiver<UnixStream>,
     pub(super) conns: Vec<Conn>,
+    pub(super) shutdown: bool,
 }
 
 impl Mux {
@@ -49,11 +55,12 @@ impl Mux {
             wake_rx,
             admit_rx,
             conns: Vec::new(),
+            shutdown: false,
         }
     }
 
     pub(super) fn run(&mut self) {
-        loop {
+        while !self.shutdown {
             self.drain_wake();
             self.accept_injected();
             loop {
@@ -80,23 +87,28 @@ impl Mux {
                 self.accept_listener();
             }
             for (index, revents) in events.into_iter().enumerate() {
-                if index >= self.conns.len() {
+                let Some(conn) = self.conns.get_mut(index) else {
                     break;
-                }
+                };
                 if revents.contains(PollFlags::OUT) {
-                    self.conns[index].flush_writes();
+                    conn.flush_writes();
                 }
                 if revents.intersects(PollFlags::IN | PollFlags::HUP | PollFlags::ERR) {
-                    let lines = self.conns[index].read_lines();
+                    let lines = conn.read_lines();
                     for line in lines {
                         self.handle_line(index, &line);
-                        if self.conns[index].closed {
+                        if self.shutdown {
+                            return;
+                        }
+                        if self.conns.get(index).is_none_or(|conn| conn.closed) {
                             break;
                         }
                     }
                 }
-                if revents.intersects(PollFlags::ERR | PollFlags::NVAL) {
-                    self.conns[index].closed = true;
+                if revents.intersects(PollFlags::ERR | PollFlags::NVAL)
+                    && let Some(conn) = self.conns.get_mut(index)
+                {
+                    conn.closed = true;
                 }
             }
             self.expire_transients();
@@ -146,36 +158,42 @@ impl Mux {
         }
     }
 
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "hold one state lock while draining all admitted connections"
+    )]
     fn drain_outbound(&mut self) -> bool {
-        let mut state = hold(&self.hub.state);
         let mut more_queued = false;
-        for conn in &mut self.conns {
-            let Phase::Admitted {
-                id,
-                view: _,
-                here: _,
-                role: _,
-                asked: _,
-                generation: _,
-            } = conn.phase
-            else {
-                continue;
-            };
-            let Some(client) = state.clients.get_mut(&id) else {
-                conn.closed = true;
-                continue;
-            };
-            if client.overflowed {
-                conn.closed = true;
-                continue;
-            }
-            while conn.write_buf.len() < KEPT_WRITE_BYTES
-                && let Some(message) = client.outbound.pop_front()
-            {
-                conn.queue_message(&message);
-            }
-            if !client.outbound.is_empty() {
-                more_queued = true;
+        {
+            let mut state = hold(&self.hub.state);
+            for conn in &mut self.conns {
+                let Phase::Admitted {
+                    id,
+                    view: _,
+                    here: _,
+                    role: _,
+                    asked: _,
+                    generation: _,
+                } = conn.phase
+                else {
+                    continue;
+                };
+                let Some(client) = state.clients.get_mut(&id) else {
+                    conn.closed = true;
+                    continue;
+                };
+                if client.overflowed {
+                    conn.closed = true;
+                    continue;
+                }
+                while conn.write_buf.len() < KEPT_WRITE_BYTES
+                    && let Some(message) = client.outbound.pop_front()
+                {
+                    conn.queue_message(&message);
+                }
+                if !client.outbound.is_empty() {
+                    more_queued = true;
+                }
             }
         }
         more_queued
@@ -239,13 +257,16 @@ impl Mux {
                 generation: _,
             } = conn.phase
             {
-                let mut state = hold(&self.hub.state);
-                state.clients.remove(&id);
-                state.going.remove(&id);
+                {
+                    let mut state = hold(&self.hub.state);
+                    state.clients.remove(&id);
+                    state.going.remove(&id);
+                    self.hub.evict_if_idle(&state);
+                    drop(state);
+                }
                 if matches!(role, Role::Full) {
                     self.hub.closed_gate.leave_full();
                 }
-                self.hub.evict_if_idle(&state);
             }
         }
     }
@@ -303,10 +324,10 @@ impl Mux {
                 Err(_) => return (false, Vec::new()),
             }
         }
-        let ready_listener = self
-            .listener
-            .as_ref()
-            .is_some_and(|_| fds[1].revents().contains(PollFlags::IN));
+        let ready_listener = self.listener.is_some()
+            && fds
+                .get(1)
+                .is_some_and(|fd| fd.revents().contains(PollFlags::IN));
         let conn_events = fds
             .into_iter()
             .skip(1 + listener_offset)

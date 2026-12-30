@@ -1,6 +1,9 @@
 use std::io::Write;
 
-use super::{FrameWriter, KEPT_FRAME_BYTES, STATUS_CLEAR, TITLE_CLEAR, title_sequence};
+use super::{
+    FrameStart, FrameWriter, KEPT_FRAME_BYTES, STATUS_CLEAR, TITLE_CLEAR, begin_frame,
+    title_sequence,
+};
 
 #[test]
 fn the_clear_record_matches_the_protocol() {
@@ -36,19 +39,12 @@ fn frame_writer_flushes_whole_frame_and_releases_oversized_buffers() {
 #[test]
 fn wake_repaint_queues_clear_all_inside_synchronized_update() {
     let mut diff_out = FrameWriter::new(Vec::new());
-    super::begin_frame(&mut diff_out, super::FrameStart::Diff).expect("diff frame header");
+    begin_frame(&mut diff_out, FrameStart::Diff).expect("diff frame header");
     diff_out.flush().expect("flush diff header");
-    let diff_bytes = String::from_utf8(diff_out.out).expect("utf8 sequences");
-    assert!(diff_bytes.contains("\x1b[?2026h"), "{diff_bytes:?}");
-    assert!(!diff_bytes.contains("\x1b[2J"), "{diff_bytes:?}");
+    assert_eq!(diff_out.out, b"\x1b[?2026h");
 
     let mut wake_out = FrameWriter::new(Vec::new());
-    super::begin_frame(&mut wake_out, super::FrameStart::FullRepaint).expect("wake frame header");
+    begin_frame(&mut wake_out, FrameStart::FullRepaint).expect("wake frame header");
     wake_out.flush().expect("flush wake header");
-    let wake_bytes = String::from_utf8(wake_out.out).expect("utf8 sequences");
-    let sync_at = wake_bytes
-        .find("\x1b[?2026h")
-        .expect("BeginSynchronizedUpdate emitted");
-    let clear_at = wake_bytes.find("\x1b[2J").expect("Clear(All) emitted");
-    assert!(sync_at < clear_at, "{wake_bytes:?}");
+    assert_eq!(wake_out.out, b"\x1b[?2026h\x1b[2J");
 }

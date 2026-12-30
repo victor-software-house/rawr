@@ -5,12 +5,15 @@
 //! days. This module scans backwards from the end of a transcript for the
 //! newest `user` or `assistant` record timestamp.
 
-use std::borrow::Cow;
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{
+    borrow::Cow,
+    fs::File,
+    io::{Read, Seek, SeekFrom},
+    path::Path,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
+use memchr::memchr;
 use serde::Deserialize;
 
 /// Initial backward chunk read from the end of a transcript.
@@ -49,7 +52,7 @@ pub fn last_conversation_time(path: &Path) -> Option<SystemTime> {
             0
         } else if let Some(cut) = bytes
             .get(..bytes.len().saturating_sub(1))
-            .and_then(|head| memchr::memchr(b'\n', head))
+            .and_then(|head| memchr(b'\n', head))
         {
             cut + 1
         } else {
@@ -104,62 +107,60 @@ fn newest_turn_in(bytes: &[u8]) -> Option<SystemTime> {
 /// a [`SystemTime`].
 #[must_use]
 pub(crate) fn parse_rfc3339(stamp: &str) -> Option<SystemTime> {
-    let bytes = stamp.as_bytes();
-    if bytes.len() < 20
-        || bytes[4] != b'-'
-        || bytes[7] != b'-'
-        || bytes[13] != b':'
-        || bytes[16] != b':'
-    {
-        return None;
-    }
-    if !matches!(bytes[10], b'T' | b't' | b' ') {
-        return None;
-    }
-    let year: i64 = stamp.get(0..4)?.parse().ok()?;
-    let month: i64 = stamp.get(5..7)?.parse().ok()?;
-    let day: i64 = stamp.get(8..10)?.parse().ok()?;
-    let hour: i64 = stamp.get(11..13)?.parse().ok()?;
-    let minute: i64 = stamp.get(14..16)?.parse().ok()?;
-    let second: i64 = stamp.get(17..19)?.parse().ok()?;
-    if !(1..=12).contains(&month)
-        || !(1..=31).contains(&day)
-        || !(0..=23).contains(&hour)
-        || !(0..=59).contains(&minute)
-        || !(0..=60).contains(&second)
-    {
-        return None;
-    }
-    let mut rest = stamp.get(19..)?;
-    if let Some(after_dot) = rest.strip_prefix('.') {
-        let digits = after_dot.bytes().take_while(u8::is_ascii_digit).count();
-        if digits == 0 {
-            return None;
-        }
-        rest = after_dot.get(digits..)?;
-    }
-    let offset_secs: i64 = if rest == "Z" || rest == "z" {
-        0
-    } else if rest.len() == 6 && rest.as_bytes()[3] == b':' {
-        let sign = match rest.as_bytes()[0] {
-            b'+' => 1_i64,
-            b'-' => -1_i64,
-            _ => return None,
-        };
-        let off_h: i64 = rest.get(1..3)?.parse().ok()?;
-        let off_m: i64 = rest.get(4..6)?.parse().ok()?;
-        if !(0..=23).contains(&off_h) || !(0..=59).contains(&off_m) {
-            return None;
-        }
-        sign * (off_h * 3600 + off_m * 60)
-    } else {
+    let (prefix, rest) = stamp.split_at_checked(19)?;
+    let &[
+        _,
+        _,
+        _,
+        _,
+        b'-',
+        _,
+        _,
+        b'-',
+        _,
+        _,
+        b'T' | b't' | b' ',
+        _,
+        _,
+        b':',
+        _,
+        _,
+        b':',
+        _,
+        _,
+    ] = prefix.as_bytes()
+    else {
         return None;
     };
-    let (y, m) = if month <= 2 {
-        (year - 1, month + 9)
-    } else {
-        (year, month - 3)
-    };
+    let year: i64 = prefix.get(0..4)?.parse().ok()?;
+    let month: i64 = prefix
+        .get(5..7)?
+        .parse()
+        .ok()
+        .filter(|m| (1..=12).contains(m))?;
+    let day: i64 = prefix
+        .get(8..10)?
+        .parse()
+        .ok()
+        .filter(|d| (1..=31).contains(d))?;
+    let hour: i64 = prefix
+        .get(11..13)?
+        .parse()
+        .ok()
+        .filter(|h| (0..=23).contains(h))?;
+    let minute: i64 = prefix
+        .get(14..16)?
+        .parse()
+        .ok()
+        .filter(|m| (0..=59).contains(m))?;
+    let second: i64 = prefix
+        .get(17..19)?
+        .parse()
+        .ok()
+        .filter(|s| (0..=60).contains(s))?;
+    let tz = strip_fraction(rest)?;
+    let offset_secs = parse_tz_offset(tz)?;
+    let (y, m) = if month <= 2 { (year - 1, month + 9) } else { (year, month - 3) };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
     let doy = (153 * m + 2) / 5 + day - 1;
@@ -171,4 +172,32 @@ pub(crate) fn parse_rfc3339(stamp: &str) -> Option<SystemTime> {
         .checked_sub(offset_secs)?;
     let secs = u64::try_from(utc_secs).ok()?;
     UNIX_EPOCH.checked_add(Duration::from_secs(secs))
+}
+
+fn strip_fraction(rest: &str) -> Option<&str> {
+    rest.strip_prefix('.').map_or(Some(rest), |after_dot| {
+        let digits = after_dot.bytes().take_while(u8::is_ascii_digit).count();
+        (digits > 0).then(|| after_dot.get(digits..)).flatten()
+    })
+}
+
+fn parse_tz_offset(tz: &str) -> Option<i64> {
+    match *tz.as_bytes() {
+        [b'Z' | b'z'] => Some(0),
+        [sign @ (b'+' | b'-'), _, _, b':', _, _] => {
+            let sign = if sign == b'+' { 1_i64 } else { -1_i64 };
+            let off_h: i64 = tz
+                .get(1..3)?
+                .parse()
+                .ok()
+                .filter(|h| (0..=23).contains(h))?;
+            let off_m: i64 = tz
+                .get(4..6)?
+                .parse()
+                .ok()
+                .filter(|m| (0..=59).contains(m))?;
+            Some(sign * (off_h * 3600 + off_m * 60))
+        }
+        _ => None,
+    }
 }

@@ -4,17 +4,18 @@
 //! The daemon pushes pane snapshots and Rex connectivity; a client requests
 //! transcript facts, pagination pages, searches, and actions.
 
-use std::env;
-use std::path::PathBuf;
+use std::{env, path::PathBuf};
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::Hit;
-use crate::facts::{EntryId, Facts, List, Said, Way};
-use crate::index;
-use crate::session::{self, Agent};
-use crate::status::Status;
+use crate::{
+    catalog::Hit,
+    facts::{EntryId, Facts, List, Said, Way},
+    index,
+    session::{self, Agent},
+    status::Status,
+};
 
 /// The version of the messages [`ToDaemon`] and [`FromDaemon`] carry.
 ///
@@ -108,7 +109,7 @@ impl Tab {
         let at = Self::ALL.iter().position(|tab| *tab == self).unwrap_or(0);
         let len = Self::ALL.len();
         let next = (at + len).saturating_add_signed(by) % len;
-        Self::ALL[next]
+        Self::ALL.get(next).copied().unwrap_or(Self::Overview)
     }
 }
 
@@ -125,7 +126,7 @@ pub enum Shown {
 }
 
 /// One Rex pane whose index lists a Claude session.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pane {
     /// Rex session ID owning the pane.
     pub session_id: String,

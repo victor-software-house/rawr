@@ -1,13 +1,18 @@
 //! On-demand transcript paging (`page` and `around`) for scrolling older or
 //! newer entries without keeping the full transcript in memory.
 
-use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
-use std::path::Path;
-use std::{fs, mem};
+use std::{
+    fs::File,
+    io::{self, BufRead, BufReader, Error, ErrorKind, Read, Seek, SeekFrom},
+    mem,
+    path::Path,
+};
 
-use super::records::{Record, results};
-use super::stretch::{Stretch, add, last_line_end, read_lines};
-use super::{Around, EntryId, KEEP, List, Page, Reading, Said, Way};
+use super::{
+    Around, EntryId, KEEP, List, Page, Reading, Said, Way,
+    records::{Record, results},
+    stretch::{Stretch, add, last_line_end, read_lines},
+};
 
 /// How far past a page's last line the daemon reads for the results of the
 /// page's calls.
@@ -31,13 +36,13 @@ pub(super) const LINE_MOST: u64 = 4 << 20;
 /// Returns an I/O error when the transcript cannot be opened or read.
 pub fn page(path: &Path, way: Way, list: List, at: EntryId, count: usize) -> io::Result<Page> {
     let count = count.clamp(1, KEEP);
-    let mut file = fs::File::open(path)?;
+    let mut file = File::open(path)?;
     let len = file.metadata()?.len();
     match way {
         Way::Older => older(&mut file, path, len, list, at, count),
         Way::Newer => newer(&mut file, len, list, at, count),
     }
-    .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "a line could not be read"))
+    .ok_or_else(|| Error::new(ErrorKind::InvalidData, "a line could not be read"))
 }
 
 /// Up to `count` (at most [`KEEP`]) entries of `list` nearest the byte `at` of
@@ -52,9 +57,9 @@ pub fn page(path: &Path, way: Way, list: List, at: EntryId, count: usize) -> io:
 /// Returns an I/O error when the transcript cannot be opened or read.
 pub fn around(path: &Path, list: List, at: u64, count: usize) -> io::Result<Around> {
     let count = count.clamp(1, KEEP);
-    let mut file = fs::File::open(path)?;
+    let mut file = File::open(path)?;
     let len = file.metadata()?.len();
-    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "a line could not be read");
+    let invalid = || Error::new(ErrorKind::InvalidData, "a line could not be read");
     let start = complete_line_start(&mut file, at.min(len), len).ok_or_else(invalid)?;
     // No line is whole yet.
     if start == 0 && line_at(&mut file, start).is_none() {
@@ -124,7 +129,7 @@ fn list_of(stretch: &mut Stretch, list: List) -> &mut Vec<Said> {
 }
 
 fn older(
-    file: &mut fs::File,
+    file: &mut File,
     path: &Path,
     len: u64,
     list: List,
@@ -161,14 +166,14 @@ fn older(
     })
 }
 
-fn newer(file: &mut fs::File, len: u64, list: List, after: EntryId, count: usize) -> Option<Page> {
+fn newer(file: &mut File, len: u64, list: List, after: EntryId, count: usize) -> Option<Page> {
     newer_from(file, len, list, after.line, |id| id > after, count).map(|(page, _)| page)
 }
 
 /// The first `count` entries of `list` that `keep` takes, read from the line
 /// that starts at byte `start`, with the offset after the last line read.
 fn newer_from(
-    file: &mut fs::File,
+    file: &mut File,
     len: u64,
     list: List,
     start: u64,
@@ -215,7 +220,7 @@ fn newer_from(
 /// The start of the line that holds byte `byte` of the `len` the transcript
 /// has, or of the one before it when that line has no line break yet, since a
 /// line is read only once it is whole. Byte 0 when no line is whole.
-fn complete_line_start(file: &mut fs::File, byte: u64, len: u64) -> Option<u64> {
+fn complete_line_start(file: &mut File, byte: u64, len: u64) -> Option<u64> {
     let byte = byte.min(len.saturating_sub(1));
     let start = match line_start(file, byte).ok()? {
         Some(start) => start,
@@ -240,7 +245,7 @@ fn complete_line_start(file: &mut fs::File, byte: u64, len: u64) -> Option<u64> 
 /// The start of the line that holds byte `byte`: after the last line break
 /// before it, read back no further than [`LINE_MOST`]. `None` when there is
 /// none within that.
-fn line_start(file: &mut fs::File, byte: u64) -> io::Result<Option<u64>> {
+fn line_start(file: &mut File, byte: u64) -> io::Result<Option<u64>> {
     let from = byte.saturating_sub(LINE_MOST);
     file.seek(SeekFrom::Start(from))?;
     let mut head = Vec::new();
@@ -255,26 +260,25 @@ fn line_start(file: &mut fs::File, byte: u64) -> io::Result<Option<u64>> {
 /// The start of the line after the one that holds byte `byte`: after the first
 /// line break from it on, or the transcript's end when there is none. It reads
 /// on without keeping what it reads.
-fn next_line_start(file: &mut fs::File, byte: u64) -> io::Result<u64> {
+fn next_line_start(file: &mut File, byte: u64) -> io::Result<u64> {
     file.seek(SeekFrom::Start(byte))?;
     let mut lines = BufReader::with_capacity(1 << 18, file);
     let mut at = byte;
     loop {
         let chunk = lines.fill_buf()?;
-        let read = chunk.len();
-        if let Some(found) = chunk.iter().position(|byte| *byte == b'\n') {
-            return Ok(at + u64::try_from(found).unwrap_or(0) + 1);
+        match (chunk.len(), chunk.iter().position(|byte| *byte == b'\n')) {
+            (_, Some(found)) => return Ok(at + u64::try_from(found).unwrap_or(0) + 1),
+            (0, None) => return Ok(at),
+            (read, None) => {
+                lines.consume(read);
+                at += u64::try_from(read).unwrap_or(0);
+            }
         }
-        if read == 0 {
-            return Ok(at);
-        }
-        lines.consume(read);
-        at += u64::try_from(read).unwrap_or(0);
     }
 }
 
 /// The bytes of the line that starts at `at`, with its line break.
-fn line_at(file: &mut fs::File, at: u64) -> Option<Vec<u8>> {
+fn line_at(file: &mut File, at: u64) -> Option<Vec<u8>> {
     file.seek(SeekFrom::Start(at)).ok()?;
     let mut line = Vec::new();
     BufReader::new(file).read_until(b'\n', &mut line).ok()?;
@@ -283,7 +287,7 @@ fn line_at(file: &mut fs::File, at: u64) -> Option<Vec<u8>> {
 
 /// Gives the calls of `stretch`'s activity the results written from byte `from`
 /// on, up to `AHEAD` of it and up to `len`, until every call has one.
-fn results_after(file: &mut fs::File, from: u64, len: u64, stretch: &mut Stretch) -> Option<()> {
+fn results_after(file: &mut File, from: u64, len: u64, stretch: &mut Stretch) -> Option<()> {
     let stop = len.min(from.saturating_add(AHEAD));
     file.seek(SeekFrom::Start(from)).ok()?;
     let mut lines = BufReader::with_capacity(1 << 18, file);

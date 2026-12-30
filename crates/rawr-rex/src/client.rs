@@ -1,25 +1,34 @@
 //! The connection: opening it, and calling methods on it.
 
-use std::ffi::OsString;
-use std::os::unix::ffi::OsStringExt;
-use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
-use std::time::Duration;
-use std::{env, error, fmt};
+use std::{
+    env,
+    error::Error as StdError,
+    ffi::OsString,
+    fmt,
+    os::unix::{ffi::OsStringExt, net::UnixStream},
+    path::PathBuf,
+    time::Duration,
+};
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Error, Result, anyhow, bail};
 use rawr_core::index::BlockId;
-use serde::Serialize;
-use serde::de::{DeserializeOwned, IgnoredAny};
+use serde::{
+    Serialize,
+    de::{DeserializeOwned, IgnoredAny},
+};
 use serde_json::Value;
-use tungstenite::http::Uri;
-use tungstenite::protocol::frame::coding::CloseCode;
-use tungstenite::{ClientRequestBuilder, HandshakeError, Message, WebSocket};
+use tungstenite::{
+    ClientRequestBuilder, Error as WsError, HandshakeError, Message, WebSocket, http::Uri,
+    protocol::frame::coding::CloseCode,
+};
 
-use super::events::EventMessage;
-use super::protocol::{
-    API_REVISION, AttachAll, Block, BlockArgs, BlockList, Hello, NoArgs, ProgramStatus, Request,
-    Response, SUBPROTOCOL, ServerMessage, Session, SessionArgs, SessionList, StatusRecord, Welcome,
+use super::{
+    events::EventMessage,
+    protocol::{
+        API_REVISION, AttachAll, Block, BlockArgs, BlockList, ErrorBody, Hello, NoArgs,
+        ProgramStatus, Request, Response, SUBPROTOCOL, ServerMessage, Session, SessionArgs,
+        SessionList, StatusRecord, Welcome,
+    },
 };
 
 /// How long opening the connection and each call may wait for the server, the
@@ -48,7 +57,7 @@ impl Endpoint {
             Some(value) if !value.is_empty() => {
                 Self::parse(value.to_str().context("REX_SERVER is not text")?)
             }
-            _ => Self::default_socket(),
+            Some(_) | None => Self::default_socket(),
         }
     }
 
@@ -99,9 +108,7 @@ fn percent_decode(text: &str) -> Result<PathBuf> {
 #[derive(Debug)]
 pub(crate) struct ErrorResponse {
     method: String,
-    code: String,
-    message: String,
-    status: u16,
+    body: ErrorBody,
 }
 
 impl fmt::Display for ErrorResponse {
@@ -109,12 +116,12 @@ impl fmt::Display for ErrorResponse {
         write!(
             f,
             "the Rex server refused {}: {} ({}), {}",
-            self.method, self.code, self.status, self.message
+            self.method, self.body.code, self.body.status, self.body.message
         )
     }
 }
 
-impl error::Error for ErrorResponse {}
+impl StdError for ErrorResponse {}
 
 /// The server closed the connection.
 #[derive(Debug)]
@@ -136,7 +143,7 @@ impl fmt::Display for Closed {
     }
 }
 
-impl error::Error for Closed {}
+impl StdError for Closed {}
 
 /// The next message the server sends. Pings are answered by the socket library,
 /// and a message that is not text is skipped, as the protocol sends only text.
@@ -153,7 +160,7 @@ pub(super) fn read_message(socket: &mut WebSocket<UnixStream>) -> Result<ServerM
                 return Err(Closed { code, reason }.into());
             }
             Ok(Message::Binary(_) | Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => {}
-            Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
+            Err(WsError::ConnectionClosed | WsError::AlreadyClosed) => {
                 return Err(Closed {
                     code: None,
                     reason: String::new(),
@@ -197,7 +204,7 @@ impl Client {
         let request = ClientRequestBuilder::new(uri).with_sub_protocol(SUBPROTOCOL);
         let (socket, _) = tungstenite::client(request, stream)
             .map_err(|error| match error {
-                HandshakeError::Failure(failure) => anyhow::Error::new(failure),
+                HandshakeError::Failure(failure) => Error::new(failure),
                 HandshakeError::Interrupted(_) => anyhow!("the WebSocket handshake did not finish"),
             })
             .context("open the control connection")?;
@@ -304,11 +311,7 @@ impl Client {
                 session_id: &session.id,
             },
         )?;
-        list.blocks
-            .unwrap_or_default()
-            .into_iter()
-            .map(Block::try_from)
-            .collect()
+        Ok(list.blocks.unwrap_or_default())
     }
 
     /// The Rex session that holds `block`, if any still does.
@@ -373,16 +376,16 @@ impl Client {
 }
 
 /// Whether the server refused a call with one of `codes`.
-fn refused_with(error: &anyhow::Error, codes: &[&str]) -> bool {
+fn refused_with(error: &Error, codes: &[&str]) -> bool {
     error
         .downcast_ref::<ErrorResponse>()
-        .is_some_and(|refused| codes.contains(&refused.code.as_str()))
+        .is_some_and(|refused| codes.contains(&refused.body.code.as_str()))
 }
 
 /// Whether the server refused a call because the session it names is gone,
 /// which Rex answers with `session_not_found`.
 #[must_use]
-pub fn session_is_gone(error: &anyhow::Error) -> bool {
+pub fn session_is_gone(error: &Error) -> bool {
     refused_with(error, &["session_not_found"])
 }
 
@@ -407,12 +410,10 @@ fn check_welcome(welcome: &Welcome) -> Result<()> {
 
 /// The result of a response, or its error.
 fn finish(response: Response, method: &str) -> Result<(Value, u64)> {
-    if let Some(error) = response.error {
+    if let Some(body) = response.error {
         return Err(ErrorResponse {
             method: method.to_owned(),
-            code: error.code,
-            message: error.message,
-            status: error.status,
+            body,
         }
         .into());
     }

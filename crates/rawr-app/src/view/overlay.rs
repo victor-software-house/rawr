@@ -1,17 +1,24 @@
 //! Search overlay, prompt-style search/filter input box, and help modal.
 
-use ratatui::Frame;
-use ratatui::layout::{Position, Rect};
-use ratatui::style::{Color, Style};
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Clear, Padding, Paragraph};
+use ratatui::{
+    Frame,
+    layout::{Position, Rect},
+    style::{Color, Style},
+    text::{Line, Span},
+    widgets::{Block, BorderType, Clear, Padding, Paragraph},
+};
 use rawr_core::catalog;
 
-use super::format::truncate;
-use super::sessions::{Row, session_rows};
-use super::{HelpMode, Hits, below, centred, put, row_at};
-use crate::state::{App, Focus, Target};
-use crate::theme;
+use super::{
+    HelpMode, Hits, below, centred,
+    format::truncate,
+    put, row_at,
+    sessions::{Row, session_rows},
+};
+use crate::{
+    state::{App, Focus, Target},
+    theme,
+};
 
 /// The search, over the columns: the results in session rows, each with
 /// the line that matched.
@@ -35,7 +42,7 @@ pub(super) fn search_overlay(frame: &mut Frame<'_>, app: &App, area: Rect, hits:
 }
 
 fn results(frame: &mut Frame<'_>, app: &App, area: Rect, hits: &mut Hits) {
-    let mut spans = if app.query.trim().is_empty() {
+    let mut spans = if app.view.query.trim().is_empty() {
         vec![Span::styled(
             "Type to search prompts, titles, folders, and what Claude wrote",
             theme::dim(),
@@ -55,7 +62,7 @@ fn results(frame: &mut Frame<'_>, app: &App, area: Rect, hits: &mut Hits) {
     }
     put(frame, row_at(area, area.y), Line::from(spans));
     let list = below(area, 2);
-    let term = catalog::terms(&app.query).into_iter().next();
+    let term = catalog::terms(&app.view.query).into_iter().next();
     let rows: Vec<Row<'_>> = app
         .results
         .iter()
@@ -84,7 +91,7 @@ fn results(frame: &mut Frame<'_>, app: &App, area: Rect, hits: &mut Hits) {
 pub(super) fn search_box(frame: &mut Frame<'_>, app: &App, area: Rect, hits: &mut Hits) {
     let column = app.at();
     let filter = app.filter(column);
-    let searching = app.focus == Focus::Search;
+    let searching = app.view.focus == Focus::Search;
     let typing = searching || app.filtering;
     let hovered = app.hover == Some(Target::Search);
     let border = if typing {
@@ -104,7 +111,7 @@ pub(super) fn search_box(frame: &mut Frame<'_>, app: &App, area: Rect, hits: &mu
     let (mark, typed, title) = if searching {
         (
             "❯ ",
-            app.query.as_str(),
+            app.view.query.as_str(),
             " search every session ".to_owned(),
         )
     } else if app.filtering || !filter.is_empty() {

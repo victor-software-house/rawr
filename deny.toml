@@ -32,6 +32,22 @@ highlight = "all"
 deny = [
     { crate = "openssl", reason = "TLS is rustls" },
     { crate = "native-tls", reason = "TLS is rustls" },
+    { crate = "miette", reason = "use thiserror 2 and annotate-snippets" },
+    { crate = "snafu", reason = "use thiserror 2 (avoids syn 2)" },
+    { crate = "color-eyre", reason = "use ctl-core and annotate-snippets" },
+    { crate = "ariadne", reason = "use annotate-snippets (shares anstyle)" },
+    { crate = "codespan-reporting", reason = "use annotate-snippets (shares anstyle)" },
+    { crate = "bon", reason = "use bok (builder feature, syn 3)" },
+    { crate = "typed-builder", reason = "use bok (builder feature, syn 3)" },
+    { crate = "derive_builder", reason = "use bok (builder feature, syn 3)" },
+    { crate = "getset", reason = "use bok (getter feature, syn 3)" },
+    { crate = "derive-getters", reason = "use bok (getter feature, syn 3)" },
+    { crate = "o2o", reason = "compose structs or use bok::Partial instead of shadow DTO mappers" },
+    { crate = "structural-convert", reason = "compose structs or use bok::Partial instead of shadow DTO mappers" },
+    { crate = "struct-mapper", reason = "compose structs or use bok::Partial instead of shadow DTO mappers" },
+    { crate = "frunk", reason = "compose structs or use bok::Partial instead of shadow DTO mappers" },
+    { crate = "strum", wrappers = ["ratatui-core", "ratatui-widgets"], reason = "transitive dependency of ratatui 0.30.2; use bok::EnumStr in rawr crates" },
+    { crate = "strum_macros", wrappers = ["strum"], reason = "transitive dependency of ratatui 0.30.2 via strum; use bok::EnumStr in rawr crates" },
     { crate = "tungstenite", wrappers = ["rawr-rex"], reason = "Rex WebSocket control protocol stays isolated in rawr-rex" },
     { crate = "rustix", wrappers = ["rawr-core", "rawr-daemon", "ctl-input", "crossterm", "tempfile", "terminal_size"], reason = "low-level Unix syscalls stay isolated in rawr-core and rawr-daemon" },
     { crate = "ratatui", wrappers = ["rawr-app"], reason = "terminal UI stays isolated in rawr-app" },
@@ -41,6 +57,8 @@ deny = [
 ]
 skip = [
     { crate = "syn@2", reason = "derive_more-impl 2.1.1, garde_derive 0.23.0 and strum_macros 0.28.0, their latest releases, require syn 2" },
+    { crate = "windows-link@0.2", reason = "windows-sys 0.61 and parking_lot_core require windows-link 0.2 while rustix 1.1.7 requires windows-sys 0.101 and windows-link 0.101" },
+    { crate = "windows-sys@0.61", reason = "anstyle-query, crossterm, errno, mio, tempfile, and terminal_size require windows-sys 0.61 while rustix 1.1.7 requires windows-sys 0.101" },
 ]
 
 # Declarations repeated outside [workspace.dependencies], and unused entries.

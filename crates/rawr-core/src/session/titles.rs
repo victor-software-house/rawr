@@ -1,13 +1,15 @@
 //! Transcript titles, working directory sniffing, and title caching.
 
-use std::collections::HashMap;
-use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
-use std::mem;
-use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::{
+    collections::HashMap,
+    fs::{self, File},
+    io::{BufRead, BufReader, Read, Seek, SeekFrom},
+    mem,
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
 
-use memchr::memmem;
+use memchr::{memchr, memmem::Finder, memrchr};
 use serde::Deserialize;
 
 /// The file state a title was read from. It contains the transcript's
@@ -112,7 +114,7 @@ struct TitleFile {
 /// lines that names one.
 #[must_use]
 pub fn transcript_cwd(path: &Path) -> Option<String> {
-    #[derive(serde::Deserialize)]
+    #[derive(Deserialize)]
     struct Row {
         cwd: Option<String>,
     }
@@ -136,19 +138,21 @@ pub fn transcript_title(path: &Path) -> Option<String> {
     let len = file.metadata().ok()?.len();
     let tail = read_at(&mut file, len.saturating_sub(TITLE_WINDOW))?;
     if len <= TITLE_WINDOW {
-        return last_row(&tail, Title::User)
+        last_row(&tail, Title::User)
             .or_else(|| title_file(path))
-            .or_else(|| last_row(&tail, Title::Generated));
+            .or_else(|| last_row(&tail, Title::Generated))
+    } else {
+        let tail_lines = after_first_break(&tail);
+        last_row(tail_lines, Title::User)
+            .or_else(|| title_file(path))
+            .or_else(|| {
+                let head = read_at(&mut file, 0)?;
+                let head_lines = before_last_break(&head);
+                last_row(head_lines, Title::User)
+                    .or_else(|| last_row(tail_lines, Title::Generated))
+                    .or_else(|| last_row(head_lines, Title::Generated))
+            })
     }
-    let tail_lines = after_first_break(&tail);
-    if let Some(title) = last_row(tail_lines, Title::User).or_else(|| title_file(path)) {
-        return Some(title);
-    }
-    let head = read_at(&mut file, 0)?;
-    let head_lines = before_last_break(&head);
-    last_row(head_lines, Title::User)
-        .or_else(|| last_row(tail_lines, Title::Generated))
-        .or_else(|| last_row(head_lines, Title::Generated))
 }
 
 /// Up to [`TITLE_WINDOW`] bytes of `file` from `offset`.
@@ -166,17 +170,21 @@ fn read_at(file: &mut File, offset: u64) -> Option<Vec<u8>> {
 /// line break than the one ending the file.
 fn after_first_break(tail: &[u8]) -> &[u8] {
     let body = tail.strip_suffix(b"\n").unwrap_or(tail);
-    memchr::memchr(b'\n', body).map_or(&[], |cut| &body[cut + 1..])
+    memchr(b'\n', body)
+        .and_then(|cut| body.get(cut + 1..))
+        .unwrap_or_default()
 }
 
 /// `head` before the partial line it ends in.
 fn before_last_break(head: &[u8]) -> &[u8] {
-    memchr::memrchr(b'\n', head).map_or(&[], |cut| &head[..cut])
+    memrchr(b'\n', head)
+        .and_then(|cut| head.get(..cut))
+        .unwrap_or_default()
 }
 
 /// The title in the last `kind` row of `lines` that parses, unless blank.
 fn last_row(lines: &[u8], kind: Title) -> Option<String> {
-    let marker = memmem::Finder::new(kind.marker());
+    let marker = Finder::new(kind.marker());
     lines
         .rsplit(|&byte| byte == b'\n')
         .filter(|line| marker.find(line).is_some())

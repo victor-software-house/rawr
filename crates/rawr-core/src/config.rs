@@ -25,15 +25,17 @@
 //! `ctl-core`'s `input` loader reads the file, so a bad value is reported with
 //! the file's name and the line it sits on.
 
-use std::env;
-use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::{
+    env,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use anyhow::{Context, Result};
 use ctl_core::input::Input;
-use garde::Validate;
-use serde::{Deserialize, Deserializer, de};
+use garde::{Error as GardeError, Validate};
+use serde::{Deserialize, Deserializer, de::Error as DeError};
 
 /// The seconds in each unit a duration may be written in.
 const UNITS: [(char, u64); 4] = [('s', 1), ('m', 60), ('h', 3600), ('d', 86_400)];
@@ -227,7 +229,7 @@ impl Default for Suspend {
 )]
 fn at_least_one(count: &usize, _: &()) -> garde::Result {
     if *count == 0 {
-        return Err(garde::Error::new("must be at least 1"));
+        return Err(GardeError::new("must be at least 1"));
     }
     Ok(())
 }
@@ -238,7 +240,7 @@ fn at_least_one(count: &usize, _: &()) -> garde::Result {
 )]
 fn non_zero_duration(value: &Duration, _: &()) -> garde::Result {
     if value.is_zero() {
-        return Err(garde::Error::new("must be longer than zero"));
+        return Err(GardeError::new("must be longer than zero"));
     }
     Ok(())
 }
@@ -303,7 +305,7 @@ fn path() -> Result<PathBuf> {
 /// such as `90s`, `5m`, `2h`, or `1d`, and refuses zero and negative ones.
 fn positive_duration<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Duration, D::Error> {
     let text = String::deserialize(deserializer)?;
-    parse_positive_duration(&text).map_err(de::Error::custom)
+    parse_positive_duration(&text).map_err(DeError::custom)
 }
 
 fn optional_positive_duration<'de, D: Deserializer<'de>>(
@@ -313,7 +315,7 @@ fn optional_positive_duration<'de, D: Deserializer<'de>>(
     text.as_deref()
         .map(parse_positive_duration)
         .transpose()
-        .map_err(de::Error::custom)
+        .map_err(DeError::custom)
 }
 
 /// Parses a positive duration string (`90s`, `5m`, `24h`, `2d`).
@@ -323,11 +325,10 @@ fn optional_positive_duration<'de, D: Deserializer<'de>>(
 /// Returns an error message when the unit is missing, the count is not a
 /// positive whole number, or the duration overflows `u64` seconds.
 pub fn parse_positive_duration(text: &str) -> Result<Duration, String> {
-    let unit = UNITS
+    let (digits, factor) = UNITS
         .iter()
-        .find(|(suffix, _)| text.ends_with(*suffix))
+        .find_map(|&(suffix, factor)| text.strip_suffix(suffix).map(|digits| (digits, factor)))
         .ok_or_else(|| format!("`{text}` needs a unit: write it as 90s, 5m, 2h or 1d"))?;
-    let digits = &text[..text.len() - 1];
     if digits.starts_with('-') {
         return Err(format!("`{text}` must be longer than zero"));
     }
@@ -335,12 +336,12 @@ pub fn parse_positive_duration(text: &str) -> Result<Duration, String> {
         .parse()
         .map_err(|error| format!("`{text}` is not a whole number of units: {error}"))?;
     let seconds = count
-        .checked_mul(unit.1)
+        .checked_mul(factor)
         .ok_or_else(|| format!("`{text}` is too long"))?;
-    if seconds == 0 {
-        return Err(format!("`{text}` must be longer than zero"));
+    match seconds {
+        0 => Err(format!("`{text}` must be longer than zero")),
+        seconds => Ok(Duration::from_secs(seconds)),
     }
-    Ok(Duration::from_secs(seconds))
 }
 
 #[cfg(test)]

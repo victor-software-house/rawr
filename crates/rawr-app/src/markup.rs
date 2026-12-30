@@ -6,18 +6,22 @@
 
 mod markdown;
 
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
-use std::mem;
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
+    mem,
+};
 
 pub(crate) use markdown::markdown;
 use nishiki::{
     Color as NishikiColor, Detector, FontStyle, Grammar, Highlighter, Language, State,
     Style as NishikiStyle, Syntax, grammars, themes,
 };
-use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::{Line, Span};
+use ratatui::{
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
+};
 use textwrap::core::display_width;
 
 /// Drops every cached markdown and code rendering on the current thread and
@@ -78,17 +82,9 @@ pub(crate) fn code(text: &str, language: &str) -> Vec<Line<'static>> {
     })
 }
 
-/// Highlights `text` using nishiki's native lexers first, then its bundled
-/// long-tail `TextMate` grammars via [`Detector`].
-fn highlight_code(text: &str, token: &str) -> Option<Vec<Line<'static>>> {
-    if token.is_empty() {
-        return None;
-    }
-    if let Some(language) = Language::from_name(token) {
-        return Some(highlight_native(language, text));
-    }
+fn detect_canonical(token: &str) -> Option<&'static str> {
     let detector = Detector::new();
-    let canonical = detector
+    detector
         .canonical_id(token)
         .or_else(|| detector.detect_filename(token).map(|hit| hit.language()))
         .or_else(|| {
@@ -96,10 +92,10 @@ fn highlight_code(text: &str, token: &str) -> Option<Vec<Line<'static>>> {
             detector
                 .detect_filename(&synthetic)
                 .map(|hit| hit.language())
-        })?;
-    if let Some(language) = Language::from_name(canonical) {
-        return Some(highlight_native(language, text));
-    }
+        })
+}
+
+fn highlight_grammar(canonical: &'static str, text: &str) -> Option<Vec<Line<'static>>> {
     GRAMMAR_HIGHLIGHTERS.with_borrow_mut(|cache| {
         if !cache.contains_key(canonical) {
             let (grammar, set) = grammars::load(canonical)?;
@@ -109,6 +105,22 @@ fn highlight_code(text: &str, token: &str) -> Option<Vec<Line<'static>>> {
         let highlighter = cache.get_mut(canonical)?;
         Some(highlight_with(highlighter, text))
     })
+}
+
+/// Highlights `text` using nishiki's native lexers first, then its bundled
+/// long-tail `TextMate` grammars via [`Detector`].
+fn highlight_code(text: &str, token: &str) -> Option<Vec<Line<'static>>> {
+    if token.is_empty() {
+        return None;
+    }
+    Language::from_name(token)
+        .map(|language| highlight_native(language, text))
+        .or_else(|| {
+            let canonical = detect_canonical(token)?;
+            Language::from_name(canonical)
+                .map(|language| highlight_native(language, text))
+                .or_else(|| highlight_grammar(canonical, text))
+        })
 }
 
 fn highlight_native(language: Language, text: &str) -> Vec<Line<'static>> {
@@ -199,8 +211,13 @@ pub(crate) fn wrap(runs: &[Span<'static>], width: usize) -> Vec<Line<'static>> {
         while !rest.is_empty() {
             // The next word with the spaces before it.
             let start = rest.len() - rest.trim_start().len();
-            let end = rest[start..].find(' ').map_or(rest.len(), |at| start + at);
-            let (piece, after) = rest.split_at(end);
+            let end = rest
+                .get(start..)
+                .and_then(|tail| tail.find(' '))
+                .map_or(rest.len(), |at| start + at);
+            let Some((piece, after)) = rest.split_at_checked(end) else {
+                break;
+            };
             rest = after;
             let mut piece: &str = if used == 0 { piece.trim_start() } else { piece };
             while !piece.is_empty() {
@@ -233,10 +250,13 @@ pub(crate) fn wrap(runs: &[Span<'static>], width: usize) -> Vec<Line<'static>> {
                     used = 0;
                     continue;
                 }
-                line.push(Span::styled(piece[..cut].to_owned(), run.style));
+                let Some((head, tail)) = piece.split_at_checked(cut) else {
+                    break;
+                };
+                line.push(Span::styled(head.to_owned(), run.style));
                 lines.push(Line::from(mem::take(&mut line)));
                 used = 0;
-                piece = &piece[cut..];
+                piece = tail;
             }
         }
     }
