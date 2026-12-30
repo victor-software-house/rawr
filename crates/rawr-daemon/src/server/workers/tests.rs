@@ -19,7 +19,7 @@ use rawr_core::{
 };
 use rstest::rstest;
 
-use super::{Job, answer_page, load_catalog, search, stream_search};
+use super::{Job, answer_page, load_catalog_from, search_in, stream_search};
 use crate::{
     cache::{ClosedGate, FactsCache},
     server::state::{Client, Hub, QUEUE, State, Workers, hold},

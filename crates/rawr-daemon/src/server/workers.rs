@@ -196,11 +196,6 @@ pub(super) fn fresh(stored: Option<SystemTime>, now: Option<SystemTime>) -> bool
     stored == now
 }
 
-fn load_catalog(hub: &Hub) -> Option<Arc<[Found]>> {
-    let dir = session::claude_dir().ok()?;
-    load_catalog_from(hub, &dir)
-}
-
 fn load_catalog_from(hub: &Hub, dir: &Path) -> Option<Arc<[Found]>> {
     let modified = fs::metadata(dir.join("history.jsonl"))
         .and_then(|meta| meta.modified())
