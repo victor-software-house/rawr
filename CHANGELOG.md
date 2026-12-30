@@ -1,5 +1,9 @@
 # Changelog
 
+## rawr [0.0.17](https://github.com/victor-software-house/rawr/compare/v0.0.16...v0.0.17) - 2026-12-30
+
+- Update `ctl-core` to `0.9.0-rc.31` and `nishiki` to `0.2.0-rc.7` ([`d252ac5`](https://github.com/victor-software-house/rawr/commit/d252ac5db4d52137e5ed842b8fba7065b9be6d1f)).
+
 ## rawr [0.0.16](https://github.com/victor-software-house/rawr/compare/v0.0.15...v0.0.16) - 2026-12-30
 
 - Build on Rust 1.101.0, ctl-core 0.9.0-rc.30, templates v0.0.266, and verctl v0.10.0-rc.25 ([`083c189`](https://github.com/victor-software-house/rawr/commit/083c1897a9110eda8d161deb12ac31813fc9fbf3)).
