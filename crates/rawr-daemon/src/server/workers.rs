@@ -308,3 +308,6 @@ fn stream_search(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

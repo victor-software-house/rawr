@@ -1,8 +1,10 @@
 mod chrome;
 mod entries;
+mod files;
 mod header;
 mod scrollbar;
 mod seek;
+mod sessions;
 
 use std::{
     ops::Range,

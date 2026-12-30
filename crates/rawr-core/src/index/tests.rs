@@ -1,3 +1,5 @@
+use std::fs::File;
+
 use ctl_fixture::{fixtures, suite};
 use rstest::rstest;
 
@@ -193,4 +195,42 @@ fn a_transcript_found_later_marks_the_entry_seen() {
     root.file("s1.jsonl", "{}\n");
     pane.prune_missing(NOW);
     assert!(pane.entries()[0].transcript_seen);
+}
+
+fn set_modified(path: &Path, modified: SystemTime) {
+    File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+}
+
+#[test]
+fn prune_except_drops_stale_indexes_and_keeps_live_recent_and_non_index_files() {
+    let suite = suite!();
+    let root = suite.scenario("prune");
+    let listed = SystemTime::now();
+    let older = listed - Duration::from_secs(60);
+    let newer = listed + Duration::from_secs(60);
+
+    let live_block = BlockId::try_new("0190f3a2-7c41").unwrap();
+    let live_path = root.file("0190f3a2-7c41.json", "{}");
+    let stale_path = root.file("0190f3a2-dead.json", "{}");
+    let recent_path = root.file("0190f3a2-beef.json", "{}");
+    let notes_path = root.file("notes.txt", "ignore");
+    let bad_name_path = root.file("not-a-block.json", "{}");
+    for path in [&live_path, &stale_path, &notes_path, &bad_name_path] {
+        set_modified(path, older);
+    }
+    set_modified(&recent_path, newer);
+
+    let live = HashSet::from([live_block]);
+    prune_except(root.path(), &live, listed).unwrap();
+
+    assert!(root.exists("0190f3a2-7c41.json"));
+    assert!(!root.exists("0190f3a2-dead.json"));
+    assert!(root.exists("0190f3a2-beef.json"));
+    assert!(root.exists("notes.txt"));
+    assert!(root.exists("not-a-block.json"));
 }

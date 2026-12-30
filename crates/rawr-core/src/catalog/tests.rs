@@ -1,6 +1,6 @@
 use std::slice;
 
-use ctl_fixture::fixtures;
+use ctl_fixture::{fixtures, suite};
 
 use super::*;
 
@@ -88,4 +88,60 @@ fn a_snippet_stays_around_the_match_after_lowercasing_lengthens_the_text() {
 fn a_snippet_of_plain_text_is_cut_around_the_match() {
     let text = format!("{} needle {}", "a".repeat(100), "b".repeat(200));
     assert_eq!(around(&text, "needle"), format!("…{}…", &text[48..208]));
+}
+
+#[test]
+fn deep_scans_multi_part_transcript_for_spoken_terms() {
+    let suite = suite!();
+    let root = suite.scenario("deep");
+    let filler = format!(
+        "{{\"type\":\"assistant\",\"message\":\"{}\"}}\n",
+        "z".repeat(4000)
+    );
+    let mut transcript = String::from(
+        "{\"type\":\"assistant\",\"message\":\"found unique-deep-term in earlier chunk\"}\n",
+    );
+    for _ in 0..80 {
+        transcript.push_str(&filler);
+    }
+    root.file(format!("projects/-work/{SHOP}.jsonl"), transcript);
+    root.file(
+        "history.jsonl",
+        format!(
+            "{{\"display\":\"initial prompt\",\"timestamp\":100,\"project\":\"/work\",\"sessionId\":\"{SHOP}\"}}\n"
+        ),
+    );
+    let catalog = load(root.path(), &HashSet::new()).unwrap();
+    let found = deep(
+        &catalog,
+        &terms("unique-deep-term"),
+        &HashSet::new(),
+        || false,
+    );
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].agent.session_id, SHOP);
+    assert!(
+        found[0]
+            .snippet
+            .as_deref()
+            .is_some_and(|snippet| snippet.contains("unique-deep-term"))
+    );
+    assert!(
+        deep(
+            &catalog,
+            &terms("unique-deep-term"),
+            &HashSet::from([SHOP.to_owned()]),
+            || false
+        )
+        .is_empty()
+    );
+    assert!(
+        deep(
+            &catalog,
+            &terms("unique-deep-term"),
+            &HashSet::new(),
+            || true
+        )
+        .is_empty()
+    );
 }

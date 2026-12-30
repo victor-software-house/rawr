@@ -222,3 +222,6 @@ fn shown_path(path: &str, cwd: Option<&str>) -> String {
         })
         .unwrap_or_else(|| path.to_owned())
 }
+
+#[cfg(test)]
+mod tests;

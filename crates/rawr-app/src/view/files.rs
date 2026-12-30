@@ -251,9 +251,9 @@ fn type_key(kind: &str) -> u64 {
 /// `folder` in at most `room` columns: inside the session's folder from
 /// there, under the home folder from `~`; then its middle folders cut to
 /// their first letter, from the left, and last its start dropped.
-fn short_folder(folder: &str, cwd: &str, room: usize) -> String {
+pub(super) fn short_folder(folder: &str, cwd: &str, room: usize) -> String {
     let home = env::var("HOME").unwrap_or_default();
-    let shown = (!cwd.is_empty() && folder == cwd)
+    let shown = (folder == cwd)
         .then(|| ".".to_owned())
         .or_else(|| {
             folder

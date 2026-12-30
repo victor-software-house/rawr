@@ -235,3 +235,12 @@ fn suspend_validation_rejects_zero_duration(
         )]
     );
 }
+
+#[test]
+fn parse_positive_duration_accepts_days_and_rejects_overflow() {
+    assert_eq!(parse_positive_duration("2d"), Ok(Duration::from_hours(48)));
+    assert_eq!(
+        parse_positive_duration("18446744073709551615m"),
+        Err("`18446744073709551615m` is too long".to_owned())
+    );
+}

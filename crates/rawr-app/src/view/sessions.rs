@@ -323,7 +323,7 @@ fn row_height(row: &Row<'_>) -> u16 {
 }
 
 /// `text` with each place `term` occurs lit in the accent, the rest dim.
-fn lit(text: &str, term: Option<&str>) -> Vec<Span<'static>> {
+pub(super) fn lit(text: &str, term: Option<&str>) -> Vec<Span<'static>> {
     let Some((term, lower)) = term
         .filter(|term| !term.is_empty())
         .map(|term| (term, text.to_lowercase()))

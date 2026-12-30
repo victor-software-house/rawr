@@ -1,4 +1,5 @@
 use ctl_fixture::fixture;
+use rstest::rstest;
 use serde_json::Value;
 
 use super::*;
@@ -60,4 +61,13 @@ fn visibility_and_stand_in_role_round_trip() {
             focused: Some(false),
         }
     ));
+}
+
+#[rstest]
+#[case::next(Tab::Overview, 1, Tab::Prompts)]
+#[case::wrap_forward(Tab::Files, 1, Tab::Overview)]
+#[case::previous(Tab::Activity, -1, Tab::Prompts)]
+#[case::wrap_backward(Tab::Overview, -1, Tab::Files)]
+fn tab_shift_wraps_across_all_tabs(#[case] start: Tab, #[case] by: isize, #[case] expected: Tab) {
+    assert_eq!(start.shift(by), expected);
 }

@@ -6,8 +6,8 @@ use rstest::rstest;
 
 use super::{LEFT, three_panes};
 use crate::state::{
-    Anchor, App, Focus, Scroll, Target, Under,
-    model::{AWAY, FOLD, GRACE, HeaderFold},
+    Anchor, App, Arrangement, Focus, Grip, Scroll, Target, Under,
+    model::{AWAY, FOLD, GRACE, HeaderFold, NARROWEST},
 };
 
 /// A pointer report inside the window, over what `under` says.
@@ -233,4 +233,165 @@ fn a_click_on_a_pane_puts_the_session_back_at_its_top() {
     // The loop drops the wheel reports waiting for the lists it reset.
     assert_eq!(app.take_cleared(), [Focus::Sessions, Focus::Session]);
     assert_eq!(app.take_cleared(), []);
+}
+
+#[rstest]
+#[case::single(Arrangement::Single)]
+#[case::rails(Arrangement::Rails)]
+fn move_span_and_layout_animate_for_both_arrangements(#[case] arrangement: Arrangement) {
+    let mut app = App::new(None);
+    app.cols = 120;
+    app.view.arrangement = arrangement;
+    app.focus_on(Focus::Panes);
+    assert!(app.moved.is_some());
+    let progress = app.progress();
+    assert!((0.0..=1.0).contains(&progress), "{progress}");
+    let [left, right] = app.layout();
+    assert_eq!(left + right, app.total());
+}
+
+#[rstest]
+#[case::panes(Focus::Panes, 48)]
+#[case::sessions(Focus::Sessions, 60)]
+#[case::session(Focus::Session, 72)]
+#[case::search(Focus::Search, 48)]
+fn drawer_full_uses_each_columns_desired_width_capped_by_screen(
+    #[case] column: Focus,
+    #[case] expected: u16,
+) {
+    let mut app = App::new(None);
+    app.cols = 120;
+    assert_eq!(app.drawer_full(column), expected);
+    app.cols = 40;
+    assert_eq!(app.drawer_full(column), 33);
+}
+
+#[rstest]
+#[case::panes_column(
+    Grip { column: Focus::Panes, anchor: 10, rightward: true },
+    50,
+    0,
+    41
+)]
+#[case::session_column(
+    Grip { column: Focus::Session, anchor: 90, rightward: false },
+    40,
+    1,
+    50
+)]
+#[case::clamped_to_narrowest(
+    Grip { column: Focus::Panes, anchor: 10, rightward: true },
+    15,
+    0,
+    NARROWEST
+)]
+fn dragging_a_divider_updates_the_columns_desired_width(
+    #[case] grip: Grip,
+    #[case] drag_column: u16,
+    #[case] slot_index: usize,
+    #[case] expected_width: u16,
+) {
+    let mut app = App::new(None);
+    app.cols = 120;
+    app.on_mouse(
+        MouseEvent {
+            kind: MouseEventKind::Down(LEFT),
+            column: grip.anchor,
+            row: 5,
+            modifiers: KeyModifiers::NONE,
+        },
+        Under {
+            target: Some(Target::Divider(grip)),
+            size: (120, 40),
+            ..Under::default()
+        },
+    );
+    app.on_mouse(
+        MouseEvent {
+            kind: MouseEventKind::Drag(LEFT),
+            column: drag_column,
+            row: 5,
+            modifiers: KeyModifiers::NONE,
+        },
+        Under {
+            size: (120, 40),
+            ..Under::default()
+        },
+    );
+    assert_eq!(app.view.wants[slot_index], expected_width);
+    assert!(app.moved.is_none());
+}
+
+#[test]
+fn focus_here_keeps_layout_for_full_column_and_reflows_for_folded_rail() {
+    let mut app = App::new(None);
+    app.cols = 120;
+    app.focus_on(Focus::Panes);
+    app.moved = None;
+    // Both columns are drawn in full (>= FULL), so clicking Session keeps Panes
+    // as lead.
+    app.focus_here(Focus::Session);
+    assert_eq!(app.view.focus, Focus::Session);
+    assert_eq!(app.lead(), Focus::Panes);
+
+    // Reflow around Session so Panes folds to a rail, then focus_here reflows
+    // back.
+    app.focus_on(Focus::Session);
+    app.moved = None;
+    app.focus_here(Focus::Panes);
+    assert_eq!(app.view.focus, Focus::Panes);
+    assert_eq!(app.lead(), Focus::Panes);
+}
+
+#[test]
+fn pointer_opens_keeps_closes_and_recalls_a_rail_drawer() {
+    let mut app = App::new(None);
+    app.cols = 120;
+    app.set_panes(three_panes(&["Fix checkout"]));
+
+    // Hovering the Panes rail opens the drawer.
+    pointer_at(
+        &mut app,
+        Under {
+            rail: Some(Focus::Panes),
+            ..Under::default()
+        },
+    );
+    assert!(app.out(Focus::Panes));
+    assert!(app.moving());
+
+    // Staying inside the drawer's keep region leaves it open.
+    pointer_at(
+        &mut app,
+        Under {
+            keep: true,
+            ..Under::default()
+        },
+    );
+    assert!(app.out(Focus::Panes));
+
+    // Leaving closes the drawer; returning to the keep region within GRACE
+    // recalls it.
+    pointer_at(&mut app, Under::default());
+    assert!(!app.out(Focus::Panes));
+    pointer_at(
+        &mut app,
+        Under {
+            keep: true,
+            ..Under::default()
+        },
+    );
+    assert!(app.out(Focus::Panes));
+
+    // Leaving again and returning onto the rail also recalls it.
+    pointer_at(&mut app, Under::default());
+    assert!(!app.out(Focus::Panes));
+    pointer_at(
+        &mut app,
+        Under {
+            on_rail: true,
+            ..Under::default()
+        },
+    );
+    assert!(app.out(Focus::Panes));
 }

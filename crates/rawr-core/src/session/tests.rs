@@ -1,10 +1,12 @@
-use std::fs::File;
+use std::{fs::File, time::UNIX_EPOCH};
 
 use ctl_fixture::{Root, fixture, fixtures, suite};
 use indoc::{formatdoc, indoc};
 use insta::assert_snapshot;
+use rstest::rstest;
 
 use super::*;
+use crate::index::PaneIndex;
 
 fn agent(cwd: &str) -> Agent {
     Agent {
@@ -243,4 +245,108 @@ fn conversation_idle_ignores_trailing_system_and_handles_large_lines() {
 
     // Missing file returns None.
     assert_eq!(last_conversation_time(&root.join("missing.jsonl")), None);
+}
+
+#[rstest]
+#[case::epoch_utc("1970-01-01T00:00:00Z", 0)]
+#[case::lowercase_z_with_fraction("1970-01-01T00:00:00.123456z", 0)]
+#[case::space_and_positive_offset("1970-01-01 02:30:00.5+02:30", 0)]
+#[case::lowercase_t_and_negative_offset("1970-01-01t00:00:00-03:15", 11_700)]
+fn parse_rfc3339_accepts_utc_fractions_and_offsets(
+    #[case] stamp: &str,
+    #[case] expected_secs: u64,
+) {
+    assert_eq!(
+        idle::parse_rfc3339(stamp),
+        Some(UNIX_EPOCH + Duration::from_secs(expected_secs))
+    );
+}
+
+#[rstest]
+#[case::too_short("2026-01-01")]
+#[case::bad_separators("2026/01/01T00:00:00Z")]
+#[case::bad_date_time_sep("2026-01-01_00:00:00Z")]
+#[case::month_out_of_range("2026-13-01T00:00:00Z")]
+#[case::empty_fraction("2026-01-01T00:00:00.Z")]
+#[case::missing_timezone("2026-01-01T00:00:00")]
+#[case::offset_hour_out_of_range("2026-01-01T00:00:00+25:00")]
+#[case::offset_minute_out_of_range("2026-01-01T00:00:00-03:60")]
+#[case::unknown_timezone("2026-01-01T00:00:00UTC")]
+fn parse_rfc3339_rejects_malformed_timestamps(#[case] stamp: &str) {
+    assert_eq!(idle::parse_rfc3339(stamp), None);
+}
+
+#[test]
+fn locate_resolves_from_pane_index_and_transcripts() {
+    let suite = suite!();
+    let root = suite.scenario("locate");
+    let state = root.dir("state");
+    let claude = root.dir("claude");
+    let id: SessionId = "11111111-2222-4333-8444-555555555555".parse().unwrap();
+
+    // Missing from both state and Claude projects.
+    let error = locate(&state, &claude, &id).expect_err("absent session fails");
+    assert!(error.to_string().contains(id.as_str()), "{error}");
+
+    // Found only in Claude projects.
+    let transcript = root.file(
+        "claude/projects/-work-app/11111111-2222-4333-8444-555555555555.jsonl",
+        "{\"cwd\":\"/work/app\"}\n",
+    );
+    assert_eq!(
+        locate(&state, &claude, &id).unwrap(),
+        Recorded {
+            cwd: PathBuf::from("/work/app"),
+            transcript: transcript.clone(),
+            block: None,
+        }
+    );
+
+    // Pane index points to a missing transcript: falls back to Claude projects
+    // while keeping block.
+    let block = BlockId::try_new("0190f3a2-7c41").unwrap();
+    let mut pane = PaneIndex::default();
+    pane.add(
+        Entry {
+            session_id: id.to_string(),
+            cwd: PathBuf::from("/work/old"),
+            transcript: root.join("gone.jsonl"),
+            recorded_at: 100,
+            transcript_seen: false,
+        },
+        5,
+    );
+    pane.save(&state, &block).unwrap();
+    assert_eq!(
+        locate(&state, &claude, &id).unwrap(),
+        Recorded {
+            cwd: PathBuf::from("/work/app"),
+            transcript,
+            block: Some(block.clone()),
+        }
+    );
+
+    // Pane index points to an existing transcript: resolved directly from the
+    // index.
+    let live_transcript = root.file("live.jsonl", "{}\n");
+    let mut pane = PaneIndex::default();
+    pane.add(
+        Entry {
+            session_id: id.to_string(),
+            cwd: PathBuf::from("/work/live"),
+            transcript: live_transcript.clone(),
+            recorded_at: 200,
+            transcript_seen: true,
+        },
+        5,
+    );
+    pane.save(&state, &block).unwrap();
+    assert_eq!(
+        locate(&state, &claude, &id).unwrap(),
+        Recorded {
+            cwd: PathBuf::from("/work/live"),
+            transcript: live_transcript,
+            block: Some(block),
+        }
+    );
 }

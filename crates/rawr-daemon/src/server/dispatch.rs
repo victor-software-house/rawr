@@ -400,3 +400,6 @@ pub(super) fn resume_answer(
             text: format!("{error:#}"),
         })
 }
+
+#[cfg(test)]
+mod tests;

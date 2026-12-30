@@ -1,3 +1,4 @@
+mod keys;
 mod layout;
 mod panes;
 mod scroll;

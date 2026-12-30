@@ -2,12 +2,13 @@
 
 use clap::{Parser, error::ErrorKind};
 use ctl_core::{
-    document::Link,
+    document::{Block, Link},
     format,
-    prelude::{ColorMode, Present, RenderOptions, View},
+    prelude::{ColorMode, Present, RenderOptions, Role, View},
 };
 use ctl_fixture::fixtures;
 use insta::assert_snapshot;
+use rawr_core::facts::Task;
 use rstest::rstest;
 
 use super::*;
@@ -186,4 +187,42 @@ fn the_outcome_is_json_with_every_field_and_exits_zero() {
     assert_eq!(json["session"], SHOP);
     assert_eq!(json["files_read"][1]["path"], "/work/shop/README.md");
     assert_eq!(outcome.exit_code(), 0);
+}
+
+#[test]
+fn minimal_panel_omits_optional_sections_and_marks_in_progress_tasks() {
+    let mut facts = Facts::default();
+    facts.tasks.push(Task {
+        id: "1".to_owned(),
+        subject: "Investigate flaky hook".to_owned(),
+        status: "in_progress".to_owned(),
+    });
+    let panel = Panel {
+        session: SHOP.to_owned(),
+        title: "Minimal session".to_owned(),
+        folder: "/work/shop".to_owned(),
+        transcript: "/work/claude/session.jsonl".to_owned(),
+        facts,
+    };
+    let doc = panel.document();
+    let [
+        Block::Heading(_),
+        Block::Fields(_),
+        Block::Paragraph(counts),
+        Block::Section(tasks_section),
+    ] = doc.blocks()
+    else {
+        panic!("expected heading, fields, counts, and tasks section");
+    };
+    assert_eq!(counts.plain_text(), "0 prompts · 0 replies");
+    assert_eq!(tasks_section.title().plain_text(), "Tasks  0 of 1");
+    let [Block::Fields(task_rows)] = tasks_section.body().blocks() else {
+        panic!("expected task fields");
+    };
+    let [(mark, subject)] = task_rows.rows() else {
+        panic!("expected one task row");
+    };
+    assert_eq!(mark.spans()[0].role(), Role::Warning);
+    assert_eq!(mark.spans()[0].text(), "●");
+    assert_eq!(subject.plain_text(), "Investigate flaky hook");
 }

@@ -132,3 +132,6 @@ fn suspend_candidate(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

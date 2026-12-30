@@ -416,3 +416,6 @@ pub(super) fn start_hub() -> Result<(Arc<Hub>, UnixStream)> {
     spawn_shared_workers(&hub, facts_rx, pages_rx, searches_rx);
     Ok((hub, wake_rx))
 }
+
+#[cfg(test)]
+mod tests;

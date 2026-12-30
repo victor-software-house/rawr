@@ -125,3 +125,6 @@ impl Present for Outcome {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

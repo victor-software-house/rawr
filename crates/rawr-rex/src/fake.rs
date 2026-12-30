@@ -90,6 +90,15 @@ impl FakeServer {
         }
     }
 
+    /// Returns an [`Endpoint`] pointing at an unbound socket path for testing
+    /// unreachable-server fail-closed behavior.
+    #[must_use]
+    pub fn closed_endpoint(name: &str) -> Endpoint {
+        Endpoint::at(
+            env::temp_dir().join(format!("rawr-rex-{name}-{}-missing.sock", process::id())),
+        )
+    }
+
     /// Waits for the script to end, and fails if the client broke it. Drop the
     /// client first: the server waits for it to hang up.
     ///
