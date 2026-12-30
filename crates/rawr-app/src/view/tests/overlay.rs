@@ -123,7 +123,7 @@ fn search_box_renders_modes_cursor_and_notice(
 
 #[test]
 fn search_box_renders_stand_in_hint_without_global_search() {
-    let mut app = App::new(Some("sess-stand-in".to_owned()));
+    let mut app = App::stand_in("sess-stand-in".to_owned());
     app.view.focus = Focus::Sessions;
     let area = Rect::new(0, 0, 80, 3);
     let mut hits = Hits::default();
