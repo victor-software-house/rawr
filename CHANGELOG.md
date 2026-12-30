@@ -1,5 +1,9 @@
 # Changelog
 
+## rawr [0.0.16](https://github.com/victor-software-house/rawr/compare/v0.0.15...v0.0.16) - 2026-12-30
+
+- Build on Rust 1.101.0, ctl-core 0.9.0-rc.30, templates v0.0.266, and verctl v0.10.0-rc.25 ([`083c189`](https://github.com/victor-software-house/rawr/commit/083c1897a9110eda8d161deb12ac31813fc9fbf3)).
+
 ## rawr [0.0.15](https://github.com/victor-software-house/rawr/compare/v0.0.14...v0.0.15) - 2026-12-21
 
 - Build on ctl-core 0.9.0-rc.7 ([`fcd0e9e`](https://github.com/victor-software-house/rawr/commit/fcd0e9ef7e1280323dae585d4364ca634ff0d1e9)).

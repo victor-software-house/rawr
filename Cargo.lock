@@ -1093,7 +1093,7 @@ dependencies = [
 
 [[package]]
 name = "rawr-app"
-version = "0.0.15"
+version = "0.0.16"
 dependencies = [
  "anyhow",
  "ctl-fixture",
@@ -1110,7 +1110,7 @@ dependencies = [
 
 [[package]]
 name = "rawr-cli"
-version = "0.0.15"
+version = "0.0.16"
 dependencies = [
  "anyhow",
  "clap",
@@ -1128,7 +1128,7 @@ dependencies = [
 
 [[package]]
 name = "rawr-core"
-version = "0.0.15"
+version = "0.0.16"
 dependencies = [
  "anyhow",
  "ctl-core",
@@ -1145,7 +1145,7 @@ dependencies = [
 
 [[package]]
 name = "rawr-daemon"
-version = "0.0.15"
+version = "0.0.16"
 dependencies = [
  "anyhow",
  "ctl-fixture",
@@ -1159,7 +1159,7 @@ dependencies = [
 
 [[package]]
 name = "rawr-rex"
-version = "0.0.15"
+version = "0.0.16"
 dependencies = [
  "anyhow",
  "ctl-fixture",
