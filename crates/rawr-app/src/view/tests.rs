@@ -2,6 +2,7 @@ mod chrome;
 mod entries;
 mod files;
 mod header;
+mod overlay;
 mod scrollbar;
 mod seek;
 mod sessions;

@@ -198,6 +198,10 @@ pub(super) fn fresh(stored: Option<SystemTime>, now: Option<SystemTime>) -> bool
 
 fn load_catalog(hub: &Hub) -> Option<Arc<[Found]>> {
     let dir = session::claude_dir().ok()?;
+    load_catalog_from(hub, &dir)
+}
+
+fn load_catalog_from(hub: &Hub, dir: &Path) -> Option<Arc<[Found]>> {
     let modified = fs::metadata(dir.join("history.jsonl"))
         .and_then(|meta| meta.modified())
         .ok();
@@ -205,7 +209,7 @@ fn load_catalog(hub: &Hub) -> Option<Arc<[Found]>> {
     let result = match held.as_ref() {
         Some((stored, catalog)) if fresh(*stored, modified) => Some(Arc::clone(catalog)),
         Some(_) | None => {
-            let found: Arc<[Found]> = Arc::from(catalog::load(&dir, &HashSet::new()).ok()?);
+            let found: Arc<[Found]> = Arc::from(catalog::load(dir, &HashSet::new()).ok()?);
             *held = Some((modified, Arc::clone(&found)));
             Some(found)
         }
@@ -218,11 +222,24 @@ fn search(
     hub: &Hub,
     client_id: u64,
     generation: &AtomicU64,
+    request: (u64, String, Option<String>),
+) {
+    let Ok(dir) = session::claude_dir() else {
+        return;
+    };
+    search_in(hub, &dir, client_id, generation, request);
+}
+
+fn search_in(
+    hub: &Hub,
+    dir: &Path,
+    client_id: u64,
+    generation: &AtomicU64,
     (id, query, pane): (u64, String, Option<String>),
 ) {
     let stale = || generation.load(Ordering::Acquire) != id;
     let terms = catalog::terms(&query);
-    let Some(catalog) = load_catalog(hub) else {
+    let Some(catalog) = load_catalog_from(hub, dir) else {
         return;
     };
     if terms.is_empty() || stale() {

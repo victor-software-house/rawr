@@ -170,18 +170,26 @@ fn answer_page_around_reads_entries_and_reports_missing_file() {
 #[test]
 fn load_catalog_populates_and_reuses_fresh_entry() {
     let (hub, _wake_rx) = test_hub();
-    let first = load_catalog(&hub).expect("initial catalog load");
-    let second = load_catalog(&hub).expect("cached catalog load");
+    let claude = fixtures!("workers/claude");
+    let first = load_catalog_from(&hub, claude.path()).expect("initial catalog load");
+    let second = load_catalog_from(&hub, claude.path()).expect("cached catalog load");
     assert!(Arc::ptr_eq(&first, &second));
 }
 
 #[test]
 fn search_answers_blank_and_non_empty_queries() {
     let (hub, _wake_rx) = test_hub();
+    let claude = fixtures!("workers/claude");
     let client_id = admit_client(&hub);
     let generation = AtomicU64::new(1);
 
-    search(&hub, client_id, &generation, (1, "   ".to_owned(), None));
+    search_in(
+        &hub,
+        claude.path(),
+        client_id,
+        &generation,
+        (1, "   ".to_owned(), None),
+    );
     let blank = hold(&hub.state)
         .clients
         .get_mut(&client_id)
@@ -203,8 +211,9 @@ fn search_answers_blank_and_non_empty_queries() {
     );
 
     generation.store(2, Ordering::Release);
-    search(
+    search_in(
         &hub,
+        claude.path(),
         client_id,
         &generation,
         (2, "checkout".to_owned(), None),
